@@ -210,6 +210,20 @@ RSpec.describe 'the module map' do
       end
     end
 
+    # …filed as the module lands, whatever its graph still waits for.
+    it 'files the Resource Timing entry of a module whose import is still coming' do
+      expect(log_of(<<~HTML, files.merge('/w.js' => "import '/slow/400/x.js';"))).to eq('/w.js t200 x-ran /slow/400/x.js')
+        <script>
+          new PerformanceObserver((list) => {
+            for (const { name } of list.getEntries()) if (name.endsWith('.js')) L.push(new URL(name).pathname);
+          }).observe({ type: 'resource' });
+          setTimeout(() => L.push('t200'), 200);
+          setTimeout(done, 900);
+        </script>
+        <script type="module" src="/w.js"></script>
+      HTML
+    end
+
     # HostLoadImportedModule: an `import()` is fetched with its referencing script's fetch options — a classic script's
     # and an inline module script's their element's (`referrerpolicy` here), an event handler's the defaults.
     it "fetches an import() with its referring script's fetch options" do

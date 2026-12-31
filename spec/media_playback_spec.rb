@@ -167,4 +167,38 @@ RSpec.describe 'Media playback' do
       log('back', await stands());
     JS
   end
+
+  # `:playing` and `:paused` (HTML §4.16.3: "must match all media elements whose paused attribute is false" / "true") follow
+  # the play and the pause, in a style sheet as in `matches()`, and style what depends on them.
+  it 'matches :playing and :paused as it plays and pauses' do
+    expect(log_of(<<~'JS').grep(/state/)).to eq(['state paused 1 2', 'state playing 2 1', 'state playing 2 1', 'state paused 1 2', 'state paused 1 2', 'state false false'])
+      document.head.insertAdjacentHTML('beforeend', '<style>:paused + p{z-index:1}:playing + p{z-index:2}video:paused{order:2}video:playing{order:1}</style>');
+      v.insertAdjacentHTML('afterend', '<p>');
+      const state = () => log('state', ['playing', 'paused'].filter((s) => v.matches(':' + s)), getComputedStyle(v.nextSibling).zIndex, getComputedStyle(v).order);
+      state();
+      const played = v.play();
+      state();
+      await played;
+      state();
+      v.pause();
+      state();
+      v.play().catch(() => {});
+      v.load();
+      state();
+      log('state', v.nextSibling.matches(':playing'), v.nextSibling.matches(':paused'));
+    JS
+  end
+
+  it "matches :playing in a frame's document as a script of the page plays what is in it" do
+    expect(log_of(<<~'JS').grep(/state/)).to eq(['state 1', 'state 2', 'state 1'])
+      const inner = document.body.appendChild(document.createElement('iframe')).contentDocument;
+      inner.body.innerHTML = '<style>:paused + p{z-index:1}:playing + p{z-index:2}</style><video muted></video><p>';
+      const video = inner.querySelector('video'), state = () => log('state', inner.defaultView.getComputedStyle(video.nextSibling).zIndex);
+      state();
+      video.play().catch(() => {});
+      state();
+      video.pause();
+      state();
+    JS
+  end
 end

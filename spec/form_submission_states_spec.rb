@@ -173,6 +173,20 @@ RSpec.describe 'Form submission states' do
     expect(s).to have_current_path('/e?t=&d=')
   end
 
+  # Enter commits what was typed in a field, whether or not it submits a form (HTML's "change" event: "when the user commits
+  # the change"): Chrome, Firefox — but one the page canceled.
+  it 'fires change as Enter is pressed in a field that submits nothing' do
+    fields = '<input id=bare><form><input id=blocked><input></form><form><input id=disabled><button disabled></button></form><input id=canceled onkeydown="if (event.key === \'Enter\') event.preventDefault()">'
+    s = simulated_session(app([], fields))
+    s.visit '/'
+    s.execute_script("window.log = []; for (const type of ['keyup', 'change', 'submit']) document.addEventListener(type, (e) => { if (e.key !== 'a') log.push(type + ' ' + e.target.id); }, true);")
+    s.find('#bare').send_keys 'a', :enter, :enter
+    %w[#blocked #disabled #canceled].each {|field| s.find(field).send_keys 'a', :enter }
+    expect(s.evaluate_script('log')).to eq([
+      'change bare', 'keyup bare', 'keyup bare', 'change blocked', 'keyup blocked', 'change disabled', 'keyup disabled', 'keyup canceled'
+    ])
+  end
+
   # HTML: a control the parser gave a form keeps it until it leaves that form's tree, or a move parts them.
   it "keeps the form owner the parser gave until the two are parted" do
     s = simulated_session(app([], '<div id=w><table id=t><form id=f><tr><td><input id=i></table></form></div><form id=g></form>'))

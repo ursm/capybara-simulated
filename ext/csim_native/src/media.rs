@@ -240,6 +240,19 @@ impl RealmArena {
     fn media_mut(&mut self, id: NodeId) -> &mut Media {
         self.media.entry(id).or_default()
     }
+    // …and whether it plays, by the play and the pause steps and all that pause it: what it did before. `:playing` and
+    // `:paused` move with it.
+    fn set_playing(&mut self, id: NodeId, playing: bool) -> bool {
+        let played = std::mem::replace(&mut self.media_mut(id).playing, playing);
+        if let Some(realm) = self.get(id).filter(|_| played != playing).map(|n| n.realm) {
+            self.pseudo_class_moved(realm);
+        }
+        played
+    }
+    // `:paused`: whether a media element's `paused` is true — none of another element, which is neither that nor `:playing`.
+    pub(crate) fn is_paused(&self, id: NodeId) -> Option<bool> {
+        self.get(id).filter(|n| is_media(n)).map(|_| !self.media(id).playing)
+    }
     // …its position brought up to the clock where it plays.
     pub(crate) fn media_up_to_date(&mut self, id: NodeId) -> &Media {
         if self.media(id).moving.is_some() {
@@ -500,7 +513,7 @@ fn media_set_steps(scope: &mut v8::PinScope<'_, '_>, id: NodeId, args: v8::Funct
     let arena = &mut crate::dom::dom(scope).arena;
     let audible = matches!(which, VOLUME | MUTED) && !owed.is_empty();
     if audible && arena.media(id).playing && !allowed_to_play(arena, id) {
-        arena.media_mut(id).playing = false;
+        arena.set_playing(id, false);
         return queue_events(scope, id, &["volumechange", "timeupdate", "pause", ABORT_PLAY]);
     }
     if !owed.is_empty() {
@@ -529,7 +542,7 @@ fn reached_end(scope: &mut v8::PinScope<'_, '_>, id: NodeId) {
         }
         return;
     }
-    if std::mem::take(&mut m.playing) {
+    if arena.set_playing(id, false) {
         queue_events(scope, id, &["timeupdate", "pause", ABORT_PLAY, "ended"]);
     } else {
         queue_events(scope, id, &["timeupdate", "ended"]);
@@ -567,10 +580,10 @@ fn media_load_steps(scope: &mut v8::PinScope<'_, '_>, id: NodeId, args: v8::Func
             owed.push("timeupdate");
         }
         m.ready = HAVE_NOTHING;
-        m.playing = false;
         m.current_time = 0.0;
         m.duration = f64::NAN;
         m.played.clear();
+        arena.set_playing(id, false);
         arena.text_tracks_restarted(id);
     }
     let m = arena.media_mut(id);
@@ -841,7 +854,8 @@ fn media_play_steps(scope: &mut v8::PinScope<'_, '_>, id: NodeId, args: v8::Func
     // (…an element that has ended playback, forwards, sought back to the start of the resource first — its `seeking` queued
     // before the play steps' events, its `timeupdate` and `seeked`, the seek's steps past its stable state, after them)
     let looped = looping(&crate::dom::dom(scope).arena, id);
-    let m = crate::dom::dom(scope).arena.media_mut(id);
+    let arena = &mut crate::dom::dom(scope).arena;
+    let m = arena.media_mut(id);
     let rewound = m.ended(looped);
     if rewound {
         m.current_time = 0.0;
@@ -849,9 +863,9 @@ fn media_play_steps(scope: &mut v8::PinScope<'_, '_>, id: NodeId, args: v8::Func
     }
     let has_data = m.ready > HAVE_CURRENT_DATA;
     let mut events: Vec<&str> = if rewound { vec![SEEK[0]] } else { vec![] };
-    let paused = !std::mem::replace(&mut m.playing, true);
-    if paused {
+    if !arena.set_playing(id, true) {
         // (…its position marching on from the first, what its cues owe before its `play`)
+        let m = arena.media_mut(id);
         if std::mem::take(&mut m.show_poster) {
             let now = m.current_time;
             crate::text_tracks::march(scope, id, now, true);
@@ -889,7 +903,7 @@ fn media_pause(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     replaying(scope, id, |scope| pause(scope, id));
 }
 pub(crate) fn pause(scope: &mut v8::PinScope<'_, '_>, id: NodeId) {
-    if std::mem::take(&mut crate::dom::dom(scope).arena.media_mut(id).playing) {
+    if crate::dom::dom(scope).arena.set_playing(id, false) {
         queue_events(scope, id, &["timeupdate", "pause", ABORT_PLAY]);
     }
 }
@@ -1252,7 +1266,7 @@ fn loop_steps(arena: &mut RealmArena, id: NodeId) -> Vec<&'static str> {
         return Vec::new();
     }
     if !looping {
-        return if std::mem::take(&mut m.playing) { vec!["timeupdate", "pause", ABORT_PLAY, "ended"] } else { Vec::new() };
+        return if arena.set_playing(id, false) { vec!["timeupdate", "pause", ABORT_PLAY, "ended"] } else { Vec::new() };
     }
     if !m.playing {
         return Vec::new();
@@ -1329,10 +1343,10 @@ fn enough_steps(arena: &mut RealmArena, id: NodeId) -> Vec<&'static str> {
     if m.playing {
         events.extend(["playing", RESOLVE]);
     } else if autoplay {
-        m.playing = true;
         if std::mem::take(&mut m.show_poster) {
             events.push(STARTED);
         }
+        arena.set_playing(id, true);
         events.extend(["play", "playing", RESOLVE]);
     }
     events.push("canplaythrough");

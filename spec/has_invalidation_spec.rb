@@ -34,14 +34,20 @@ RSpec.describe ':has() invalidation' do
        "h.querySelector('#e').value = '';", 'red'],
       ['an :nth-child(of :has()) sibling gains the argument',
        '<ul><li><i class=x></i></li><li id=l2><i></i></li><li id=a><i class=x></i></li></ul>',
-       "h.querySelector('#l2 i').classList.add('x');", 'red']
+       "h.querySelector('#l2 i').classList.add('x');", 'red'],
+      ['an element of a plain type inserted before one of a class',
+       '<div id=a class=s><i></i><span class=x></span></div>',
+       "h.querySelector('.x').before(document.createElement('b'));", 'red'],
+      ['…and removed',
+       '<div id=a class=s><b></b><span class=x></span></div>',
+       "h.querySelector('b').remove();", 'black']
     ]
   end
 
   html = <<~HTML
     <!DOCTYPE html>
     <style>
-      .p:has(.x), .q:has(> .x), .c:has(:checked), .ok:has(input:invalid), li:nth-child(odd of :has(.x)) { color: rgb(255, 0, 0) }
+      .p:has(.x), .q:has(> .x), .c:has(:checked), .ok:has(input:invalid), .s:has(b + .x), li:nth-child(odd of :has(.x)) { color: rgb(255, 0, 0) }
       .h { display: none }
     </style>
     <div id=host></div>

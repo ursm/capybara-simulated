@@ -507,9 +507,9 @@ module Capybara
         # The memory cache of its documents, and the fetches of their requests under way (http_cache.rs `DocumentMemos`):
         # `asset_document_started`.
         @asset_memos        = Native::DocumentMemos.new
-        # The module fetches each thread's graphs noted for this window, until a realm files them (`note_module_fetch`) — the
-        # window's own, which another session's never takes.
-        @module_rt          = {}.compare_by_identity
+        # The timing of the module each thread has just taken for this window, until its realm files it
+        # (`note_module_timing`).
+        @module_timings     = {}.compare_by_identity
         # EVERY background thread that runs a Rack request into the host app (async
         # <img> loads, keepalive fetches) registers here via spawn_app_request_thread;
         # drain_app_request_threads joins them at the session boundary — see reset!
@@ -2964,7 +2964,6 @@ module Capybara
         # *before* the page's own setup code that the test expects
         # to be active.
         tick_real_time
-        flush_module_rt
         invalidate_find_cache
         begin
           # Routes to the active frame realm inside `within_frame` (Selenium
@@ -4100,9 +4099,6 @@ module Capybara
           @image_fetch_latest.clear
         end
         @script_fetches.clear
-        # (…and the module fetches its graphs noted and no realm filed — a frame's `import()` whose page went before its
-        # timing was taken: `note_module_fetch`)
-        @module_rt.clear
         @asset_memos.clear_flights
         @sticky_headers.clear
         # The driver-side resize buffer has to clear too — without
@@ -4286,49 +4282,26 @@ module Capybara
       # sheet's, an image's `error`).
       def resource_loaded?(result) = result && !result['body_error']
 
-      # A module a graph fetched (`module_fetch_take`) — collected so the bridge can file its 'script' Resource Timing entry:
-      # the facts of its response (`meta`) or a controlling service worker's answer (`answer`), and its fetch's times
-      # (`take_module_rt`). One per URL, as the browser files it.
-      # (…`kind` the consumer kind it is filed as — a modulepreload's link's — none a module script's; `leg` its time with the
-      # service worker it was offered to: resource_timing.rs `WorkerLeg`)
-      def note_module_fetch(url, times:, meta: nil, answer: nil, kind: 0, leg: nil)
+      # The facts of the Resource Timing entry of a module a graph fetched, as it lands (`module_fetch_take`), for its realm to
+      # file at once (subresource-host.js `fileModuleTiming`): its fetch's beginning and end on the page's clock, `times`, its
+      # response (`meta`) or a controlling service worker's answer (`answer`), `kind` the consumer kind it is filed as — a
+      # modulepreload's link's — none a module script's, and `leg` its time with the service worker it was offered to
+      # (resource_timing.rs `WorkerLeg`).
+      private def note_module_timing(url, times, meta: nil, answer: nil, kind: 0, leg: nil)
         return unless meta || answer
 
-        url  = url.to_s
-        list = (@module_rt[Thread.current] ||= [])
-        return if list.any? {|m| m['url'] == url }
-
-        list << {'url' => url, 'meta' => meta, 'answer' => answer, 'times' => times, 'kind' => kind.to_i, 'worker' => leg}
-      end
-      # The modules fetched since the last call, for the bridge to time as 'script' — cleared on read — each with when its
-      # fetch began and ended on the page's clock (`startTime`, `endTime`): one whose fetch was a slot (`[:page, started,
-      # ended]`, `module_fetch_take`); or how long ago, in ms (`startAge`, `endAge`), which the bridge's clock places: one
-      # a service worker answered, or a memo whose fetch was made then.
-      def take_module_rt
-        list = @module_rt.delete(Thread.current) || []
-        now = nil
-        list.map {|m|
-          kind, began, ended = m['times']
-          entry = {'url' => m['url'], 'meta' => m['meta'], 'answer' => m['answer'], 'kind' => m['kind'], 'worker' => m['worker']}
-          next entry.merge!('startTime' => began, 'endTime' => ended) if kind == :page
-
-          now ||= Process.clock_gettime(Process::CLOCK_MONOTONIC)
-          entry.merge!('startAge' => (now - kind) * 1000, 'endAge' => (now - began) * 1000)
+        began, ended = times
+        @module_timings[Thread.current] = {
+          'url'       => url,
+          'kind'      => kind,
+          'startTime' => began,
+          'endTime'   => ended,
+          'worker'    => leg,
+          'meta'      => meta,
+          'answer'    => answer
         }
       end
-
-      # File the Resource Timing entries of the modules fetched since the last flush, before a script reads `performance`.
-      # A module script's graph files its own as it runs (`runModuleScript`, before the element's `load`), a modulepreload's
-      # as it lands, an `import()`'s as its graph lands (bridge.entry.js `moduleImport`); this read-boundary flush files
-      # what none of them did — a module whose graph never ran (its document aborted it, it failed before) — at the next
-      # driver read, so every Capybara assertion on `performance` sees it. Gated on the list so a module-free page never
-      # crosses into JS; routed through `dom_call` so the flush runs in the active realm (one fetched by another realm's
-      # graph is filed there, not in that realm's `performance` — the remaining gap).
-      def flush_module_rt
-        return if (@module_rt[Thread.current] || []).empty?
-
-        dom_call('flushModuleRt')
-      end
+      def take_module_timing = @module_timings.delete(Thread.current)
 
       # A resource fetched for its Resource Timing entry — a `<video>`'s poster, a `<track>`'s file, an SVG `<use>`'s
       # document, an `<embed>` / `<object>` resource. Returns the fetch
@@ -4457,7 +4430,7 @@ module Capybara
         # none (Chrome's memory cache keeps no error: a link inserted again fetches it again), but by the element whose
         # fetch it was, for the sheet it obtains (sheet_fetch.rs `asset`).
         # (A body served from memory carries the facts of the response it came from, for whoever files its Resource
-        # Timing entry — `note_module_fetch` reads them where `rack_fetch_body` would have left them.)
+        # Timing entry — `note_module_timing` reads them where `rack_fetch_body` would have left them.)
         # (…a document whose memo is let go of — past the last 16 — none at all: `false`)
         e = document && @asset_memos[document.to_i, memo_key]
         document = e == false ? nil : document&.to_i
@@ -6224,8 +6197,9 @@ module Capybara
       # not raced.
       # The leg is Handle Fetch's "fetch given request": `request` the request itself as the network takes it
       # (fetch_request.rs `fetchRequest` of the worker's `event.request`) — its method, headers, credentials, mode,
-      # referrer, and no body: only a GET is raced (sw_router.rs `route`) — and a response of no ok status records nothing:
-      # the handler serves alone ("server faster, but not found" uses the handler's 200). Its client the request's
+      # referrer, and no body: only a GET is raced (sw_router.rs `route`) — and a response of no ok status wins no race:
+      # the handler serves ("server faster, but not found" uses the handler's 200), unless it answers nothing, where that is
+      # the response there is, asked for once. Its client the request's
       # (`client`: the page's URL, origin and ancestors, which its cookies and Fetch Metadata are judged by —
       # sw_request.rs), not the worker realm the request was described in; a navigation's none, whose verdicts it carries.
       # A navigation's redirect (its mode `manual`, Fetch hands it to the navigation) is no ok status: the handler's answer
@@ -6245,9 +6219,9 @@ module Capybara
             nil
           end
         }
-        return unless r && (200..299).cover?(r['status'].to_i)
+        return unless r
 
-        @worker_host.race_leg(fid.negative? ? 0 : realm_id.to_i, fid, Native.race_leg_wire(r), slept)
+        @worker_host.race_leg(fid.negative? ? 0 : realm_id.to_i, fid, Native.race_leg_wire(r), (200..299).cover?(r['status'].to_i), slept)
         nil
       end
 
@@ -9417,7 +9391,7 @@ module Capybara
       # …and as it lands (`r` the module map's facts of it, module_map.rs `H_MODULE_TAKE`: the slot `id`, its request's URL,
       # module type and integrity metadata, when it began on the page's clock, `started`, and the consumer kind its
       # Resource Timing entry is filed as, `initiator`): what came in — `{source:, base:}`, the module's source bytes and
-      # its base URL (its response's URL), its Resource Timing entry noted (`take_module_rt`, timed from its beginning to
+      # its base URL (its response's URL), its Resource Timing entry noted (`note_module_timing`, timed from its beginning to
       # `now` on the page's clock), and the referrer policy its response sets, nil for none — where the engine finds it may be the module (`RuntimeShared.module_response?`: its integrity
       # matched, its MIME type its type's); nil where none came in, or none it may be — or, a controlling worker letting it
       # through to a server that takes time, how many milliseconds later it lands (`module_passthrough`).
@@ -9453,7 +9427,7 @@ module Capybara
           end
         end
         if (answer = result[:sw])
-          note_module_fetch(url, answer: answer, times: [:page, r['started'].to_f, over], kind: kind, leg: leg)
+          note_module_timing(url, [r['started'].to_f, over], answer: answer, kind: kind, leg: leg)
           return nil if answer['blocked']
 
           source, content_type, headers = answer['bytes'], answer['contentType'], answer['headers']
@@ -9463,10 +9437,10 @@ module Capybara
           # that lands as it began (none of its server's time to wait: an import fetched as its referrer landed), as long as
           # the request took)
           started = r['started'].to_f
-          times = [:page, started, [r['now'].to_f, started + request_ms(result[:times])].max]
-          text, meta, raw = result[:answered] || asset_answer(slot[:request], result.merge(times: times))
+          times = [started, [r['now'].to_f, started + request_ms(result[:times])].max]
+          text, meta, raw = result[:answered] || asset_answer(slot[:request], result.merge(times: [:page, *times]))
           # (…its entry filed whatever came in, a 404's too: Chrome and Firefox)
-          note_module_fetch(url, meta: meta, times: times, kind: kind, leg: leg || slot[:leg])
+          note_module_timing(url, times, meta: meta, kind: kind, leg: leg || slot[:leg])
           # (…its bytes, where its text was decoded by a charset: a module script's are UTF-8 whatever its Content-Type,
           # its element or its document says — HTML "fetch a single module script", WPT module/charset-01, -03)
           source = raw || text

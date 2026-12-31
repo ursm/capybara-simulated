@@ -780,7 +780,7 @@ const INTERFACES = [
   ['resize-observer', 'ResizeObserverSize', { shell: true, platform: 2, slots: ['inlineSize', 'blockSize'] }],
   ['xhr', 'XMLHttpRequestEventTarget', { shell: true }],
   ['xhr', 'XMLHttpRequestUpload', { shell: true }],
-  ['xhr', 'XMLHttpRequest', { shell: true, slots: ['upload'], omit: { 'trust-token-api': 'setPrivateToken: Private State Tokens are not implemented (a WICG proposal)' } }],
+  ['xhr', 'XMLHttpRequest', { shell: true, omit: { 'trust-token-api': 'setPrivateToken: Private State Tokens are not implemented (a WICG proposal)' } }],
   ['fetch', 'Request', {
     slots: ['method', 'url', 'headers', 'destination', 'referrer', 'referrerPolicy', 'mode', 'credentials', 'cache', 'redirect', 'integrity', 'keepalive', 'isReloadNavigation', 'isHistoryNavigation', 'signal'],
     shell: true,
@@ -1042,8 +1042,12 @@ for (const [spec, text] of Object.entries(STANDARD_TEXT_MOVED)) {
 const EDITORS_DRAFT_ADDITIONS = {
   // https://drafts.csswg.org/css-font-loading-3/#fontface-interface (and the WPT's fontface-size-adjust-descriptor)
   'css-font-loading-ed': `
-    partial dictionary FontFaceDescriptors { CSSOMString sizeAdjust = "100%"; };
-    partial interface FontFace { attribute CSSOMString sizeAdjust; };`,
+    partial dictionary FontFaceDescriptors { CSSOMString width; CSSOMString sizeAdjust = "100%"; };
+    partial interface FontFace {
+      attribute CSSOMString width;
+      attribute CSSOMString variant;
+      attribute CSSOMString sizeAdjust;
+    };`,
   // https://html.spec.whatwg.org/multipage/scripting.html#htmlscriptelement: over HTMLElement's and Node's
   'html-script-ed': `
     partial interface HTMLScriptElement {

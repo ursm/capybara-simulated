@@ -601,6 +601,16 @@ RSpec.describe 'element state in the native arena', engine_global: true do
       expect(native_ids('#pat:valid')).to eq(%w[pat])
     end
 
+    it 'styles a field in its range, and out of it' do
+      session.execute_script(<<~JS)
+        document.body.innerHTML = '<style>input:in-range { z-index: 1 } input:out-of-range { z-index: 2 }</style><input id=n type=number max=5 value=3><input>';
+      JS
+      order = -> { session.evaluate_script("[...document.querySelectorAll('input')].map((el) => getComputedStyle(el).zIndex)") }
+      expect(order.call).to eq(%w[1 auto])
+      session.execute_script("document.getElementById('n').value = 7")
+      expect(order.call).to eq(%w[2 auto])
+    end
+
     it 'sets user validity on a committed user edit and on an interactive submission' do
       session.execute_script(<<~JS)
         customElements.define('x-face', class extends HTMLElement {

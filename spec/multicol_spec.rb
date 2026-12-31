@@ -22,6 +22,14 @@ RSpec.describe 'multi-column layout' do
     expect(shapes.keys.zip(got).to_h).to eq(shapes)
   end
 
+  # …and their heights alone.
+  def heights_of(shapes)
+    heights = laid_out(shapes.map {|shape| "<section>#{shape}</section>" }.join).evaluate_script(
+      "[...document.querySelectorAll('section > .m')].map((m) => m.offsetHeight)"
+    )
+    shapes.zip(heights).to_h
+  end
+
   def laid_out(body)
     html    = "<!doctype html><meta charset=utf-8><style>body { margin: 0; font: 16px/20px monospace } section { display: flow-root }</style>#{body}"
     session = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [html]] })
@@ -786,6 +794,63 @@ RSpec.describe 'multi-column layout' do
     )
   end
 
+  # (Chrome's: Firefox takes no forced break here.)
+  it 'balances the columns of a box with a forced break in it to no more than it takes' do
+    narrow = ->(*content) { columns('columns:3;gap:0;width:300px', content.join) }
+    broken = [box(30, 'break-after:column'), box(30), box(60, 'break-inside:avoid;margin-top:20px')]
+    parted = [box(70, 'break-after:column'), box(60), box(40)]
+    last   = within('padding:3px 0', box(90, 'break-inside:avoid;break-after:column'))
+    after  = [box(30, 'break-after:column'), box(110)]
+    shapes = {
+      narrow.(within('', box(90, 'margin-top:-10px'), box(30, 'break-before:column')))    => 40,
+      narrow.(within('margin-top:-10px', box(90), box(30, 'break-before:column')))        => 40,
+      narrow.(within('max-height:250px', *broken), box(40))                               => 100,
+      narrow.(within('margin-top:-30px;max-height:250px', *parted), box(30))              => 65,
+      # (…the break after the last box in one is after that: Firefox's height too)
+      narrow.(within('padding:8px 0', box(0, 'margin-top:-60px'), last))                  => 52,
+      narrow.(within('margin-top:-10px;padding:7px 0', *after), box(40))                  => 79,
+      narrow.(within('margin-top:-10px;max-height:300px', *after), box(40))               => 75,
+      narrow.(within('float:left;width:50px', *after), box(20), box(40, 'clear:both'))    => 75
+    }
+    expect(heights_of(shapes.keys)).to eq(shapes)
+  end
+
+  # (Chrome's heights: Firefox breaks a box where its content is broken too, at less)
+  it 'balances the columns of a box shorter than its content by what the breaks in that leave of it to each' do
+    into   = ->(count, *content) { columns("columns:#{count};gap:0;width:300px", content.join) }
+    broken = box(30, 'break-after:column')
+    past   = within('height:26px', box(63))
+    shapes = {
+      into.(3, within('max-height:70px', broken, broken, box(30)), box(20))                             => 30,
+      into.(3, within('max-height:50px', broken, broken, box(30)))                                      => 30,
+      into.(4, within('max-height:40px', broken, box(30)), box(20))                                     => 15,
+      into.(2, box(20), within('max-height:40px', broken, box(30)), box(20))                            => 50,
+      into.(3, within('max-height:60px', within('max-height:40px', broken, box(30)), box(30)), box(20)) => 30,
+      into.(2, within('max-height:70px', past, box(40, 'break-before:column'), box(20)), box(90))       => 134,
+      into.(3, within('min-height:70px;margin-top:-10px', broken, broken, box(30)), box(20))            => 60,
+      # (…all of its own `height` before the first of them)
+      into.(3, within('height:250px', broken, box(30)), box(20))                                        => 125,
+      into.(2, within('height:100px', broken, box(110)), box(40))                                       => 110
+    }
+    expect(heights_of(shapes.keys)).to eq(shapes)
+  end
+
+  # (Chrome's heights: Firefox's too, but for the first and the last)
+  it 'balances the columns of a table, a grid or a flex container with a break in it by all of its height' do
+    into  = ->(style, *content) { columns('columns:3;gap:0;width:300px', within(style, *content) + box(20)) }
+    parts = [box(30, 'break-after:column'), box(30)]
+    long  = [box(30, 'break-after:column'), box(60)]
+    cell  = '<div style="display:table-row"><div style="display:table-cell">%s</div></div>'
+    item  = '<div style="flex:none">%s</div>'
+    shapes = {
+      into.('display:table;width:100%', cell % parts.join)                      => 50,
+      into.('display:grid;margin-top:-10px', item % parts.join)                 => 50,
+      into.('display:grid;margin-top:-10px', item % long.join)                  => 80,
+      into.('display:flex;flex-direction:column;height:40px', item % long.join) => 60
+    }
+    expect(heights_of(shapes.keys)).to eq(shapes)
+  end
+
   # Firefox has neither these values nor `orphans` and `widows`: the figures here and below are Chrome's.
   it 'starts none at a break of pages, nor one a box avoids' do
     filled = 'columns:3;gap:0;width:300px;height:100px;column-fill:auto'
@@ -1051,5 +1116,43 @@ RSpec.describe 'multi-column layout' do
     expect([[1, 20], [150, 20], [171, 20]].map {|x, y| image[x, y].first(3) }).to eq([[255, 0, 0], [255, 255, 255], [255, 0, 0]])
     # …and the table's top, the break at the end of one column and the start of the next, and its bottom
     expect([[65, 1], [65, 62], [235, 0], [235, 61]].map {|x, y| image[x, y].first(3) }).to eq([[255, 0, 0], [0, 0, 255], [0, 0, 255], [255, 0, 0]])
+  end
+
+  # A box of an automatic height grows with what the breaks in it leave empty, no further than its `max-height`: what is in it
+  # past that overflows, and what follows it is after that end. (Firefox takes no forced break here, so the pushed boxes are of
+  # one piece.)
+  it 'ends a box at its max-height, whatever the breaks in it leave empty' do
+    pushed  = within('', *[box(60, 'break-inside:avoid')] * 3)
+    capped  = ->(max, style = '') { columns('columns:1;column-fill:auto;height:100px;gap:0', within("max-height:#{max};#{style}", pushed) + box(10)) }
+    figures = ->(shape) {
+      got = laid_out(shape).evaluate_script(<<~JS)
+        [...document.querySelectorAll('.m .m')].map((m) => [...m.getClientRects()].map((r) => [r.x, r.y, r.height]))
+      JS
+      [got.first, got.last]
+    }
+    ['', 'display:flex;align-items:start', 'display:grid;align-content:start'].each do |style|
+      expect(figures.(capped.('none', style))).to eq([[[0, 0, 100], [400, 0, 100], [800, 0, 60]], [[800, 60, 10]]])
+      %w[1000px min-content max-content fit-content].each do |max|
+        expect(figures.(capped.(max, style))).to eq([[[0, 0, 100], [400, 0, 100], [800, 0, 60]], [[800, 60, 10]]])
+      end
+      expect(figures.(capped.('200px', style))).to eq([[[0, 0, 100], [400, 0, 100], [800, 0, 0]], [[800, 0, 10]]])
+      expect(figures.(capped.('150px', style))).to eq([[[0, 0, 100], [400, 0, 50], [800, 0, 0]], [[400, 50, 10]]])
+      expect(figures.(capped.('70px', style))).to eq([[[0, 0, 70], [400, 0, 0], [800, 0, 0]], [[0, 70, 10]]])
+    end
+    # (…its last edges with the last of what is in it: Chrome's; Firefox leaves a box of its content's height unbroken)
+    edged = within('max-height:120px;padding-bottom:20px;border-bottom:1px solid', *[box(45, 'break-inside:avoid')] * 2)
+    shape = columns('columns:1;column-fill:auto;height:100px;gap:0', edged + box(10))
+    expect(figures.(shape)).to eq([[[0, 0, 100], [400, 0, 41]], [[400, 41, 10]]])
+    # (…and one the breaks don't take that far is as if it had none: no taller than what is in it, the margin a break took left
+    # out, and moved whole where the last edges in it leave no better break; Firefox too)
+    spaced = box(90, 'break-inside:avoid') + box(40, 'break-inside:avoid;margin-top:20px')
+    nested = within('max-height:60px;border:3px solid', within('border-bottom:5px solid', box(40, 'break-inside:avoid')))
+    filled = ->(html) { figures.(columns('columns:1;column-fill:auto;height:100px;gap:0', html + box(10))) }
+    expect(filled.(within('max-height:200px', spaced))).to eq([[[0, 0, 100], [400, 0, 40]], [[400, 40, 10]]])
+    expect(filled.(nested + nested)).to eq([[[0, 0, 51]], [[400, 51, 10]]])
+    # (…however much shorter than that its content is unbroken: the edges of a cloned box are in each column again)
+    cloned = '<div class=m style="padding:40px 0;box-decoration-break:clone"><div class=m style="font-size:10px;line-height:20px">a<br>b<br>c<br>d</div></div>'
+    shape  = columns('columns:1;column-fill:auto;height:100px;gap:0', within('max-height:320px', cloned) + box(10))
+    expect(figures.(shape)).to eq([[[0, 0, 100], [400, 0, 100], [800, 0, 100], [1200, 0, 20]], [[1200, 20, 10]]])
   end
 end

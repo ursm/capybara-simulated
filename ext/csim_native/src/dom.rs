@@ -3004,6 +3004,15 @@ impl RealmArena {
         self.state_epoch += 1;
         self.generations.bump(GEN_STYLE_STATE);
     }
+    // What an element of realm `realm` matches moved with no state bit of its own (`set_state`) nor an attribute written: the
+    // memos of its states, and its realm's styles, are to be looked at again.
+    pub(crate) fn pseudo_class_moved(&mut self, realm: i32) {
+        self.mutations += 1;
+        if let Some(state) = self.realm_state_mut(realm) {
+            state.state_epoch += 1;
+            state.generations.bump(GEN_STYLE_STATE);
+        }
+    }
     // `doc`'s parser stopped (its "the end" begun, or it was aborted): the fragment is tried no more, so the target element is
     // what it indicates now, and stays it.
     pub(crate) fn settle_target(&mut self, doc: NodeId) {
@@ -4415,7 +4424,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     register(scope, ns, "setShadowInit", set_shadow_init);
     // Slot assignment (slots.rs): what each slot is assigned, run over a shadow tree as what it depends on changes, and
     // read back by its slots and its slottables.
-    register(scope, ns, "assignSlots", assign_slots);
     register(scope, ns, "slotAssign", slot_assign);
     register(scope, ns, "assignedSlotOf", assigned_slot_of);
     register(scope, ns, "assignedNodesOf", assigned_nodes_of);
@@ -5606,15 +5614,9 @@ pub(crate) fn nids_arg(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8
         .filter_map(|i| arr.get_index(scope, i).and_then(|v| v.integer_value(scope)).and_then(NodeId::from_i64))
         .collect()
 }
-// __dom.assignSlots(rootNid): assign the slots of the shadow tree `rootNid`, each slot whose assigned nodes changed
-// signaled and what it shows marked.
-fn assign_slots(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments<'_>,
-    _rv: v8::ReturnValue<'_, v8::Value>,
-) {
-    let Some(root) = nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope);
+// The slots of the shadow tree `root` assigned for an `assign()`, each one whose assigned nodes changed signaled and what it
+// shows marked.
+fn assign_tree(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId) {
     let changed = assign_slots_in(scope, cid, Some(root), &[]);
     // (…each slot whose assigned nodes changed, and the nodes that LEFT it: the flat tree changed shape under it — what it
     // lays out is its new assigned set, inheriting from it, which no DOM mutation marks, the light node that moved being
@@ -5720,14 +5722,28 @@ fn slot_attribute_steps(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, 
     }
 }
 
-// __dom.slotAssign(slotNid, [nid, …]) -> [shadowRoot, …]: HTML's `slot.assign(...nodes)` (slots.rs `assign_manual`) —
-// the shadow roots whose slots the bindings then assign (DOM "assign slottables for a tree").
-fn slot_assign(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+// __dom.slotAssign(slotNid, [nid, …]): HTML's `slot.assign(...nodes)` (slots.rs `assign_manual`), and the slots of the
+// shadow trees that moved assigned (DOM "assign slottables for a tree"). A slot in a shadow tree given other nodes than it
+// was last given is signaled where those are not the ones assigned to it — one is not its host's child, or its tree assigns by
+// name — which DOM does where its assigned nodes changed alone (Chrome 159, Firefox 162). Not one given the very nodes it has by
+// name, nor none, where the two part.
+fn slot_assign(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(slot) = nid_arg(scope, &args, 0) else { return };
     let nodes = nids_arg(scope, args.get(1));
     let cid = realm_id(scope);
-    let roots = realm(scope, cid).assign_manual(slot, &nodes);
-    rv.set(nodes_value(scope, cid, &roots));
+    let arena = realm(scope, cid);
+    let given = |arena: &RealmArena| arena.get(slot).map_or_else(Vec::new, |s| s.manual_assigned.clone());
+    let had = given(arena);
+    let roots = arena.assign_manual(slot, &nodes);
+    let now = given(arena);
+    for root in roots {
+        assign_tree(scope, cid, root);
+    }
+    let arena = realm(scope, cid);
+    let differs = arena.get(slot).is_some_and(|s| now != s.assigned);
+    if !now.is_empty() && now != had && differs && crate::slots::enclosing_shadow_root(arena, slot).is_some() {
+        crate::mutation_observers::signal(scope, slot);
+    }
 }
 
 // __dom.assignedSlotOf(nid) -> the slot a slottable is assigned to (HTML "find a slot"), none or it, as `nodes_value`

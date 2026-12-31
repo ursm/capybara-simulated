@@ -56,7 +56,7 @@ pub(crate) mod text;
 mod widgets;
 pub(crate) use background::has_background;
 pub(crate) use borders::{has_borders, has_image_width, outline_width};
-pub(crate) use widgets::{part_at, ControlPart};
+pub(crate) use widgets::{part_at, slid_to, thumb_of, ControlPart};
 
 pub(crate) use images::{content_size, is_mask_picture, masks_svg, natural_size, Opaque, Pictures, ShapePicture};
 

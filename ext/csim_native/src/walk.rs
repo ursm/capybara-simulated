@@ -1088,7 +1088,7 @@ impl<'a> Generated<'a> {
         if crate::counters::reads_tree(&style.get_counters().content) {
             return Some(self.counted_contents(id, which));
         }
-        generated_contents(&style, self.arena.get(id)?)
+        generated_contents(&style, self.arena, id)
     }
     // …and what a list item's `::marker` renders (`counters::marker_of`): its `content`, else its `list-style-type`'s
     // representation of the item's `list-item` counter — or nothing, where it generates no box.
@@ -1104,7 +1104,7 @@ impl<'a> Generated<'a> {
             Marker::None => None,
             Marker::Image => Some(Contents::list_image()),
             _ if marker.reads_tree(&names) => Some(self.counted_contents(id, MARKER)),
-            Marker::Content(m) => generated_contents(&m, self.arena.get(id)?),
+            Marker::Content(m) => generated_contents(&m, self.arena, id),
             Marker::Type(style) => Some(Contents::text(crate::counters::type_text(style, &item, 0, &names))),
         }
     }
@@ -1182,7 +1182,7 @@ pub(crate) fn generates(arena: &RealmArena, id: NodeId, which: usize) -> bool {
 pub(crate) fn rendered_generated_text(arena: &RealmArena, engine: &StyleEngine, id: NodeId, which: usize) -> Option<Vec<u16>> {
     let style = pseudo_rendered(arena, id, which)?;
     if !crate::counters::reads_tree(&style.get_counters().content) {
-        return Some(generated_contents(&style, arena.get(id)?)?.text);
+        return Some(generated_contents(&style, arena, id)?.text);
     }
     let root = std::iter::successors(Some(id), |&n| crate::geometry::flat_parent(arena, n).filter(|&p| arena.is_element(p))).last()?;
     crate::counters::counted(arena, Some(engine), root, || arena.begin_layout_walk()).texts.get(&(id, which)).map(|contents| contents.text.clone())
@@ -1242,12 +1242,12 @@ pub(crate) fn generates_content(arena: &RealmArena, id: NodeId) -> bool {
 // What a generated box's `content` renders where it reads nothing of the tree, or None for none: its strings and an
 // `attr()` of its element (its fallback where the element has none), and its images — and nothing for the alternative text
 // past `/`.
-fn generated_contents(style: &ComputedValues, element: &crate::dom::NodeData) -> Option<Contents> {
+fn generated_contents(style: &ComputedValues, arena: &RealmArena, element: NodeId) -> Option<Contents> {
     use style::values::generics::counters::GenericContent;
     let GenericContent::Items(items) = &style.get_counters().content else { return None };
     let mut out = Contents::default();
     for (at, item) in items.items[..items.alt_start.min(items.items.len())].iter().enumerate() {
-        crate::counters::plain_contents(at, item, Some(element), &mut out);
+        crate::counters::plain_contents(at, item, arena, element, &mut out);
     }
     Some(out)
 }

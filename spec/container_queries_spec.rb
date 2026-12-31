@@ -539,4 +539,45 @@ RSpec.describe 'container queries' do
     JS
     expect(got).to eq(['', '', '', '1', '1'])
   end
+
+  # …and is asked again as the attribute changes, by a container of a name whose queries are of any descendant too, with the case
+  # an HTML element's attributes are written in left aside.
+  it 'asks a style query again as an attribute it reads changes' do
+    session = visit(
+      '#n { container-name: n } #c { --x: 1 } ' \
+      '@container style(--x = attr(DATA-a type(*))) { #t { color: green } } ' \
+      '@container n style(attr(data-b type(<number>)) > 2) { #t { background: green } }',
+      '<div id=n><div id=c><p id=t>t</p></div></div>'
+    )
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const style = getComputedStyle(document.getElementById('t'));
+        const read = () => [style.color, style.backgroundColor];
+        const [n, c] = ['n', 'c'].map((id) => document.getElementById(id));
+        return [read(), (c.setAttribute('data-a', '1'), read()), (n.dataset.b = '3', read()), (c.dataset.a = '2', delete n.dataset.b, read())];
+      })()
+    JS
+    none = 'rgba(0, 0, 0, 0)'
+    expect(got).to eq([[black, none], [green, none], [green, green], [black, none]])
+  end
+
+  # The relative units of a style query are of the container's font and writing mode.
+  it 'asks a style query again as what its units are of changes' do
+    session = visit(
+      '@property --l { syntax: "<length>"; inherits: true; initial-value: 0px } #c { --l: 20px; font-size: 10px } ' \
+      '@container style(--l: 2em) { #t { color: green } } @container style(--l: 2vi) { #t { background: green } }',
+      '<div id=c><p id=t style="font-size:5px;writing-mode:horizontal-tb">t</p></div>'
+    )
+    session.current_window.resize_to 500, 1000
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const style = getComputedStyle(document.getElementById('t'));
+        const read = () => [style.color, style.backgroundColor];
+        const c = document.getElementById('c').style;
+        return [read(), (c.fontSize = '12px', read()), (c.writingMode = 'vertical-rl', read())];
+      })()
+    JS
+    none = 'rgba(0, 0, 0, 0)'
+    expect(got).to eq([[green, none], [black, none], [black, green]])
+  end
 end

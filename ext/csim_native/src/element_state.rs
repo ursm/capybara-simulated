@@ -236,13 +236,13 @@ impl RealmArena {
     }
     // Whether the element is of a kind that has states of its own beside the ones any element may have — the user action
     // ones, `:defined`, `:target`, `:dir()`, `:read-only` / `:read-write`, a popover's, `:modal`: a control's and its
-    // options' and groups', a form's, a disclosure's, a table's border (style.rs `element_state`).
+    // options' and groups', a form's, a disclosure's, a media element's playback, a table's border (style.rs `element_state`).
     pub(crate) fn has_states_of_its_own(&self, id: NodeId) -> bool {
         self.get(id).filter(|n| n.is_html()).is_some_and(|n| {
             n.state & STATE_FORM_ASSOCIATED != 0
                 || matches!(
                     &*n.local_name,
-                    "button" | "details" | "dialog" | "fieldset" | "form" | "input" | "optgroup" | "option" | "progress" | "select" | "table" | "textarea"
+                    "audio" | "button" | "details" | "dialog" | "fieldset" | "form" | "input" | "optgroup" | "option" | "progress" | "select" | "table" | "textarea" | "video"
                 )
         })
     }
@@ -1169,18 +1169,22 @@ impl RealmArena {
                 && matches!(n.input_type(), "text" | "search" | "tel" | "url" | "email" | "password" | "number")
         })
     }
-    // The form the user's Enter in `control` implicitly submits (HTML §4.10.21.2): its form owner, where the form has a
-    // default button and `control` is a field Enter submits from — a text entry, a date or a number field, read-only
-    // too, a checkbox or a radio button (Chrome and Firefox: HTML leaves which to the user agent, "hitting the "enter"
-    // key while a text control is focused" its example), not a range (Firefox; Chrome submits), a color or a file
-    // field (whose Enter opens its picker, Chrome) — or, with none, where `control` is the only field that blocks
-    // implicit submission the form has (Chrome; Firefox submits from a checkbox beside that one field too).
+    // Whether `control` is a field the user's Enter submits from (HTML §4.10.21.2) — a text entry, a date or a number field,
+    // read-only too, a checkbox or a radio button (Chrome and Firefox: HTML leaves which to the user agent, "hitting the
+    // "enter" key while a text control is focused" its example), not a range (Firefox; Chrome submits), a color or a file field
+    // (whose Enter opens its picker, Chrome).
+    pub(crate) fn submits_implicitly(&self, control: NodeId) -> bool {
+        self.get(control).is_some_and(|n| {
+            n.is_html_named("input") && (n.input_has(crate::input_types::READONLY) || matches!(n.input_type(), "checkbox" | "radio"))
+        })
+    }
+    // …and the form that submits, whatever a listener made of the field since: its form owner, where the form has a default
+    // button — or, with none, where `control` is the only field that blocks implicit submission the form has (Chrome; Firefox
+    // submits from a checkbox beside that one field too).
     pub(crate) fn implicit_submission_form(&self, control: NodeId) -> Option<NodeId> {
-        let n = self.get(control).filter(|n| n.is_html_named("input"))?;
         let form = self.form_owner(control)?;
         if self.default_button_of(form).is_some() {
-            let submits = n.input_has(crate::input_types::READONLY) || matches!(n.input_type(), "checkbox" | "radio");
-            return submits.then_some(form);
+            return Some(form);
         }
         if !self.blocks_implicit_submission(control) {
             return None;

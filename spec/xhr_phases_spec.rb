@@ -16,6 +16,7 @@ RSpec.describe 'XHR event phases' do
       # (…a network error: Content-Length values that differ. RFC 9112 §6.3; an app's exception would be a 500, as Puma's)
       next [200, {'content-length' => '1, 2'}, ['x']] if env['PATH_INFO'] == '/boom'
       next [200, {'content-type' => 'text/plain'}, ["#{env['CONTENT_TYPE']} #{env['rack.input'].read}"]] if env['PATH_INFO'] == '/echo-type'
+      sleep 0.2 if env['PATH_INFO'] == '/slow'
       [200, {'content-type' => 'text/plain'}, [env['PATH_INFO'] == '/' ? '<!doctype html><body>' : 'ok']]
     end
   }
@@ -127,5 +128,48 @@ RSpec.describe 'XHR event phases' do
       x.send(new ReadableStream());
     JS
     expect(got).to eq(['text/plain;charset=UTF-8 [object ReadableStream]'])
+  end
+
+  # XHR's upload listener flag is set by send(), by the listeners there are: Chrome 159 and Firefox 162 go, for a request to
+  # its own origin, by whether the page has got its `upload` by the end of the `loadstart`, whatever listens to it then.
+  it 'fires the events of an upload the page had got by the loadstart' do
+    got = run(<<~JS)
+      const post = (when) => new Promise((resolve) => {
+        const x = new XMLHttpRequest();
+        const listen = () => { for (const t of ['loadstart', 'progress', 'load', 'loadend']) x.upload.addEventListener(t, () => __log.push(when + ' ' + t)); };
+        x.open('POST', '/ok');
+        x.onloadend = resolve;
+        if (when === 'loadstart') x.onloadstart = listen;
+        if (when === 'nulled') { x.upload.onload = () => {}; x.upload.onload = null; }
+        x.send('abc');
+        if (when === 'late' || when === 'nulled') listen();
+      });
+      post('late').then(() => post('loadstart')).then(() => post('nulled')).then(() => { __done = true; });
+    JS
+    # (…a `loadstart` is fired as `send()` is called, before what listens after it)
+    expect(got).to eq(['loadstart loadstart', 'loadstart progress', 'loadstart load', 'loadstart loadend', 'nulled progress', 'nulled load', 'nulled loadend'])
+  end
+
+  # (…its `abort` Chrome fires alone, and its `error` Firefox)
+  it 'fires the timeout of an upload the page had got by then' do
+    got = run(<<~JS)
+      const x = new XMLHttpRequest();
+      x.open('POST', '/slow');
+      x.timeout = 50;
+      x.onloadend = () => { __done = true; };
+      x.send('abc');
+      for (const t of ['timeout', 'loadend']) x.upload.addEventListener(t, () => __log.push(t));
+    JS
+    expect(got).to eq(['timeout', 'loadend'])
+  end
+
+  it 'has an upload of its own realm, whichever realm asks for it' do
+    got = run(<<~JS)
+      const frame = document.body.appendChild(document.createElement('iframe'));
+      const { get } = Object.getOwnPropertyDescriptor(frame.contentWindow.XMLHttpRequest.prototype, 'upload');
+      __log.push(get.call(new XMLHttpRequest()) instanceof XMLHttpRequestUpload);
+      __done = true;
+    JS
+    expect(got).to eq([true])
   end
 end

@@ -80,6 +80,10 @@
 - A flex item's `max-width` limits the room it gets and not what it gives up as the row shrinks, nor does its `max-height` in a
   column, and no item is smaller than its padding and borders. An image button (`<input type=image>`) with a height and an `aspect-ratio` is as wide as that says.
 - A flex item in a column is no taller than its content for a `max-height: min-content`, whatever height it declares.
+- A box with a `max-height` in columns ends there, however much the breaks in it leave empty.
+- A box with an `aspect-ratio` is no shorter than its padding and borders, which a flex item in a column flexes from, and a table's
+  width comes of its `min-height` through its ratio.
+- An inline box of `line-height: 0` with a `vertical-align` of `top` or `bottom` moves with what is in it.
 
 ### Styles
 
@@ -115,6 +119,15 @@
   it is over itself.
 - `updatePlaybackRate()` on a running animation of a frame that is gone leaves it `pending`, with the rate it had.
 - `document.timeline.currentTime` begins at 0 on the blank page of a session that was reset.
+- **`:has()` with a sibling in its argument is matched again** as an element that argument tells by its tag, a class or an attribute
+  alone is inserted or removed: `:has(div + .a)` was not, for the `<div>`.
+- `:in-range` works in a style sheet: a rule with it was dropped.
+- `:playing` and `:paused`, in a style sheet and in `matches()`, and `:picture-in-picture`, which nothing is.
+- `:lang()` after `::part()`, and `::highlight(*)`, which styles every highlight.
+- A `style()` container query is asked again as an attribute, the font or the writing mode it reads changes.
+- `attr(DATA-X)` finds the attribute in any case on an HTML element.
+- `FontFace` has `width`, and a `@font-face` its `font-width`, beside `stretch` and `font-stretch`; and `font-family: "Arial"`
+  reads back as `Arial`, as in Chrome and Firefox.
 
 ### Canvas
 
@@ -165,6 +178,20 @@
   shown, as one of them grows — whether or not a script asks where it is; and an adjustment of scroll anchoring fires `scrollend`.
   Either, in a closed `<details>` or in another box whose contents are skipped, does as it is shown, or read by a script.
   Nothing moves it before that: its content emptied and filled again meanwhile, it is where it was.
+- **A range is slid by the pointer**: a click on the track of an `<input type=range>` brings its thumb there, and `drag_to` from it takes
+  the thumb along, with an `input` for each value and a `change` at the release. A click on the thumb leaves it where it is. A thumb the
+  page draws (`::-webkit-slider-thumb` of `appearance: none`) is as wide as its style has it.
+- A range's value has no more than 15 digits, unless it is a whole number, and an exponent from 1e18: `0.333333333333333`, `5e+20`.
+- An input a listener of the press has made another control of, by its `type`, is not clicked, nor is what it is in.
+- A rule for a control's part in a state (`::-webkit-slider-thumb:hover`, `::file-selector-button:hover`) no longer takes the other
+  selectors of its list with it, and `::details-content:hover` matches.
+- **Enter in a field fires its `change`** where it submits no form too: in no form at all, or in one with several fields and no button.
+  Whether it submits, and by which button, is what the `change` listeners leave: a button one of them enables is clicked.
+- Enter with Control, Alt or Meta held submits as Enter alone does, and clicks the button in focus.
+- `pointerrawupdate`, before each `pointermove` of an `https:` or a `localhost` page.
+- An element made by the parser, or by `innerHTML`, in a shadow root with a custom element registry of its own is that registry's, and a
+  constructor or a reaction run by the parser can't `document.write()` or `open()` in any document it is of.
+- A `<slot>` hears `slotchange` as `assign()` gives it a node that is not its host's child.
 - **A click lands on an SVG shape's stroke where it is drawn**: its dashes and not the gaps between them, its caps and mitered corners, a
   `non-scaling-stroke` by its width on the page; `isPointInStroke()` answers the same. A line's fill takes a click at its
   points alone.
@@ -255,6 +282,7 @@
   waited on stayed pending.
 - A response in `charset=utf-16` is read in it by an `XMLHttpRequest`, whatever is in it: ASCII text had a NUL after each letter.
 - The `type` of an `XMLHttpRequest`'s blob has the parameters of the type `overrideMimeType()` gave.
+- A module's Resource Timing entry is there as soon as the module is, not once all it imports is.
 - `renderBlockingStatus` of a Resource Timing entry says whether the page waited for it to be rendered.
 - A `keepalive` request's bytes count against the quota until the page's event loop takes its answer: two begun in one script are
   refused or not whatever the app's speed.
@@ -324,6 +352,12 @@
 - Web Crypto takes the key formats `raw-secret` and `raw-public`, and the usages `encapsulateKey`, `encapsulateBits`,
   `decapsulateKey` and `decapsulateBits`.
 - `cache.addAll()` refuses two requests one response would answer by the first one's `Vary` alone.
+- An upload's events are fired where the page has got `xhr.upload` by the end of the request's `loadstart`, and not for a listener
+  added later where it has not.
+- A `<link>`'s `blob:` URL can be revoked as soon as the link is in the page, and a preload whose `imagesrcset` names no image asks for
+  nothing.
+- A service worker's static route that races the network and the worker takes the network's 404 or redirect where the worker answers
+  nothing, and asks for it once.
 - **An interim response is in the timeline**: a Rack app that sends one (`rack.early_hints`, Rails' `send_early_hints`) has its
   time as the entry's `firstInterimResponseStart` and `responseStart`.
 

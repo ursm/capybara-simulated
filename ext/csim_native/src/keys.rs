@@ -253,7 +253,7 @@ pub(crate) const CHECK_OR_RADIO: u32 = 1 << 2;
 // (…an anchor, a button, a summary, a select: send_keys focuses it though nothing is typed into it)
 pub(crate) const INTERACTIVE: u32 = 1 << 3;
 // The legacy `keypress` after the keydown: a key that produces a character — a printable one, Enter (a carriage
-// return) — none with Control / Alt / Meta held.
+// return), whatever is held with it — none of the others with Control / Alt / Meta held.
 pub(crate) const KEYPRESS: u32 = 1 << 4;
 // Escape's: a close request (HTML §6.10.1).
 pub(crate) const CLOSE_REQUEST: u32 = 1 << 5;
@@ -261,9 +261,9 @@ pub(crate) const CLOSE_REQUEST: u32 = 1 << 5;
 pub(crate) const ARROW_CHOICE: u32 = 1 << 6;
 // ArrowUp / ArrowDown on a stepped `<input>` (number, range, date …) with no `readonly` or `disabled`: a step.
 pub(crate) const STEP: u32 = 1 << 7;
-// Enter in a field, no chord held: its form's implicit submission (element_state.rs `implicit_submission_form`).
+// Enter in a field, whatever is held with it: its form's implicit submission (element_state.rs `implicit_submission_form`).
 pub(crate) const IMPLICIT_SUBMIT: u32 = 1 << 8;
-// Enter on a link, or with no chord held on a button or a summary — none `disabled`: its activation, a keyboard's click.
+// Enter on a link, a button or a summary, none `disabled`, whatever is held with it: its activation, a keyboard's click.
 pub(crate) const ENTER_ACTIVATES: u32 = 1 << 9;
 // Space on a button, a checkbox, a radio or a summary: its activation on the key's release.
 pub(crate) const SPACE_ACTIVATES: u32 = 1 << 10;
@@ -331,7 +331,8 @@ pub(crate) fn plan(arena: &RealmArena, id: NodeId, key: &[u16], char: Option<&[u
     set(PICKER_KEY, picker_key.is_some());
     // (…the option a key picks is picked by its keydown: Chrome)
     let picks = matches!(picker_key, Some(crate::pickers::Key::Pick(..)));
-    set(KEYPRESS, !chord && !picks && (is("Enter") || (one_character(key) && char == Some(key))));
+    // (…Enter's with Control held too: Chrome and Firefox; with Alt or Meta, Chrome alone)
+    set(KEYPRESS, !picks && (is("Enter") || (!chord && one_character(key) && char == Some(key))));
     set(CLOSE_REQUEST, is("Escape"));
     let arrow = is("ArrowDown") || is("ArrowUp") || is("ArrowLeft") || is("ArrowRight");
     // (…a range's, a color's or a date's list opened by no arrow, which is the control's own: Chrome, Firefox)
@@ -341,9 +342,9 @@ pub(crate) fn plan(arena: &RealmArena, id: NodeId, key: &[u16], char: Option<&[u
     set(ARROW_CHOICE, arrow && input_type == "radio");
     set(STEP, control && ValueKey::of(input_type, key).is_some());
     set(FIELDS, crate::temporal_fields::is_temporal(input_type) && !arena.is_actually_disabled(id));
-    set(IMPLICIT_SUBMIT, is("Enter") && tag == "input" && !chord && !arena.is_actually_disabled(id));
+    set(IMPLICIT_SUBMIT, is("Enter") && tag == "input" && !arena.is_actually_disabled(id));
     let link = tag == "a" && n.is_hyperlink();
-    set(ENTER_ACTIVATES, is("Enter") && n.plain_attr("disabled").is_none() && (link || ((button || tag == "summary") && !chord)));
+    set(ENTER_ACTIVATES, is("Enter") && n.plain_attr("disabled").is_none() && (link || button || tag == "summary"));
     set(SPACE_ACTIVATES, is(" ") && (check_or_radio || button || tag == "summary"));
     set(FOCUS_NAVIGATION, is("Tab") && !chord);
     let command = modifiers & (CTRL | META) != 0;
@@ -854,6 +855,7 @@ enum PressAt {
     BeforeInput,
     Edit,
     Input,
+    Commit,
     Submit,
     Accelerator,
     FocusNavigation,
@@ -876,6 +878,7 @@ enum SetAt {
     Turn,
     Focused,
     Write,
+    Commit,
     Submit,
     Done,
 }
@@ -1407,10 +1410,10 @@ impl KeyGesture {
                 let step = self.key_event("keydown", &p.key, p.held, !line_key(&p.key.key));
                 self.ask(step);
             },
-            // Its keypress — the legacy event of a key that produces a character: a printable key's, Enter's (a carriage
-            // return), none with Control / Alt / Meta held — where its keydown was not canceled, its char code the
-            // character's (Mousetrap-shape libraries, Discourse's `@discourse/itsatrap`, read `e.which` to look up a
-            // binding). It and the rest of the key's events and actions — the character typed, Enter's submission — go
+            // Its keypress — the legacy event of a key that produces a character: a printable key's, none with Control /
+            // Alt / Meta held, Enter's (a carriage return), whatever is held (Chrome) — where its keydown was not
+            // canceled, its char code the character's (Mousetrap-shape libraries, Discourse's `@discourse/itsatrap`, read
+            // `e.which` to look up a binding). It and the rest of the key's events and actions — the character typed, Enter's submission — go
             // where focus is once the keydown's listeners moved it: to the element they focused, to the body where they
             // blurred it (Chrome and Firefox; UI Events §3.7: a key event's target is the focused element).
             PressAt::KeyPress => {
@@ -1607,7 +1610,7 @@ impl KeyGesture {
             // where there was nothing to delete); a keystroke `maxlength` or a number field's text refuses none (Chrome).
             PressAt::Edit => {
                 p.blocked |= yes;
-                p.at = PressAt::Submit;
+                p.at = PressAt::Commit;
                 if p.blocked {
                     return;
                 }
@@ -1644,13 +1647,15 @@ impl KeyGesture {
                 }
                 // (…and its caret shown, wherever the listeners left it: Chrome, Firefox)
                 self.tell(Step::RevealFocus);
-                p.at = PressAt::Submit;
+                p.at = PressAt::Commit;
             },
             // Enter's in a field of a form: its implicit submission (HTML §4.10.21.2).
+            PressAt::Commit => {
+                let enter = !p.blocked && p.plan & IMPLICIT_SUBMIT != 0;
+                p.at = if enter && self.commit_for_submission(arena, self.to) { PressAt::Submit } else { PressAt::Accelerator };
+            },
             PressAt::Submit => {
-                if !p.blocked && p.plan & IMPLICIT_SUBMIT != 0 {
-                    self.implicit_submission(arena, self.to);
-                }
+                self.implicit_submission(arena, self.to);
                 p.at = PressAt::Accelerator;
             },
             // Control / Meta with A, X, C, V: all the content selected — an editing host's root editable element's (a
@@ -1740,17 +1745,21 @@ impl KeyGesture {
         }
     }
 
-    // HTML implicit submission from `control` — Enter in it, or a `set("…\n")` — its form (`implicit_submission_form`)
-    // submitted by a click at its default button, whose activation submits it, a click listener that cancels it stopping
-    // it; a disabled one blocking the submission — or, with none, an interactive submission from the form itself. A
-    // dirtied field commits its `change` before the `submit`, keeping focus (Chrome and Firefox).
+    // HTML implicit submission from `control` — Enter in it, or a `set("…\n")`. A dirtied field commits its `change` first,
+    // keeping focus, and where it submits nothing too, in no form (Chrome and Firefox): whether it is one that submits.
+    fn commit_for_submission(&mut self, arena: &RealmArena, control: NodeId) -> bool {
+        self.tell(Step::Commit(control));
+        arena.submits_implicitly(control)
+    }
+    // …then its form, as the `change` listeners left it (`implicit_submission_form`), is submitted by a click at its default
+    // button, whose activation submits it, a click listener that cancels it stopping it; a disabled one blocking the
+    // submission — or, with none, an interactive submission from the form itself.
     fn implicit_submission(&mut self, arena: &RealmArena, control: NodeId) {
         let Some(form) = arena.implicit_submission_form(control) else { return };
         let button = arena.default_button_of(form);
         if button.is_some_and(|b| arena.is_actually_disabled(b)) {
             return;
         }
-        self.tell(Step::Commit(control));
         self.tell(button.map_or(Step::Submit(form), |b| Step::Activate(b, 0)));
     }
 }
@@ -1860,7 +1869,7 @@ impl KeyGesture {
             },
             SetAt::Write => {
                 let (n, text) = (set.n, std::mem::take(&mut set.text));
-                set.at = SetAt::Submit;
+                set.at = SetAt::Commit;
                 // (…a date's or a time's cleared first as WebDriver clears it, the focus off it after: the keys to come are its
                 // first field's. ChromeDriver leaves one half filled in as it is, against that text)
                 arena.enter_temporal(n);
@@ -1913,10 +1922,12 @@ impl KeyGesture {
                 }
             },
             // A value ending in a line feed submits as Enter in the field does.
+            SetAt::Commit => {
+                let submits = set.how & SET_SUBMIT != 0 && self.commit_for_submission(arena, set.n);
+                set.at = if submits { SetAt::Submit } else { SetAt::Done };
+            },
             SetAt::Submit => {
-                if set.how & SET_SUBMIT != 0 {
-                    self.implicit_submission(arena, set.n);
-                }
+                self.implicit_submission(arena, set.n);
                 set.at = SetAt::Done;
             },
             SetAt::Done => {},

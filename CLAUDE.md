@@ -826,6 +826,17 @@ Firefox 162, but for those that give a date:
   §4.4.15.2 applies the new one as "animation's current time is unresolved" (`web_animations_spec.rb`; 2026-12-31).
 - What a shared worker's script throws as it is run fires an ErrorEvent at its SharedWorkers, where HTML reports up from a dedicated
   worker alone (`shared_worker_error_spec.rb`; 2026-12-31).
+- `slot.assign()` signals a slot given other nodes than it was last given where those are not the ones assigned to it: one is not its
+  host's child, or its root assigns by name and the node is not the slot's by name already, where DOM signals only as the assigned
+  nodes change (`slot_signal_spec.rb`; 2026-12-31).
+- The upload's events of a same-origin XMLHttpRequest fire where the page has got its `upload` by the end of the request's `loadstart`,
+  whether or not anything listens yet, and its `timeout` where it has got it by the time that is due, where XHR sets its upload listener
+  flag by the listeners there are as `send()` is called (`xhr_phases_spec.rb`; 2026-12-31).
+- A `font-family` of one identifier given in quotes is written without them, `"emoji"` and `"ui-serif"` too, where CSSOM keeps a
+  string — but not a keyword both know, `"serif"` or `"math"` (`cssom_declarations_spec.rb`; 2026-12-31).
+- A range's value has 15 digits, a whole number all of its own, and an exponent from 1e18, where HTML has the best representation of the
+  number; an input that a listener of its press made another control has no click, nor has what it is in; and a range its `input`
+  listener moved takes no focus (`range_slider_spec.rb`, `click_activation_spec.rb`; 2026-12-31).
 - A window shows a frame of another origin by its container's `name`, to its own origin and to others, where HTML's document-tree child
   navigable target name property set takes only the frames of the window's origin (`cross_origin_objects_spec.rb`; 2026-12-31).
 - `scroll()`, `scrollTo()` and `scrollBy()` called on another origin's window throw the SecurityError, where Web IDL rejects the promise

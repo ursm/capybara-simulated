@@ -1252,6 +1252,16 @@ RSpec.describe 'table layout' do
     )
   end
 
+  # …and is as wide as that makes of its `min-height`, where its columns are not. Chrome and Firefox.
+  it 'makes the width of a table of a ratio of its min-height' do
+    expect_boxes(
+      '<table class="m" style="aspect-ratio:1;min-height:200px;border-spacing:0"><td style="padding:0">ab</td></table>' =>
+        [[0, 0, 200, 200]],
+      '<table class="m" style="aspect-ratio:1;min-height:200px;max-width:150px;border-spacing:0"><td style="padding:0">ab</td></table>' =>
+        [[0, 0, 150, 200]]
+    )
+  end
+
   # The baseline of an inline-table is that of its first row, a cell's content edge where nothing in the row is aligned by its
   # baseline (§17.5.3, CSS Box Alignment 3 §9.1).
   it 'sets a table on a line, or in a flex row, by its first row' do

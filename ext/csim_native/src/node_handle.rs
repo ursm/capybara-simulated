@@ -603,7 +603,11 @@ const LEGACY_LISTENED_AT: usize = 4;
 impl ListenerTypes {
     // Whether anything, a node or a window, has had a listener of the end of an animation's iteration.
     pub(crate) fn hear_iterations(&self) -> bool {
-        ["animationiteration", "webkitAnimationIteration"].iter().any(|&ty| self.types.contains(ty))
+        ["animationiteration", "webkitAnimationIteration"].iter().any(|&ty| self.heard(ty))
+    }
+    // …or of `ty`, a type a window's listeners of are noted too (events.js `NOTED_OF_WINDOWS`).
+    pub(crate) fn heard(&self, ty: &str) -> bool {
+        self.types.contains(ty)
     }
     fn gained(&mut self) {
         self.gained = self.gained.wrapping_add(1);

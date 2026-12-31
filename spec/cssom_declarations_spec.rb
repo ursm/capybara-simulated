@@ -225,4 +225,22 @@ RSpec.describe 'CSSOM declaration blocks' do
       [], true, true, false
     ])
   end
+
+  # A family of one identifier is written without the quotes it was given — where CSSOM keeps a string a string, Chrome and
+  # Firefox write `Lato` — one that would read as another value without them keeps them, a generic family neither knows
+  # (`emoji`, `ui-serif`) none. (One of several words keeps them
+  # too, as the text has it and Chrome; Firefox writes those bare.)
+  it 'writes a font family of one identifier without quotes' do
+    got = page.evaluate_script(<<~'JS')
+      ['"Lato"', "'Lato'", 'Lato', '"serif"', '"inherit"', '"1x"', '"a,b"', '"Lato Medium"', 'Lato  Medium', '"Lato", serif', 'emoji', '"emoji"', '"ui-serif"', '"math"'].map((family) => {
+        const d = document.createElement('div');
+        d.style.fontFamily = family;
+        document.body.append(d);
+        return [d.style.fontFamily, getComputedStyle(d).fontFamily];
+      })
+    JS
+    expect(got).to eq([
+      'Lato', 'Lato', 'Lato', '"serif"', '"inherit"', '"1x"', '"a,b"', '"Lato Medium"', 'Lato Medium', 'Lato, serif', 'emoji', 'emoji', 'ui-serif', '"math"'
+    ].map {|family| [family, family] })
+  end
 end

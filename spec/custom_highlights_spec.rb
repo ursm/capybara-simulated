@@ -167,4 +167,20 @@ RSpec.describe 'custom highlights' do
     session.execute_script 'inner.CSS.highlights.set("a", new inner.Highlight(range))'
     expect(colours(session, [22, 24])).to eq([:yellow])
   end
+
+  # `::highlight(*)` is every highlight's, one of its own name over it whichever comes first — but not over a rule of a higher
+  # specificity. (No style is its own to `getComputedStyle`: Firefox; Chrome gives it one.)
+  it 'styles any highlight by ::highlight(*)' do
+    session = page('::highlight(b) { color: red } ::highlight(*) { color: lime } p.c::highlight(*) { background: yellow }', '<p id=p class=c>XXXX</p>')
+    session.execute_script 'mark("a", p, 0, 1); mark("b", p, 1, 2)'
+    expect(colours(session, *LETTERS.map {|x| [x, 50] })).to eq(%i[lime red blue blue])
+    expect(colours(session, *LETTERS.map {|x| [x, 33] })).to eq(%i[yellow yellow white white])
+    got = session.evaluate_script(<<~'JS')
+      [
+        ...['b', '\\*', 'other', '*'].map((name) => getComputedStyle(p, `::highlight(${name})`).color),
+        document.querySelector('::highlight(*)'), CSS.supports('selector(::highlight( * ))')
+      ]
+    JS
+    expect(got).to eq(['rgb(255, 0, 0)', 'rgb(0, 255, 0)', 'rgb(0, 255, 0)', '', nil, true])
+  end
 end

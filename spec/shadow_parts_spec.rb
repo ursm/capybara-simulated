@@ -118,4 +118,17 @@ RSpec.describe 'CSS shadow parts' do
     JS
     expect(got).to eq('rgb(0, 128, 0)')
   end
+
+  # …and `:lang()` (Chrome, Firefox), whose language a part has of the shadow tree it is in.
+  it 'matches :lang() after ::part()' do
+    s = page('x-a::part(p):lang(fr) { color: rgb(0, 128, 0) }', '<x-a id="x" lang="fr"></x-a>')
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const sr = document.getElementById('x').attachShadow({mode: 'open'});
+        sr.innerHTML = '<span part="p">x</span><span part="p" lang="de">x</span>';
+        return [...sr.children].map((el) => getComputedStyle(el).color);
+      })()
+    JS
+    expect(got).to eq(['rgb(0, 128, 0)', 'rgb(0, 0, 0)'])
+  end
 end

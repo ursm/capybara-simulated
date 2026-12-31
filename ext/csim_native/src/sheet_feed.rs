@@ -295,7 +295,7 @@ fn owner_sheet_ids(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'
     Ok(ids)
 }
 // …one owner's: a `<style>`'s (`style_sheet`), else a fetched one (`fetched_sheet`).
-fn owner_sheet(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, owner: NodeId) -> Result<Option<(u32, u32)>, Terminated> {
+pub(crate) fn owner_sheet(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, owner: NodeId) -> Result<Option<(u32, u32)>, Terminated> {
     let style = realm(scope, cid).get(owner).is_some_and(|n| n.kind == NodeKind::Element && &*n.local_name == "style");
     if style { style_sheet(scope, cid, host, owner) } else { fetched_sheet(scope, cid, host, owner) }
 }

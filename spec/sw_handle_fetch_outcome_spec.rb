@@ -49,6 +49,8 @@ RSpec.describe 'Handle Fetch outcomes', :app_answers_every_host do
         raced << env.values_at('HTTP_X_RACE', 'HTTP_COOKIE', 'HTTP_REFERER') if req.path_info == '/raced'
         case req.path_info
         when '/sw.js' then [200, {'content-type' => 'text/javascript'}, [sw]]
+        when '/raced-missing' then [404, {'content-type' => 'text/html'}, ['<!doctype html><body>missing']]
+        when '/raced-away' then [302, {'location' => '/arrived'}, []]
         else [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset=utf-8><body>page']]
         end
       }
@@ -144,6 +146,24 @@ RSpec.describe 'Handle Fetch outcomes', :app_answers_every_host do
     expect(requests).not_to include('HEAD /raced')
     session.evaluate_async_script("const done = arguments[0]; fetch('/raced').then(r => done(r.status));")
     expect(requests).to include('GET /raced')
+  end
+
+  # …whose network leg is the response there is where the handler answers nothing, whatever its status: asked for once.
+  it 'takes a raced 404 or redirect whose handler answers nothing, with no second request' do
+    session = controlled_session
+    requests.clear
+    got = session.evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      Promise.all(['/raced-missing', '/raced-away'].map((url) => fetch(url).then((r) => [r.status, r.redirected]))).then(done);
+    JS
+    expect(got).to eq([[404, false], [200, true]])
+    expect(requests).to contain_exactly('GET /raced-missing', 'GET /raced-away', 'GET /arrived')
+    requests.clear
+    session.visit '/raced-missing'
+    expect(session).to have_text('missing')
+    session.visit '/raced-away'
+    expect(session).to have_current_path('/arrived')
+    expect(requests).to eq(['GET /raced-missing', 'GET /raced-away', 'GET /arrived'])
   end
 
   # Handle Fetch's network leg is "fetch given request" — the request itself, not a bare GET of its URL: its author's

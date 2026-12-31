@@ -172,4 +172,50 @@ RSpec.describe 'FontFace bindings' do
     JS
     expect(got).to eq([%w[frame:Both page:Both], 'loaded', 'loaded'])
   end
+
+  # `width` is the descriptor and `stretch` its alias (css-fonts-4 §4.4.1), the one that wins where a face is given both, a bad
+  # one too; `variant` is of a descriptor the draft has dropped, and is always `normal` (Firefox; Chrome parses it still).
+  it 'has the width under both of its names' do
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const read = (f) => [f.width, f.stretch, f.status];
+        const face = (descriptors) => new FontFace('A', 'local(x)', descriptors);
+        const f = face({width: 'condensed'});
+        const out = [
+          read(f), read(face({stretch: '125%'})), read(face({stretch: 'bad', width: 'condensed'})),
+          face({stretch: 'condensed', width: 'bad'}).status
+        ];
+        f.stretch = 'expanded';
+        out.push(read(f));
+        let error = null;
+        try { f.width = 'wide'; } catch (e) { error = e.name; }
+        f.variant = 'small-caps';
+        return [...out, error, read(f), f.variant];
+      })()
+    JS
+    expect(got).to eq([
+      ['condensed', 'condensed', 'unloaded'], ['125%', '125%', 'unloaded'], ['condensed', 'condensed', 'unloaded'], 'error',
+      ['expanded', 'expanded', 'unloaded'], 'SyntaxError', ['expanded', 'expanded', 'unloaded'], 'normal'
+    ])
+  end
+
+  # The face of a rule says its family without quotes wherever identifiers make the name, whichever way the rule has it. (The
+  # names of the second row are Firefox's, which parse as those families again: Chrome has each of them bare.)
+  it 'names the family of a rule as identifiers' do
+    got = session.evaluate_script(<<~'JS')
+      ['"Lato"', '"Lato Medium"', "'é'", 'Lato  Medium', '"serif"', '"1x"', '"a, b"', '"a  b"', '""'].map((family) => {
+        const style = document.createElement('style');
+        style.textContent = `@font-face { font-family: ${family}; src: local(x); font-width: expanded }`;
+        document.head.append(style);
+        const [face] = document.fonts;
+        const width = face.width;
+        style.remove();
+        return [face.family, width];
+      })
+    JS
+    expect(got).to eq([
+      'Lato', 'Lato Medium', 'é', 'Lato Medium',
+      '"serif"', '"1x"', '"a, b"', '"a  b"', '""'
+    ].map {|family| [family, 'expanded'] })
+  end
 end

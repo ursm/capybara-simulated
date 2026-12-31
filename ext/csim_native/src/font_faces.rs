@@ -218,7 +218,7 @@ pub(crate) fn record(d: &style::properties::font_face::Descriptors, referrer: Op
     let family = d.font_family.as_ref()?.name.to_string().to_ascii_lowercase();
     let sources = source_list(d.src.as_ref());
     let stretch = d
-        .font_stretch
+        .font_width
         .as_ref()
         .and_then(|s| s.compute())
         .map(|s| (f64::from(s.0.to_percentage().0) * 100.0, f64::from(s.1.to_percentage().0) * 100.0));
@@ -415,7 +415,7 @@ pub(crate) fn family_list(stack: &str) -> Vec<(String, bool)> {
 pub(crate) const FACE_ATTRIBUTE_DESCRIPTORS: [&str; 11] = [
     "font-style",
     "font-weight",
-    "font-stretch",
+    "font-width",
     "unicode-range",
     "font-feature-settings",
     "font-variation-settings",
@@ -426,11 +426,11 @@ pub(crate) const FACE_ATTRIBUTE_DESCRIPTORS: [&str; 11] = [
     "size-adjust",
 ];
 
-// What the FontFaceSet makes of an `@font-face` rule (CSS Font Loading §2.2, a CSS-connected face): its `font-family` and
-// `src` as declared, whether it is a face at all — one names a family and a source this UA would try (a rule of only
-// `format("embedded-opentype")` sources is none: Chrome) — what makes it the same face from one read to the next (its
-// family's name and its sources, resolved: not its text, which a descriptor rewritten changes), and each attribute's
-// descriptor as declared, empty where it declares none.
+// What the FontFaceSet makes of an `@font-face` rule (CSS Font Loading §2.3, a CSS-connected face): the family its face says
+// it is of (`family_as_identifiers`), its `src` as declared, whether it is a face at all — one names a family and a source
+// this UA would try (a rule of only `format("embedded-opentype")` sources is none: Chrome) — what makes it the same face
+// from one read to the next (its family's name and its sources, resolved: not its text, which a descriptor rewritten
+// changes), and each attribute's descriptor as declared, empty where it declares none.
 #[derive(Clone, PartialEq)]
 pub(crate) struct RuleFace {
     pub(crate) family: String,
@@ -444,6 +444,7 @@ pub(crate) fn rule_face(declared: &[(&str, String)]) -> RuleFace {
     let (family, src) = (of("font-family"), of("src"));
     let sources = face_sources(&src, "about:blank").unwrap_or_default();
     let name = family_descriptor(&family).map_or_else(|| family.trim().to_owned(), |(name, _)| name);
+    let connected_family = family_as_identifiers(&name);
     let mut identity = name;
     for source in &sources {
         identity.push('\n');
@@ -455,7 +456,7 @@ pub(crate) fn rule_face(declared: &[(&str, String)]) -> RuleFace {
     RuleFace {
         is_face: !family.is_empty() && !sources.is_empty(),
         attributes: FACE_ATTRIBUTE_DESCRIPTORS.map(of),
-        family,
+        family: connected_family,
         src,
         identity,
     }
@@ -493,6 +494,16 @@ pub(crate) fn family_descriptor(value: &str) -> Option<(String, String)> {
         Ok((words.join(" "), out))
     });
     parsed.ok()
+}
+// …the family `name` as identifiers wherever it can be written so with no escape, else a string: a CSS-connected FontFace's
+// `family`, whichever its rule has it as (`"Lato Medium"` is `Lato Medium`: Chrome and Firefox. Of a name no identifiers make,
+// Firefox's, which parses as that family again; Chrome has it bare).
+fn family_as_identifiers(name: &str) -> String {
+    family_descriptor(name).map(|(_, serialized)| serialized).filter(|serialized| serialized == name).unwrap_or_else(|| {
+        let mut out = String::new();
+        let _ = cssparser::serialize_string(name, &mut out);
+        out
+    })
 }
 // …and the family a FontFace is constructed with (csswg-drafts#6236, RESOLVED 2026-03-11: "If a FontFace is constructed
 // with an invalid font-family name, treat it as a quoted string rather than throwing" — the draft's SyntaxError step
@@ -608,9 +619,9 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 // of its grammar, or the name no descriptor's. (OPEN: a `@font-face` rule's own `font-weight: auto` the style system still
 // drops — its range grammars have no `auto`; a change for the ursm/stylo fork.)
 pub(crate) fn descriptor(name: &str, value: &str) -> Option<String> {
-    // (…`auto` for `font-weight`, `font-style` and `font-stretch` — CSS Fonts 4's grammar, Chrome's too — which the
+    // (…`auto` for `font-weight`, `font-style` and `font-width` — CSS Fonts 4's grammar, Chrome's too — which the
     // style system's descriptor grammar does not have)
-    if matches!(name, "font-weight" | "font-style" | "font-stretch") {
+    if matches!(name, "font-weight" | "font-style" | "font-width") {
         let mut input = cssparser::ParserInput::new(value);
         if cssparser::Parser::new(&mut input).parse_entirely(|i| i.expect_ident_matching("auto").map_err(cssparser::ParseError::<()>::from)).is_ok() {
             return Some("auto".to_owned());
@@ -638,7 +649,7 @@ fn parsed_descriptor(name: &str, value: &str, base: &str) -> Option<style::prope
 // attributes, the descriptors' initial values) — none for no FontFace attribute's.
 pub(crate) fn descriptor_default(name: &str) -> Option<&'static str> {
     Some(match name {
-        "font-style" | "font-weight" | "font-stretch" | "font-feature-settings" | "font-variation-settings" => "normal",
+        "font-style" | "font-weight" | "font-width" | "font-feature-settings" | "font-variation-settings" => "normal",
         "ascent-override" | "descent-override" | "line-gap-override" => "normal",
         "unicode-range" => "U+0-10FFFF",
         "font-display" => "auto",

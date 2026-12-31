@@ -2,10 +2,11 @@
 // element's native appearance"), and the widget inside it — a tick, a dot, an arrow, a track and its thumb, the fields of a
 // date — which HTML leaves to the user agent: Chrome's look, measured on a desktop's light theme.
 
+use style::computed_values::box_sizing::T as BoxSizing;
 use style::computed_values::overflow_x::T as Overflow;
 use style::computed_value_flags::ComputedValueFlags;
 use style::properties::ComputedValues;
-use style::values::computed::{Appearance, Resize};
+use style::values::computed::{Appearance, Length, LengthPercentage, MaxSize, Resize, Size};
 use style::values::generics::color::ColorOrAuto;
 
 use super::edges::{Piece, Rounded};
@@ -15,6 +16,7 @@ use crate::canvas_path::{line_rings, Ring};
 use crate::canvas_state::Color;
 use crate::dom::{NodeId, RealmArena};
 use crate::input_value::Attrs;
+use crate::style::StyleEngine;
 use crate::temporal_fields::Part;
 
 // The colours of a control: its lines and its faces, and of a disabled one, whose are fainter; and the accent.
@@ -154,6 +156,50 @@ pub(crate) fn part_at(arena: &RealmArena, el: NodeId, (x, y): (f64, f64)) -> Opt
     });
     Some(ControlPart::Field(at.filter(|_| x >= left && (top..bottom).contains(&y))))
 }
+// The value the range `el` is slid to by the pointer at the viewport point `point`, as it is laid out: the one that has the
+// middle of its `thumb`, so long along it, there — but for a press (`press`) on the thumb, which leaves it where it is (Chrome 159; Firefox 162
+// brings its middle to the press, and leaves the padding out of account: HTML says neither, 2026-12-31).
+pub(crate) fn slid_to(arena: &RealmArena, el: NodeId, point: [f64; 2], thumb: f64, press: bool) -> Option<String> {
+    let (n, along) = (arena.get(el)?, Along::range(arena, el)?);
+    let (attrs, room) = (Attrs::of(n), along.length() - thumb);
+    let to = along.at(crate::geometry::untransformed(arena, el, point)?) - thumb / 2.0;
+    if press {
+        let now = crate::input_value::range_position(&arena.sanitized_value(n, "range"), &attrs)?;
+        if (to - now * room).abs() < thumb / 2.0 {
+            return None;
+        }
+    }
+    Some(crate::input_value::range_value_at(if room > 0.0 { to / room } else { 0.0 }, &attrs))
+}
+// How long along it the thumb of the range `el` is.
+pub(crate) fn thumb_of(arena: &RealmArena, engine: Option<&StyleEngine>, el: NodeId) -> Option<f64> {
+    let (s, along) = (crate::geometry::box_style(arena, el)?, Along::range(arena, el)?);
+    let drawn = engine.and_then(|engine| thumb_length(arena, engine, el, &along));
+    Some(drawn.unwrap_or(THUMB * f64::from(s.effective_zoom.value())))
+}
+// How long along its range the thumb is that the page draws itself, its `::-webkit-slider-thumb` of `appearance: none`: as
+// long as its declarations have its border box, as the range where they have it no size, or as its edges alone where that is
+// to be its content's, of which it has none — None for the native one, which
+// is of its own size whatever they say (Chrome).
+fn thumb_length(arena: &RealmArena, engine: &StyleEngine, el: NodeId, along: &Along) -> Option<f64> {
+    let s = engine.thumb_style(arena, el).filter(|s| s.get_box().clone_appearance() == Appearance::None)?;
+    let (pos, padding, border, room) = (s.get_position(), s.get_padding(), crate::walk::used_borders(&s), along.length());
+    let resolved = |lp: &LengthPercentage| f64::from(lp.resolve(Length::new(room as f32)).px());
+    let (size, min, max, sides) = if along.vertical {
+        (&pos.height, &pos.min_height, &pos.max_height, [(&padding.padding_top, border[0]), (&padding.padding_bottom, border[2])])
+    } else {
+        (&pos.width, &pos.min_width, &pos.max_width, [(&padding.padding_left, border[3]), (&padding.padding_right, border[1])])
+    };
+    let edges: f64 = sides.iter().map(|(padding, border)| resolved(&padding.0) + border).sum();
+    let declared = |lp: &LengthPercentage| if pos.box_sizing == BoxSizing::BorderBox { resolved(lp).max(edges) } else { resolved(lp) + edges };
+    let sized = |size: &Size| match size {
+        Size::LengthPercentage(lp) => Some(declared(&lp.0)),
+        Size::MinContent | Size::MaxContent | Size::FitContent => Some(edges),
+        _ => None,
+    };
+    let most = if let MaxSize::LengthPercentage(lp) = max { declared(&lp.0) } else { f64::INFINITY };
+    Some(sized(size).unwrap_or(room).min(most).max(sized(min).unwrap_or(edges)))
+}
 fn label_width(font: Font, text: &str) -> f64 {
     let units: Vec<u16> = text.encode_utf16().collect();
     crate::font::with_font(font.face, |fm| fm.measure_run(&units, font.size, 0.0, 0.0, 0.0, 0.0, 0.0)).unwrap_or(0.0)
@@ -180,6 +226,20 @@ struct Along {
     reversed: bool,
 }
 impl Along {
+    fn of(s: &ComputedValues, rect: [f64; 4]) -> Along {
+        Along { rect, vertical: s.writing_mode.is_vertical(), reversed: !s.writing_mode.is_bidi_ltr() }
+    }
+    // …the one the range `el` is, along its content box as it is laid out.
+    fn range(arena: &RealmArena, el: NodeId) -> Option<Along> {
+        let ([left, top, w, h], e) = (crate::geometry::laid_out_box(arena, el)?, crate::geometry::edges(arena, el)?);
+        let [over, right, under, before] = std::array::from_fn(|k| e[k] + e[k + 4]);
+        Some(Along::of(&*crate::geometry::box_style(arena, el)?, [left + before, top + over, w - before - right, h - over - under]))
+    }
+    // How far along it a point is.
+    fn at(&self, [x, y]: [f64; 2]) -> f64 {
+        let from_near = if self.vertical { y - self.rect[1] } else { x - self.rect[0] };
+        if self.reversed { self.length() - from_near } else { from_near }
+    }
     fn length(&self) -> f64 {
         self.rect[if self.vertical { 3 } else { 2 }]
     }
@@ -310,7 +370,7 @@ impl Painter<'_> {
     // A range, a progress bar or a meter: its bar, as much of it filled as it holds, and a range's thumb.
     fn paint_bar(&mut self, el: NodeId, s: &ComputedValues, kind: Kind, rect: [f64; 4], accent: Color, faint: bool, unit: f64) {
         let Some(node) = self.arena.get(el) else { return };
-        let along = Along { rect, vertical: s.writing_mode.is_vertical(), reversed: !s.writing_mode.is_bidi_ltr() };
+        let along = Along::of(s, rect);
         let (length, thumb) = (along.length(), THUMB * unit);
         let (filled, color) = match kind {
             Kind::Range => {

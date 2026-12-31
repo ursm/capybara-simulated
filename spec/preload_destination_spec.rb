@@ -100,4 +100,38 @@ RSpec.describe 'a preload’s destination' do
     expect(poll_until { requested.size == 4 }).to be true
     expect(requested).to eq(%w[/400 /x1 /x1b /fetch])
   end
+
+  # …and nothing where that has no candidate and there is no `href`: not the page itself.
+  it 'fetches nothing for an `imagesrcset` of no candidate' do
+    requested = []
+    s         = simulated_session(lambda {|env|
+      requested << env['PATH_INFO']
+      [200, {'content-type' => 'text/html'}, [<<~HTML]]
+        <!doctype html><meta charset=utf-8>
+        <link rel=preload as=image imagesrcset="/a 0w"><link rel=preload as=image href="/b" imagesrcset="/a 0w"><body>
+      HTML
+    })
+    s.visit '/'
+    expect(poll_until { requested.include?('/b') }).to be true
+    expect(requested).to eq(%w[/ /b])
+  end
+
+  # A request's blob URL entry is had as its URL is parsed (Fetch), so a link has the blob its URL named as it was inserted.
+  it 'has the blob of a URL revoked once the link is in' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!doctype html><body>']] })
+    s.visit '/'
+    got = s.evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      const hint = (rel, as, revoked) => new Promise((resolve) => {
+        const link = Object.assign(document.createElement('link'), {rel, href: URL.createObjectURL(new Blob(['body { z-index: 7 }'], {type: 'text/css'}))});
+        if (as) link.as = as;
+        link.onload = link.onerror = (e) => resolve(e.type);
+        if (revoked) URL.revokeObjectURL(link.href);
+        document.head.append(link);
+        URL.revokeObjectURL(link.href);
+      });
+      Promise.all([hint('preload', 'style'), hint('preload', 'fetch'), hint('prefetch'), hint('stylesheet'), hint('modulepreload', 'style'), hint('preload', 'style', true)]).then((events) => done([...events, getComputedStyle(document.body).zIndex]));
+    JS
+    expect(got).to eq(%w[load load load load load error 7])
+  end
 end

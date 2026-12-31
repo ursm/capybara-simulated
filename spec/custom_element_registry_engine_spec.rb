@@ -261,4 +261,107 @@ RSpec.describe 'custom element registries in the engine' do
     s = session_for('/' => page)
     expect(s.evaluate_script('__log')).to eq(%w[inner:y-y:true outer:x-x:true innerZ:z-z:false ctorU:true u:true])
   end
+
+  # The parser makes an element of the definition its intended parent's registry has (HTML "create an element for the
+  # token": "Let registry be the result of looking up a custom element registry given intendedParent") — as it comes to
+  # it, after a microtask checkpoint, `document.write()` refused in its constructor. Chrome, Firefox.
+  it "constructs what the parser comes to in a scoped shadow root by that root's registry" do
+    page = <<~HTML
+      <!doctype html><meta charset=utf-8><body><script>
+        window.__log = [];
+        customElements.define('x-foo', class extends HTMLElement { constructor() { super(); __log.push('global'); } });
+      </script>
+      <div id=host><template shadowrootmode=open shadowrootcustomelementregistry><script>
+        const root = host.shadowRoot, registry = new CustomElementRegistry();
+        registry.define('x-foo', class extends HTMLElement {
+          constructor() {
+            super();
+            __log.push('scoped');
+            try { document.write('<i>'); } catch (e) { __log.push(e.name); }
+          }
+        });
+        registry.initialize(root);
+        Promise.resolve().then(() => __log.push('microtask'));
+      </script><x-foo></x-foo></template></div>
+      <x-foo></x-foo>
+    HTML
+    s = session_for('/' => page)
+    expect(s.evaluate_script('__log')).to eq(%w[microtask scoped InvalidStateError global])
+    expect(s).to have_no_css('i')
+  end
+
+  # …and where a script moved that parent to another document, `document.open()` and the rest are refused in both: the
+  # element's node document's counter is held, and the parsed document's. Chrome, Firefox.
+  it 'refuses dynamic markup insertion in the documents of the parser and of the element it makes' do
+    s = session_for('/' => '<!doctype html><meta charset=utf-8><body><iframe></iframe><iframe></iframe>')
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const [parsed, target] = [frames[0].document, frames[1].document], log = [];
+        const refused = (where) => {
+          for (const [name, doc] of Object.entries({parsed, target})) {
+            for (const how of ['write', 'close', 'open']) {
+              try { doc[how](''); log.push(`${where} ${name} ${how}`); } catch (e) { if (e.name !== 'InvalidStateError') log.push(e.name); }
+            }
+          }
+          log.push(where);
+        };
+        frames[1].customElements.define('x-probe', class extends frames[1].HTMLElement {
+          static observedAttributes = ['title'];
+          constructor() { super(); refused('constructor'); }
+          attributeChangedCallback() { refused('attribute'); }
+        });
+        window.move = (el) => target.body.append(el);
+        parsed.open();
+        parsed.write('<div id=p><script>parent.move(document.getElementById("p"))<\\/script><x-probe title=t></x-probe></div><u></u>');
+        parsed.close();
+        return [log, target.querySelectorAll('#p > x-probe').length, parsed.querySelectorAll('u').length];
+      })()
+    JS
+    expect(got).to eq([%w[constructor attribute], 1, 1])
+  end
+
+  # A template's `innerHTML`, and a contextual fragment of a range in it, are of its contents' registry — none — whatever
+  # registry the template has; what `importNode()` copies of no registry is of the document's own, a scoped one too.
+  # Chrome, Firefox.
+  it "makes a template's markup of no registry, and an imported copy of its document's" do
+    s = session_for('/' => '<!doctype html><meta charset=utf-8><body>')
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const registry = new CustomElementRegistry();
+        registry.define('x-a', class extends HTMLElement {});
+        const template = document.createElement('template', {customElementRegistry: registry});
+        template.innerHTML = '<x-a></x-a>';
+        const inner = template.content.firstChild;
+        const range = document.createRange();
+        range.selectNodeContents(template);
+        const contextual = range.createContextualFragment('<x-a></x-a>').firstChild;
+        const doc = document.implementation.createHTMLDocument('');
+        registry.initialize(doc);
+        const imported = doc.importNode(inner, true);
+        return [template.customElementRegistry === registry, inner.customElementRegistry, contextual.customElementRegistry, imported.customElementRegistry === registry];
+      })()
+    JS
+    expect(got).to eq([true, nil, nil, true])
+  end
+
+  # `shadowrootcustomelementregistry` tells the parser that a root's registry is not its document's: written but where
+  # both are a window's, or both none (HTML "shouldAppendRegistryAttribute").
+  it "serializes a shadow root whose registry is not its document's as one of its own" do
+    s = session_for('/' => '<!doctype html><meta charset=utf-8><body>')
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const html = (doc, init, options = {}) => {
+          const host = doc.createElement('div', options);
+          host.attachShadow({mode: 'open', serializable: true, ...init});
+          return host.getHTML({serializableShadowRoots: true}).includes('shadowrootcustomelementregistry');
+        };
+        const inert = document.implementation.createHTMLDocument('');
+        const scoped = new CustomElementRegistry();
+        return [html(document, {}), html(document, {customElementRegistry: scoped}), html(document, {customElementRegistry: null}),
+                html(document, {customElementRegistry: null}, {customElementRegistry: null}),
+                html(inert, {}), html(inert, {customElementRegistry: scoped})];
+      })()
+    JS
+    expect(got).to eq([false, true, true, true, false, true])
+  end
 end

@@ -1209,13 +1209,14 @@ impl Input {
     fn has_automatic_min_h(&self) -> bool {
         is_auto(self.min_h) && !self.pct_size(4)
     }
-    // The border-box height a box's preferred aspect ratio makes of the width `w`, where its own is automatic.
+    // The border-box height a box's preferred aspect ratio makes of the width `w`, where its own is automatic: no less than its
+    // edges.
     fn ratio_height(&self, w: f64) -> Option<f64> {
         if !(self.aspect > 0.0) || self.replaced || !is_auto(self.height) || !w.is_finite() {
             return None;
         }
         let content = self.aspect_content || !self.border_box;
-        Some(if content { self.content_w(w) / self.aspect + self.sized_edges_y() } else { w / self.aspect })
+        Some(if content { self.content_w(w) / self.aspect + self.sized_edges_y() } else { (w / self.aspect).max(self.sized_edges_y()) })
     }
     // This record with its automatic height through its preferred aspect ratio from the border-box width `w` it is laid
     // out at (CSS Sizing 4 §4.2) — a non-replaced box's: a replaced one's is its intrinsic size's — the box-sizing box's
@@ -3808,7 +3809,8 @@ fn lay_lines<'a>(
                 let forced_open = open.iter().map(|o| o.frag).filter(|_| $forced);
                 for fi in line_frags.iter().chain(&line_empties).copied().chain(forced_open) {
                     let ib = &frags[fi].ib;
-                    if (ib.strut_lh != 0.0 || ib.strut_asc != 0.0) && (!ib.quirky || frags[fi].direct_line == line_no + 1) {
+                    // (…one of no height too where it hangs from the line: what is in it is so far from its baseline)
+                    if (ib.strut_lh != 0.0 || ib.strut_asc != 0.0 || frags[fi].hung != 0) && (!ib.quirky || frags[fi].direct_line == line_no + 1) {
                         let own = &now[frags[fi].run];
                         let styled = line_no == 0 && !styled.is_empty() && own.kind == RUN_OPEN && !own.line_height.is_nan();
                         let (lh, asc) = if styled { (own.line_height, own.asc) } else { (ib.strut_lh, ib.strut_asc) };
@@ -11628,7 +11630,8 @@ fn measure_table(
     let border_w = match &cols {
         Some(cols) if n.self_sizes && is_auto(n.width) => {
             let (imin, imax) = table_min_max(&n, &g, cols, n.edges_x());
-            own_used_width(&n, imin.max(w.min(imax)))
+            // (…and between what its ratio makes of its `min-height` and its `max-height`)
+            own_used_width(&n, within_height_bounds(&n, w.min(imax)).max(imin))
         }
         _ => w,
     };

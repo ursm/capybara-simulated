@@ -2509,6 +2509,14 @@ fn scroll_size_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 fn laid_out_scroll_size_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
     answer_into(scope, &args, rv, |arena, id| scroll_size(arena, id).map(|[w, h, ..]| [w, h]));
 }
+// The viewport point `point` carried back through the transforms that turn `id`'s box: where it is beside that box as it is
+// laid out (`laid_out_box`). None where nothing maps back.
+pub(crate) fn untransformed(arena: &RealmArena, id: NodeId, point: [f64; 2]) -> Option<[f64; 2]> {
+    match transform_chain(arena, id) {
+        Some(m) => project(&inverse_homography(&m)?, point[0], point[1]),
+        None => Some(point),
+    }
+}
 // __dom.paddingEdgeOffset(nid, out, x, y, content): where the viewport point (`x`, `y`) is, written to `out`, from the corner of the padding edge of
 // `nid`'s box, carried back through the transforms that turn both — a mouse event's offset (CSSOM View: "ignoring the transforms
 // that apply to the element and its ancestors") — of `content` in the box, which scrolls with it, from where that has carried the
@@ -2525,10 +2533,7 @@ fn padding_edge_offset_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
             let style = box_style(arena, id)?;
             let bordered = !(is_boxless(arena, id, &style) || non_replaced_inline(arena, id, &style));
             let e = if bordered { declared_edges(arena, id).unwrap_or([0.0; 12]) } else { [0.0; 12] };
-            let [x, y] = match transform_chain(arena, id) {
-                Some(m) => project(&inverse_homography(&m)?, point[0], point[1])?,
-                None => point,
-            };
+            let [x, y] = untransformed(arena, id, point)?;
             // (…the root's scrolling the viewport's, which has moved its box)
             let [across, down] = arena.get(id).filter(|_| content && arena.layout_root != Some(id)).map_or([0.0; 2], |n| n.scroll);
             Some([x - left - crate::walk::js_round(e[7]) + across, y - top - crate::walk::js_round(e[4]) + down])

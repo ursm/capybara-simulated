@@ -82,6 +82,25 @@ RSpec.describe 'click activation' do
     expect(s.find(:css, '#echo').text).to eq('/sub?im.x=-90&im.y=-88')
   end
 
+  # (Chrome, Firefox)
+  it 'has no click of a field a listener of the press made another control of, on what is round it neither' do
+    log = %w[hidden button checkbox].to_h {|type|
+      html = <<~HTML
+        <!DOCTYPE html><div id=around><input id=field></div>
+        <script>
+          const log = [];
+          field.onmousedown = () => { field.type = '#{type}'; };
+          for (const type of ['mouseup', 'click']) addEventListener(type, () => log.push(type));
+        </script>
+      HTML
+      s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] })
+      s.visit '/'
+      s.find('#field').click
+      [type, s.evaluate_script('log')]
+    }
+    expect(log).to eq('hidden' => ['mouseup'], 'button' => ['mouseup'], 'checkbox' => ['mouseup'])
+  end
+
   # A link to "" reloads the page, a Shift click opens it in a new window — Chrome's.
   it 'reloads for an empty href, and opens a window for a Shift click' do
     s = page_session('/' => '<!DOCTYPE html><a id=e href="">empty</a><a id=o href="/other">other</a><script>window.mark = 1</script>')

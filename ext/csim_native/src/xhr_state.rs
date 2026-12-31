@@ -41,9 +41,10 @@ struct XhrState {
     timeout: u32,
     with_credentials: bool,
     send: bool,
-    // XHR's upload listener flag (an asynchronous send() of a body: its upload's events to fire — none of a request
-    // opened again since), upload complete flag, and whether the body was reported sent (its progress, load and
-    // loadend fired once: a long poll's as it parks, not again with its response).
+    // Whether its upload's events are to fire — an asynchronous send() of a body whose upload object had listeners, or was
+    // the page's (`loadstarts_op`), and none of a request opened again since — XHR's upload complete flag, and whether the
+    // body was reported sent (its progress, load and loadend fired once: a long poll's as it parks, not again with its
+    // response).
     upload_listener: bool,
     // XHR's own "upload listener flag": the upload object had event listeners as send() was called — the request's
     // use-CORS-preflight flag.
@@ -93,6 +94,9 @@ enum Op {
     // What the bindings do in the course of it: the response's facts kept (status, headers, body), or the body cut short.
     Respond,
     BodyError,
+    // …or told whether the page has got the upload object; and the upload's loadstart, where its events are to fire.
+    AskUpload,
+    UploadStart,
 }
 
 // The events, as `xhrNext` names their types (the bindings' `XHR_EVENTS`), and the progress values they carry.
@@ -113,6 +117,7 @@ const PROGRESS_RESPONSE: u32 = 4; // what arrived, of the Content-Length
 const NEXT_DONE: i32 = -1;
 const NEXT_RESPOND: i32 = 1000;
 const NEXT_BODY_ERROR: i32 = 1001;
+const NEXT_ASK_UPLOAD: i32 = 1002;
 
 impl XhrState {
     // DONE, the send flag unset — as every way a request ends leaves it ("handle response end-of-body", the request
@@ -161,6 +166,12 @@ impl XhrState {
                         let ops = &mut self.plans[at].ops;
                         ops.push_front(Op::Fire(EV_LOADEND, true, PROGRESS_NONE));
                         ops.push_front(Op::Fire(reason, true, PROGRESS_NONE));
+                    }
+                }
+                Op::AskUpload => return NEXT_ASK_UPLOAD,
+                Op::UploadStart => {
+                    if self.upload_listener && !self.upload_complete {
+                        self.plans[at].ops.push_front(Op::Fire(EV_LOADSTART, true, PROGRESS_UPLOAD_START));
                     }
                 }
                 Op::Respond => return NEXT_RESPOND,
@@ -266,6 +277,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "xhrInFlight", in_flight_op);
     crate::dom::register(scope, ns, "xhrTerminate", terminate_op);
     crate::dom::register(scope, ns, "xhrLoadstarts", loadstarts_op);
+    crate::dom::register(scope, ns, "xhrUploadGot", upload_got_op);
     crate::dom::register(scope, ns, "xhrRespond", respond_op);
     crate::dom::register(scope, ns, "xhrHead", head_op);
     crate::dom::register(scope, ns, "xhrPart", part_op);
@@ -364,10 +376,10 @@ fn set_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
         (STATUS_TEXT, Value::Text(t)) => s.status_text = t,
         (RESPONSE_URL, Value::Text(t)) => s.response_url = t,
         (URL, Value::Text(t)) => s.url = t,
-        // (…send()'s upload: the listener flag set for an asynchronous one, the complete flag unset; or the upload
-        // complete with no events of it)
+        // (…send()'s upload: the complete flag unset, its events to fire where an asynchronous one's upload object has
+        // listeners; or the upload complete with no events of it)
         (UPLOAD_ACTIVE, Value::Flag(true)) => {
-            s.upload_listener = !s.synchronous;
+            s.upload_listener = !s.synchronous && s.upload_listened;
             s.upload_complete = false;
             s.upload_sent = false;
         }
@@ -584,15 +596,35 @@ fn terminate_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 }
 
 // __dom.xhrLoadstarts(state) -> the phase of an asynchronous send()'s loadstarts (`xhrNext`): the request's, 0 of 0, and —
-// where its handler leaves the send the request's — the upload's, 0 of the body's size, where there is one to send.
+// where its handler leaves the send the request's — the upload's, 0 of the body's size, where there is one to send and its
+// events are to fire. (…of a request to its own origin, where the page has got the upload object by then, whether or not
+// anything listens there yet: Chrome 159, Firefox 162, where XHR's flag is set by the listeners as send() is called. To
+// another origin the two part, Firefox as the text)
 fn loadstarts_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(s) = state(scope, args.get(0)) else { return rv.set_int32(0) };
     let mut s = s.borrow_mut();
     let mut ops = vec![Op::Fire(EV_LOADSTART, false, PROGRESS_START), Op::Current];
-    if s.upload_listener && !s.upload_complete {
-        ops.extend([Op::Fire(EV_LOADSTART, true, PROGRESS_UPLOAD_START), Op::Current]);
+    if !s.upload_complete {
+        if !s.upload_listener && to_own_origin(scope, &s) {
+            ops.push(Op::AskUpload);
+        }
+        ops.extend([Op::UploadStart, Op::Current]);
     }
     rv.set_double(f64::from(s.begin(ops)));
+}
+
+// Whether the request is to its client's own origin.
+fn to_own_origin(scope: &mut v8::PinScope<'_, '_>, s: &XhrState) -> bool {
+    let cid = crate::dom::realm_id(scope);
+    let url = ada_url::Url::parse(String::from_utf16_lossy(&s.url), None);
+    url.is_ok_and(|url| crate::dom::dom(scope).arena.realm_state(cid).is_some_and(|client| client.location.origin() == url.origin()))
+}
+
+// __dom.xhrUploadGot(state): the page has got the upload object, as `NEXT_ASK_UPLOAD` asked.
+fn upload_got_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    if let Some(s) = state(scope, args.get(0)) {
+        s.borrow_mut().upload_listener = true;
+    }
 }
 
 // __dom.xhrRespond(state, ok, bodyArrived, bodyCut) -> the phase of the fetch's outcome (XHR "process response" and the
@@ -683,7 +715,13 @@ fn error_steps_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     s.aborted = true;
     s.done();
     s.clear_response();
-    rv.set_double(f64::from(s.begin(error_steps(event))));
+    let mut ops = error_steps(event);
+    // (…a time-out told an upload the page has got by then alone, as `xhrLoadstarts` has it: Chrome, Firefox, which part
+    // over the other two)
+    if event == EV_TIMEOUT && !s.upload_complete && !s.upload_listener && to_own_origin(scope, &s) {
+        ops.insert(1, Op::AskUpload);
+    }
+    rv.set_double(f64::from(s.begin(ops)));
 }
 // The request error steps' events for `event`, each fired whatever a handler of one does: the DONE readystatechange, the
 // upload's `event` and loadend where one is still in progress as its handler leaves it, the request's `event` and loadend.

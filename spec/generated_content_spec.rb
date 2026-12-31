@@ -63,6 +63,17 @@ RSpec.describe 'generated content', engine_global: true do
     expect(s.evaluate_script("getComputedStyle(document.getElementById('h'), '::before').content")).to eq('"dd" "-" "e"')
   end
 
+  # …which names an HTML element's attribute in any case, as a selector does, and an SVG one's in its own (Chrome and Firefox).
+  it 'resolves an attr() in any case on an HTML element' do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><style>.a::before { content: attr(myAttr) } .b::before { content: attr(viewBox) } .c::before { content: attr(viewbox) }</style>
+      <div class=a myAttr=yes></div><svg class=b viewBox="0 0 1 1"></svg><svg class=c viewBox="0 0 1 1"></svg>
+    HTML
+    session.visit '/'
+    got = session.evaluate_script("['.a', '.b', '.c'].map((s) => getComputedStyle(document.querySelector(s), '::before').content)")
+    expect(got).to eq(['"yes"', '"0 0 1 1"', '""'])
+  end
+
   # The text past a `/` is the ALTERNATIVE text (CSS Content 3 §2), for assistive technology: it renders nothing, and
   # the computed value keeps it apart (Chrome: `"shown" / "alt"`, the box as wide as `shown`).
   it 'renders none of the alternative text' do
