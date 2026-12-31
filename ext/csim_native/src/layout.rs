@@ -1584,6 +1584,10 @@ impl Input {
         let icb = ICB.with(Cell::get);
         if crate::writing_modes::is_vertical(self.wm) { icb[1] } else { icb[0] }
     }
+    // …that its containing block has, less its margins along it.
+    fn orthogonal_fill(&self) -> f64 {
+        (self.orthogonal_room(self.orth_room) - Input::m(self.mt) - Input::m(self.mb)).max(0.0)
+    }
     // …with the heights of `other`.
     fn with_heights(self, Input { height, min_h, max_h, .. }: Input) -> Input {
         Input { height, min_h, max_h, ..self }
@@ -7991,11 +7995,11 @@ fn measure_orthogonal(
 // lay the content out in the one column.)
 fn orthogonal_inline_size(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Option<f64> {
     let n = inputs[i].get();
-    let room = (n.orthogonal_room(n.orth_room) - Input::m(n.mt) - Input::m(n.mb)).max(0.0);
+    let room = n.orthogonal_fill();
     // (…a child of a root orthogonal to the initial containing block fills it: Chrome's horizontal body in a vertical html
     // is as wide as the html's column, 1008 in a 1024 viewport, whatever its content — but for an absolutely
-    // positioned html fitted to that content itself: Chrome and Firefox)
-    let fills = n.parent == 0 && inputs[0].get().orthogonal && !inputs[0].get().fitted_root() && n.width_kw == 0;
+    // positioned html fitted to that content itself: Chrome and Firefox — and so does a replaced box of a ratio alone)
+    let fills = (n.parent == 0 && inputs[0].get().orthogonal && !inputs[0].get().fitted_root() && n.width_kw == 0) || (n.replaced && n.ratio_only && is_auto(n.width) && is_auto(n.height));
     let auto = if fills {
         room
     } else if !is_auto(n.width) && n.width_kw == 0 {
@@ -14021,7 +14025,7 @@ fn place_out_of_flow(
     if !is_auto(imposed) {
         held.hold(c, sized);
     }
-    let auto_w = if (stretched && o.width_kw == 0) || (n.replaced && n.ratio_only) {
+    let auto_w = if (stretched && o.width_kw == 0) || (n.replaced && n.ratio_only && !n.orthogonal) {
         // (…the room its content has none of where its own edges are wider than it)
         within_height_bounds(&as_box.outer(), fill_w.max(o.edges_x()))
     } else if !is_auto(o.width) {
@@ -14237,9 +14241,10 @@ fn shrink_to_fit_width(
     children: &[Vec<usize>],
 ) -> Option<f64> {
     let k = inputs[c].get();
-    // (…a replaced box of a ratio alone, with no size to shrink to, takes the room)
+    // (…a replaced box of a ratio alone, with no size to shrink to, takes the room — an orthogonal one the room along its own
+    // lines, this width what its ratio makes of that)
     if k.replaced && k.ratio_only {
-        return Some(room);
+        return Some(if k.orthogonal { replaced_box(&k, k.orthogonal_fill()).1 } else { room });
     }
     let (imin, imax) = if k.display == DISPLAY_TABLE && !k.orthogonal {
         // (…of a table, as its own layout has it, whatever its percentage columns add to its container)
