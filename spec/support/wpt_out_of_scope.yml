@@ -138209,12 +138209,6 @@ css/css-break/grid/grid-lanes/column-single-lane-fragmentation-011.html:
     Draft whose syntax is still moving (the `display: grid-lanes` form replaced `grid-template-*:
     masonry` in 2025). Out of scope per CLAUDE.md rule 1 ("Unratified specs default
     OUT"); re-audit when Grid 3 reaches a stable draft both engines ship.'
-css/css-break/grid/grid-lanes/column-single-lane-fragmentation-012.html:
-- name: "== css/reference/ref-filled-green-100px-square.xht"
-  reason: 'Unratified: grid-lanes (masonry) layout, CSS Grid Layout 3, an Editor''s
-    Draft whose syntax is still moving (the `display: grid-lanes` form replaced `grid-template-*:
-    masonry` in 2025). Out of scope per CLAUDE.md rule 1 ("Unratified specs default
-    OUT"); re-audit when Grid 3 reaches a stable draft both engines ship.'
 css/css-break/grid/grid-lanes/column-subgrid-fragmentation-001.html:
 - name: "== css/css-break/grid/grid-lanes/column-subgrid-fragmentation-001-ref.html"
   reason: 'Unratified: grid-lanes (masonry) layout, CSS Grid Layout 3, an Editor''s

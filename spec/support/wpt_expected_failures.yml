@@ -75,10 +75,6 @@ content-security-policy/connect-src/connect-src-webtransport-hashes.sub.https.ht
 content-security-policy/font-src/font-stylesheet-font-blocked.sub.html:
 - Test font does not load if it does not match font-src.
 - "[harness] TIMEOUT"
-content-security-policy/font-src/shared-stylesheet-font-cache-bypass-strict-first.html:
-- A strict iframe loading first must not poison the shared CSSFontFaceSrcValue cache
-content-security-policy/font-src/shared-stylesheet-font-cache-bypass.html:
-- font-src "none" is enforced even when the stylesheet is already in the MemoryCache
 content-security-policy/frame-src/frame-src-redirect.html:
 - Redirected iframe src should evaluate both enforced and report-only policies on
   both original request and when following redirect
@@ -484,16 +480,6 @@ cookies/value/value.html:
 - Set cookie but ignore value after LF
 css/CSS2/abspos/abspos-in-block-in-inline-in-relpos-inline-002.html:
 - Block-in-inline at the end should not contribute to inline containing block width
-css/CSS2/linebox/vertical-align-top-bottom-aligned-subtree-nested.html:
-- bottom, child
-- bottom, grandchild
-- bottom, great-grandchild
-- bottom, nested bottom-aligned subtree is excluded
-- top, child
-- top, grandchild
-- top, grandchild text-top uses intermediate parent's font
-- top, great-grandchild
-- top, nested top-aligned subtree is excluded
 css/CSS2/normal-flow/block-in-inline-hittest-float-002.html:
 - floats before block-in-inline
 - floats before block-in-inline with background
@@ -812,29 +798,6 @@ css/css-break/fieldset-003.html:
 - "== css/css-break/fieldset-003-ref.html"
 css/css-break/fieldset-009.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/flexbox/auto-block-size-with-max-block-size-dynamic.html:
-- 'max-block-size: 1100px: resizing a descendant reflows later columns'
-- 'max-block-size: 2700px: resizing a descendant reflows later columns'
-- 'max-block-size: none: resizing a descendant reflows later columns'
-css/css-break/flexbox/auto-block-size-with-max-block-size.html:
-- 'horizontal-tb, column nowrap: maximum reached at a later fragment boundary'
-- 'horizontal-tb, column nowrap: maximum reached in the first fragment'
-- 'horizontal-tb, column nowrap: maximum reached partway through a later fragment'
-- 'horizontal-tb, row wrap: maximum reached at a later fragment boundary'
-- 'horizontal-tb, row wrap: maximum reached in the first fragment'
-- 'horizontal-tb, row wrap: maximum reached partway through a later fragment'
-- 'vertical-lr, column nowrap: maximum reached at a later fragment boundary'
-- 'vertical-lr, column nowrap: maximum reached in the first fragment'
-- 'vertical-lr, column nowrap: maximum reached partway through a later fragment'
-- 'vertical-lr, row wrap: maximum reached at a later fragment boundary'
-- 'vertical-lr, row wrap: maximum reached in the first fragment'
-- 'vertical-lr, row wrap: maximum reached partway through a later fragment'
-- 'vertical-rl, column nowrap: maximum reached at a later fragment boundary'
-- 'vertical-rl, column nowrap: maximum reached in the first fragment'
-- 'vertical-rl, column nowrap: maximum reached partway through a later fragment'
-- 'vertical-rl, row wrap: maximum reached at a later fragment boundary'
-- 'vertical-rl, row wrap: maximum reached in the first fragment'
-- 'vertical-rl, row wrap: maximum reached partway through a later fragment'
 css/css-break/flexbox/flex-container-fragmentation-010.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-break/flexbox/multi-line-column-flex-fragmentation-013.html:
@@ -901,8 +864,6 @@ css/css-break/flexbox/single-line-column-flex-fragmentation-019.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-break/flexbox/single-line-column-flex-fragmentation-020.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/flexbox/single-line-column-flex-fragmentation-026.html:
-- "== css/reference/ref-filled-green-100px-square-only.html"
 css/css-break/flexbox/single-line-column-flex-fragmentation-030.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-break/flexbox/single-line-column-flex-fragmentation-035.html:
@@ -963,8 +924,6 @@ css/css-break/forced-break-at-fragmentainer-start-000.html:
 - "== css/reference/ref-filled-green-100px-square-only.html"
 css/css-break/fragmented-autowidth-fc-root-beside-floats.html:
 - "== css/css-break/fragmented-autowidth-fc-root-beside-floats-ref.html"
-css/css-break/grid/grid-container-fragmentation-009.html:
-- "== css/reference/ref-filled-green-100px-square-only.html"
 css/css-break/grid/grid-container-fragmentation-010.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-break/grid/grid-container-fragmentation-011.html:
@@ -1083,8 +1042,6 @@ css/css-break/overflow-clip-000.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-break/overflow-clip-001.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/overflow-clip-012.html:
-- "== css/reference/ref-filled-green-100px-square-only.html"
 css/css-break/overflow-clip-017.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-break/overflow-clip-024.html:
@@ -1290,23 +1247,13 @@ css/css-conditional/container-queries/scroll-state/scroll-state-snapped-snap-cha
 css/css-conditional/container-queries/scroll-state/scroll-state-snapped-wm.html:
 - Check scroll-state(snapped) matching for vertical writing-mode
 css/css-conditional/container-queries/style-container-size-unit-invalidation.html:
-- Changing writing-mode invalidates style() query using cqi
 - Initial state with 300px outer size container
 - Resizing outer size container to 150px matches range style() query and if()
 - Resizing outer size container to 200px matches equality style() query
 - Restoring outer size container to 300px clears style() query matches
-css/css-conditional/container-queries/style-container-viewport-unit-invalidation.html:
-- Changing writing-mode invalidates style() query using vi
-css/css-conditional/container-queries/style-query-attr-change-svg.html:
-- Changing viewBox to '10 10 10 10' in container makes target color green
-- Changing viewbox to ' ' in container does not affect target
 css/css-conditional/container-queries/style-query-custom-attr-braces-change.html:
 - Changing data-typed to 'correct' in container makes target color green
 - Changing data-untyped to 'correct' in container makes target color green
-css/css-conditional/container-queries/style-query-custom-attr-change-named-container.html:
-- Changing myAttribute to 'correct' in named container makes target color green
-css/css-conditional/container-queries/style-query-custom-attr-change.html:
-- Changing myAttribute to 'correct' in container makes target color green
 css/css-conditional/container-queries/style-query-custom-attr-nested-name-change.html:
 - 'named: Changing the attribute named by var(--name) toggles matching'
 - 'named: Changing the attribute newly named by var(--name) toggles matching'
@@ -1315,8 +1262,6 @@ css/css-conditional/container-queries/style-query-custom-attr-nested-name-change
 - 'unnamed: Changing the attribute newly named by var(--name) toggles matching'
 - 'unnamed: Changing var(--name) and the newly named attribute without a flush in
   between'
-css/css-conditional/container-queries/style-query-registered-custom-root-relative-units-change.html:
-- vi, vb in container style queries respond to root writing mode change
 css/css-flexbox/align-content-rounding.html:
 - The last item should match the end edge.
 css/css-flexbox/balance/balance-negative-margin-002.html:
@@ -1415,30 +1360,6 @@ css/css-flexbox/percentage-size-quirks-004.html:
 - 'Quirks: percentage height against auto parent resolves for top: 50%'
 css/css-font-loading/font-face-width-descriptor-aliasing.html:
 - "== css/css-font-loading/font-face-width-descriptor-aliasing-ref.html"
-css/css-font-loading/fontface-css-connected-descriptors.html:
-- CSS-connected FontFace objects should be present
-- ascentOverride should be set correctly
-- descentOverride should be set correctly
-- display should be set correctly
-- featureSettings should be set correctly
-- font-width should initialize the width and stretch attributes
-- lineGapOverride should be set correctly
-- stretch should be set correctly
-- style should be set correctly
-- unicodeRange should be set correctly
-- variationSettings should be set correctly
-- weight should be set correctly
-css/css-font-loading/fontface-width.html:
-- FontFace width and stretch have the same default value
-- Setting either width alias updates the other alias
-- Setting width to an invalid value throws and preserves its value
-- The width constructor descriptor initializes both aliases
-- The width constructor descriptor takes precedence over stretch
-css/css-font-loading/idlharness.https.html:
-- 'FontFace interface: attribute variant'
-- 'FontFace interface: attribute width'
-- 'FontFace interface: fontFace must inherit property "variant" with the proper type'
-- 'FontFace interface: fontFace must inherit property "width" with the proper type'
 css/css-fonts/matching/fixed-stretch-style-over-weight.html:
 - "== css/css-fonts/matching/fixed-stretch-style-over-weight-ref.html"
 css/css-fonts/matching/range-descriptor-reversed.html:
@@ -1511,29 +1432,8 @@ css/css-grid/parsing/grid-content-sized-columns-resolution.html:
   to '60px 30px'
 css/css-highlight-api/custom-highlight-universal-deep-chain-001.html:
 - "== css/css-highlight-api/custom-highlight-universal-deep-chain-001-ref.html"
-css/css-highlight-api/custom-highlight-universal-escaped-star.html:
-- "::highlight(\\*) computed style is the escaped literal name's rule, merged with
-  the universal base"
 css/css-highlight-api/custom-highlight-universal-inheritance-001.html:
 - "== css/css-highlight-api/custom-highlight-universal-inheritance-001-ref.html"
-css/css-highlight-api/custom-highlight-universal-inheritance-computed.html:
-- Registered highlight inherits from the universal parent highlight
-css/css-highlight-api/custom-highlight-universal-no-named-rule-001.html:
-- "== css/css-highlight-api/custom-highlight-universal-painting-001-ref.html"
-css/css-highlight-api/custom-highlight-universal-no-named-rule-002.html:
-- "== css/css-highlight-api/custom-highlight-universal-no-named-rule-002-ref.html"
-css/css-highlight-api/custom-highlight-universal-painting-001.html:
-- "== css/css-highlight-api/custom-highlight-universal-painting-001-ref.html"
-css/css-highlight-api/custom-highlight-universal-painting-002.html:
-- "== css/css-highlight-api/custom-highlight-universal-painting-001-ref.html"
-css/css-highlight-api/custom-highlight-universal-painting-003.html:
-- "== css/css-highlight-api/custom-highlight-universal-painting-003-ref.html"
-css/css-highlight-api/custom-highlight-universal-parsing-and-computed-style.html:
-- '"::highlight(*)" should be a valid selector'
-- '":root::highlight(*)" should be a valid selector'
-- '"div::highlight(*)" should be a valid selector'
-- named highlight merges with the universal base on the same element
-- named highlight without its own rule falls back to the universal style
 css/css-highlight-api/highlight-image-currentcolor.html:
 - "== css/css-highlight-api/highlight-image-currentcolor-ref.html"
 css/css-highlight-api/highlight-image-stacked.html:
@@ -2388,12 +2288,7 @@ css/css-shadow/part/part-details-content-invalidation.html:
 - Mutating part attribute invalidates ::part()::details-content
 css/css-shadow/part/pseudo-classes-after-part.html:
 - '"::part(mypart):future" should be a valid selector'
-- '"::part(mypart):in-range" should be a valid selector'
-- '"::part(mypart):lang(en)" should be a valid selector'
 - '"::part(mypart):past" should be a valid selector'
-- '"::part(mypart):paused" should be a valid selector'
-- '"::part(mypart):picture-in-picture" should be a valid selector'
-- '"::part(mypart):playing" should be a valid selector'
 - '"::part(mypart):xr-overlay" should be a valid selector'
 css/css-shadow/part/pseudo-elements-after-part.html:
 - '"::part(mypart)::cue" should be a valid selector'
@@ -2449,12 +2344,8 @@ css/css-sizing/aspect-ratio/block-aspect-ratio-with-margin-collapsing-004.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/flex-aspect-ratio-038.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/flex-aspect-ratio-border-box-transferred-size.html:
-- ".test 2"
 css/css-sizing/aspect-ratio/quirks-mode-003.html:
 - 'body height should match documentElement due to min-height: auto'
-css/css-sizing/aspect-ratio/table-element-002.html:
-- table 3
 css/css-transforms/3d-point-mapping-deep.html:
 - Point mapping through deeply nested 3D transforms, hittesting box8
 css/css-transforms/3d-point-mapping-origins.html:
@@ -3358,7 +3249,6 @@ css/cssom/font-family-serialization-001.html:
 - 'Computed: quoted multi-word name normalizes to unquoted'
 - Serialization of <generic-family>
 - 'Specified: quoted multi-word name normalizes to unquoted'
-- 'Specified: quoted single-word name normalizes to unquoted'
 css/cssom/font-variant-shorthand-serialization.html:
 - CSS-wide keyword in one longhand
 - CSS-wide keyword in shorthand
@@ -3470,14 +3360,6 @@ css/selectors/focus-visible-024.html:
 css/selectors/focus-visible-025.html:
 - ":focus-visible matches after accesskey on BUTTON after previous mouse focus"
 - ":focus-visible matches after accesskey on DIV after previous mouse focus"
-css/selectors/invalidation/has-non-identifying-compound-insertion.html:
-- insert and remove a div matched by the :not() compound in :has(:not(.x) + .a)
-- insert and remove a div matched by the type-only compound in :has(> div + .a)
-- insert and remove a div matched by the type-only compound in :has(div + .a + .b)
-- insert and remove a div matched by the type-only compound in :has(div + .a)
-- insert and remove a div matched by the type-only compound in :has(div ~ .a)
-- remove a div matched by the type-only compound in :has(div + .a) from between two
-  siblings
 css/selectors/invalidation/has-with-host-ancestor.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 custom-elements/connected-callback-before-insertion-steps.html:
@@ -3511,13 +3393,6 @@ custom-elements/reactions/Animation.html:
 custom-elements/reactions/Document.html:
 - execCommand on Document must enqueue a disconnected reaction when deleting a custom
   element from a contenteditable element
-custom-elements/registries/Document-importNode-explicit-registry.window.js:
-- Cloning with null registry (scoped registry target)
-custom-elements/registries/Element-innerHTML.html:
-- createContextualFragment on a range inside a template should use null registry even
-  when the template has a scoped registry
-- innerHTML on a template with a scoped registry should use the scoped registry of
-  the document
 custom-elements/registries/adoption-before-upgrade.window.js:
 - Upgrade after adoption with global registry
 - Upgrade after adoption with global registry (customElements of target not accessed
@@ -3525,69 +3400,17 @@ custom-elements/registries/adoption-before-upgrade.window.js:
 custom-elements/registries/parser-scoped-registry-will-execute-script.html:
 - Parser performs a microtask checkpoint before constructing a scoped-registry custom
   element
-- document.write throws inside a scoped-registry constructor run by the parser
-- document.writeln throws inside a scoped-registry constructor run by the parser
 custom-elements/registries/scoped-custom-element-registry-customelementregistry-attribute-keep-null-in-xhtml.xhtml:
 - XHTML parser should ignore customelementregistry on non-HTML elements
 custom-elements/registries/scoped-custom-element-registry-customelementregistry-attribute-keep-null.html:
 - Adoption preserves a parser-created intentionally null registry subtree
 - Cloning and adopting preserves a parser-created intentionally null registry subtree
-- Element and null shadow root registry boundaries serialize independently
 - Importing does not apply a fallback registry to an intentionally null registry subtree
 - Importing with an explicit registry leaves an intentionally null registry subtree
   to initialize()
 - customelementregistry has no parser effect on non-HTML elements
 custom-elements/registries/scoped-custom-element-registry-serialization.html:
 - A literal attribute on a non-HTML element serializes without registry semantics
-custom-elements/throw-on-dynamic-markup-insertion-counter-cross-document.html:
-- document.close() on parser's Document throws InvalidStateError in attributeChangedCallback
-  when parent moved to another document
-- document.close() on parser's Document throws InvalidStateError in constructor when
-  parent moved to another document
-- document.close() on target Document throws InvalidStateError in attributeChangedCallback
-  when parent moved to another document
-- document.close() on target Document throws InvalidStateError in constructor when
-  parent moved to another document
-- document.close() on unrelated Document does not throw in attributeChangedCallback
-  when parent moved to another document
-- document.close() on unrelated Document does not throw in constructor when parent
-  moved to another document
-- document.open() on parser's Document throws InvalidStateError in attributeChangedCallback
-  when parent moved to another document
-- document.open() on parser's Document throws InvalidStateError in constructor when
-  parent moved to another document
-- document.open() on target Document throws InvalidStateError in attributeChangedCallback
-  when parent moved to another document
-- document.open() on target Document throws InvalidStateError in constructor when
-  parent moved to another document
-- document.open() on unrelated Document does not throw in attributeChangedCallback
-  when parent moved to another document
-- document.open() on unrelated Document does not throw in constructor when parent
-  moved to another document
-- document.write() on parser's Document throws InvalidStateError in attributeChangedCallback
-  when parent moved to another document
-- document.write() on parser's Document throws InvalidStateError in constructor when
-  parent moved to another document
-- document.write() on target Document throws InvalidStateError in attributeChangedCallback
-  when parent moved to another document
-- document.write() on target Document throws InvalidStateError in constructor when
-  parent moved to another document
-- document.write() on unrelated Document does not throw in attributeChangedCallback
-  when parent moved to another document
-- document.write() on unrelated Document does not throw in constructor when parent
-  moved to another document
-- document.writeln() on parser's Document throws InvalidStateError in attributeChangedCallback
-  when parent moved to another document
-- document.writeln() on parser's Document throws InvalidStateError in constructor
-  when parent moved to another document
-- document.writeln() on target Document throws InvalidStateError in attributeChangedCallback
-  when parent moved to another document
-- document.writeln() on target Document throws InvalidStateError in constructor when
-  parent moved to another document
-- document.writeln() on unrelated Document does not throw in attributeChangedCallback
-  when parent moved to another document
-- document.writeln() on unrelated Document does not throw in constructor when parent
-  moved to another document
 dom/events/EventListener-incumbent-global-1.sub.html:
 - Check the incumbent global EventListeners  are called with
 dom/events/EventListener-incumbent-global-2.sub.html:
@@ -3744,8 +3567,6 @@ dom/nodes/moveBefore/css-transition-trigger.html:
 dom/nodes/moveBefore/moveBefore-image-map.html:
 - An image moved into a shadow root uses a map in the shadow root
 - An image stops using a map that is moved into a shadow root
-dom/nodes/moveBefore/moveBefore-range-iframe-crash.html:
-- "[crashtest] never dropped test-wait"
 dom/nodes/moveBefore/pointer-events.html:
 - Pointer capture should not be released when moving
 dom/nodes/moveBefore/role-updates-after-move.html:
@@ -12442,9 +12263,6 @@ html/semantics/forms/the-input-element/radio-form-owner-reset.html:
 - Changing the ID target reassociates a radio without joining the ownerless group
 - Disconnecting a subtree reassociates a radio with its ancestor form without joining
   the ownerless group
-html/semantics/forms/the-input-element/range-drag-after-selection.html:
-- Dragging the thumb of input type=range after a selection covers it
-- Dragging the track of input type=range after a selection covers it
 html/semantics/forms/the-input-element/range-list-nonexistent.html:
 - "== html/semantics/forms/the-input-element/range-tick-marks-05-ref.html"
 html/semantics/forms/the-option-element/option-text-image.html:
@@ -12618,10 +12436,6 @@ html/semantics/forms/the-select-element/select-pseudo-open-picker-hidden.html:
 - select should no longer match :open when it gets disabled.
 - select should no longer match :open when it gets removed from the DOM.
 - select should no longer match :open when it loses focus via blur().
-html/semantics/forms/the-select-element/select-user-selection-dirtiness.html:
-- Clicking an option in a list box sets its dirtiness
-- Clicking an option in a select with multiple sets its dirtiness
-- Clicking the selected option in a list box sets its dirtiness
 html/semantics/interactive-elements/commands/option/option-accesskey-dirtiness.html:
 - The access key of an option sets its dirtiness when it toggles the option in a select
   with multiple
@@ -13780,9 +13594,6 @@ paint-timing/with-lcp/fcp-document-opacity-image.html:
 - Test that FCP after opacity change is not a larger value than LCP
 paint-timing/with-lcp/fcp-document-opacity-text.html:
 - Test that FCP after opacity change is not a larger value than LCP
-preload/link-blob-url-revoked.window.js:
-- rel=prefetch of a blob URL revoked after insertion
-- rel=preload of a blob URL revoked after insertion
 preload/modulepreload-fires-before-dependencies.html:
 - "[harness] TIMEOUT"
 - already-fetched syntax-error top-level fires load
@@ -13793,9 +13604,6 @@ preload/onload-event.html:
 - Makes sure that preloaded resources trigger the onload event
 preload/preload-error.sub.html:
 - 'MIME-blocked (script): preload events'
-preload/preload-imagesrcset-selection.html:
-- preload with all-invalid imagesrcset candidates and no href does not initiate a
-  fetch
 preload/preload-resource-match.https.html:
 - Loading font (anonymous) with link (no-cors) should discard the preloaded response
 - Loading font (anonymous) with link (use-credentials) should discard the preloaded
@@ -15687,9 +15495,6 @@ service-workers/service-worker/skip-waiting-installed.https.html:
 service-workers/service-worker/static-router-mutiple-conditions.https.html:
 - Multiple conditions including requestDestination work with `and` operation
 - "[harness] TIMEOUT"
-service-workers/service-worker/static-router-race-network-and-fetch-handler-no-response.https.html:
-- A 404 from the network, when the fetch handler is done first
-- A 404 from the network, when the network responds first
 service-workers/service-worker/static-router-resource-timing.https.html:
 - Cross-origin subresource with Timing-Allow-Origin exposes router source types
 - Cross-origin subresource without Timing-Allow-Origin does not expose router source
@@ -15863,24 +15668,12 @@ shadow-dom/focus-navigation/reading-flow/source-order-valid.html:
   effect.
 shadow-dom/focus/focus-slot-box-generated-tabindex-0.html:
 - slot with tabindex=0 that generates a box should be focusable
-shadow-dom/imperative-slot-api-cross-shadow-root.html:
-- HTMLSlotElement.assign drops DidSlotChange for previous_slot in different shadow
-  root
 shadow-dom/layout-slot-no-longer-assigned.html:
 - "== shadow-dom/reference/empty.html (both renderings blank)"
 shadow-dom/layout-slot-no-longer-fallback.html:
 - "== shadow-dom/reference/empty.html (both renderings blank)"
 shadow-dom/leaktests/selection.html:
 - selection API should not leak nodes in Shadow DOM.
-shadow-dom/pointer-event-retargeting-leak.https.html:
-- pointerrawupdate.getCoalescedEvents() does not leak closed shadow-dom nodes to host
-  during bubbling
-- pointerrawupdate.getCoalescedEvents() does not leak closed shadow-dom nodes to host
-  during capturing
-- pointerrawupdate.getPredictedEvents() does not leak closed shadow-dom nodes to host
-  during bubbling
-- pointerrawupdate.getPredictedEvents() does not leak closed shadow-dom nodes to host
-  during capturing
 shadow-dom/retarget-cross-document-shadow-root.html:
 - InputEvent.getTargetRanges() with range in another document's shadow root
 shadow-dom/wheel-event-related-target.html:
@@ -16675,25 +16468,6 @@ xhr/cors-upload-listener-preflight.any.js:
   force a CORS-preflight request"
 - "[dedicatedworker] Synchronous POST with a body and upload listeners does not force
   a CORS-preflight request"
-xhr/cors-upload-listener-timing.any.js:
-- CORS allow, upload listeners late
-- CORS allow, upload listeners late with upload object
-- CORS deny, upload listeners late
-- CORS deny, upload listeners late with upload object
-- "[dedicatedworker] CORS allow, upload listeners late"
-- "[dedicatedworker] CORS allow, upload listeners late with upload object"
-- "[dedicatedworker] CORS deny, upload listeners late"
-- "[dedicatedworker] CORS deny, upload listeners late with upload object"
-xhr/event-upload-progress-crossorigin.any.js:
-- Upload events registered too late (http://www1.www.example.com/xhr/resources/corsenabled.py)
-- Upload events registered too late (resources/redirect.py?code=307&location=http://www1.www.example.com/xhr/resources/corsenabled.py)
-- "[dedicatedworker] Upload events registered too late (http://www1.www.example.com/xhr/resources/corsenabled.py)"
-- "[dedicatedworker] Upload events registered too late (resources/redirect.py?code=307&location=http://www1.www.example.com/xhr/resources/corsenabled.py)"
-xhr/event-upload-progress.any.js:
-- Upload events registered too late (http://www1.www.example.com/xhr/resources/corsenabled.py)
-- Upload events registered too late (resources/redirect.py?code=307&location=http://www1.www.example.com/xhr/resources/corsenabled.py)
-- "[dedicatedworker] Upload events registered too late (http://www1.www.example.com/xhr/resources/corsenabled.py)"
-- "[dedicatedworker] Upload events registered too late (resources/redirect.py?code=307&location=http://www1.www.example.com/xhr/resources/corsenabled.py)"
 xhr/open-url-multi-window-3.htm:
 - 'XMLHttpRequest: open() resolving URLs (multi-Window; 3; evil)'
 xhr/open-url-multi-window-4.htm:
