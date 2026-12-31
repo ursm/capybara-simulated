@@ -182006,6 +182006,20 @@ html/browsers/the-window-object/BarProp.window.js:
     window. The current text says the opposite: "Let browsingContext be this''s relevant
     global object''s browsing context. If browsingContext is null, then return true."
     CLAUDE.md rule 1, case 3.'
+html/browsers/the-window-object/named-access-on-the-window-object/cross-origin-named-access.sub.html:
+- name: Accessing a cross-origin child global by name returns undefined
+  reason: 'Chrome 159 and Firefox 162 both fail it, showing a frame of another origin
+    by its container''s `name`, to its parent''s origin and across origins (measured
+    2026-12-31), where HTML''s document-tree child navigable target name property
+    set takes a name only where "navigable''s active document''s origin is same origin
+    with window''s relevant settings object''s origin". CLAUDE.md rule 1, case 4.'
+- name: Child accessing its own global through a cross-origin parent's WindowProxy
+    throws an exception
+  reason: 'Chrome 159 and Firefox 162 both fail it, showing a frame of another origin
+    by its container''s `name`, to its parent''s origin and across origins (measured
+    2026-12-31), where HTML''s document-tree child navigable target name property
+    set takes a name only where "navigable''s active document''s origin is same origin
+    with window''s relevant settings object''s origin". CLAUDE.md rule 1, case 4.'
 html/browsers/the-window-object/open-close/declarative-windowfeatures.tentative.html:
 - name: HARNESS_ERROR
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -203176,15 +203190,6 @@ svg/idlharness.window.js:
     is in neither Chrome 159 nor Firefox 162 (both lack the interface; measured 2026-12-31).
     Ruled out of scope by the user 2026-12-31 (CLAUDE.md rule 1) until Chrome or Firefox
     ships it.'
-svg/types/scripted/SVGGeometryElement.isPointInStroke-open-subpath-ends-meet.tentative.html:
-- name: 'open_butt: (40,40) is in the corner, outside both butt caps'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'open_square: (33,33) is within a square cap'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 trusted-types/trusted-types-from-literal.tentative.html:
 - name: TrustedHTML.fromLiteral is supported
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux

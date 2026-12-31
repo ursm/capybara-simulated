@@ -312,9 +312,12 @@ HORIZON_BYTES = 16 * 1024 * 1024
 class Writer:
     """wptserve response.writer: handlers that stream status/headers/body directly. `slept` is how long the handler had
     slept (`now()`) as it first wrote: its response's first byte; `pieces` how far its body went and how long it had
-    slept, at each write after a sleep."""
+    slept, at each write after a sleep; `interim` when, by the same count, each interim (1xx) response went, and its
+    headers."""
     def __init__(self, now=lambda: 0.0):
         self._now = now
+        self._handler = _RawHandler(self)
+        self.interim = []
         self.slept = None
         self.status = None
         self.headers = []
@@ -333,6 +336,20 @@ class Writer:
         self._use()
         self.status = int(code)
 
+    def write_interim(self, headers):
+        self.interim.append((self._now(), [(_b(name), _b(value)) for name, value in headers]))
+
+    def write_raw_header_frame(self, headers, end_headers=False, end_stream=False, frame_cls=None):
+        # h2: a HEADERS frame, its status the `:status` pseudo-header.
+        status = next((int(value) for name, value in headers if _b(name) == b':status'), 200)
+        fields = [(name, value) for name, value in headers if not _b(name).startswith(b':')]
+        if 100 <= status < 200:
+            self.write_interim(fields)
+            return
+        self.write_status(status)
+        for name, value in fields:
+            self.write_header(name, value)
+
     def write_header(self, name, value):
         self._use()
         self.headers.append((_b(name), _b(value)))
@@ -343,9 +360,9 @@ class Writer:
     def write_content(self, data):
         self.write(data)
 
-    def write_data(self, data, last=False):
+    def write_data(self, item, last=False):
         # h2 DATA-frame body write (response.writer.write_data) — same buffer as write().
-        self.write(data)
+        self.write(item)
 
     def write(self, data):
         self._use()
@@ -360,6 +377,31 @@ class Writer:
             self.pieces.append([len(self.body), now])
         if len(self.body) > HORIZON_BYTES:
             raise _PastTheHorizon()
+
+
+class _RawHandler:
+    """The http.server handler behind a response.writer (`writer._handler`), which a handler sends interim responses by:
+    a status, its headers and the end of them, as many times over as it likes, the last not 1xx the response's own."""
+    def __init__(self, writer):
+        self._writer = writer
+        self._status = None
+        self._headers = []
+        self.wfile = writer
+
+    def send_response(self, code, message=None):
+        self._status = int(code)
+
+    def send_header(self, name, value):
+        self._headers.append((name, value))
+
+    def end_headers(self):
+        if 100 <= self._status < 200:
+            self._writer.write_interim(self._headers)
+        else:
+            self._writer.write_status(self._status)
+            for name, value in self._headers:
+                self._writer.write_header(name, value)
+        self._headers = []
 
 
 class _H2Frame:
@@ -735,7 +777,10 @@ def handle(handler_path, method, url, headers, doc_root, body):
     spec = importlib.util.spec_from_file_location('wpt_handler', handler_path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    # (…an h2 handler's of its headers first, where it has one, as wptserve's FunctionHandler runs the two)
     if callable(getattr(module, 'main', None)):
+        if hasattr(module, 'handle_headers'):
+            module.handle_headers(_H2Frame(request.body), request, response)
         try:
             result = module.main(request, response)
         except _PastTheHorizon:
@@ -834,6 +879,8 @@ def handle(handler_path, method, url, headers, doc_root, body):
         'cut_short': not whole,
         # (…before its first byte, and after it)
         'slept': [responded, _accum_sleep[0] - responded],
+        # (…when each interim response went, ahead of it)
+        'interim': [[at, [[k.decode('latin-1'), v.decode('latin-1')] for k, v in fields]] for at, fields in response.writer.interim],
         # (…and what of a body it wrote as it is sent came when, after that first byte)
         'pieces': [[end, at - responded] for end, at in response.writer.pieces] if out_body == response.writer.body else [],
     }

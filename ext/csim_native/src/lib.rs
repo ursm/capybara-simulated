@@ -286,6 +286,7 @@ mod svg_image;
 mod svg_layers;
 mod svg_lengths;
 mod svg_paint;
+mod svg_stroke;
 mod svg_text;
 mod svg_text_layout;
 mod svg_timelines;

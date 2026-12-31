@@ -449,7 +449,9 @@ const INTERFACES = [
       postMessage: 'method'
     }
   }],
-  ['dom', 'EventTarget', { install: true, omit: { observable: 'when: Observables are not implemented' } }],
+  // (…a Window's too: none of them exposed across origins, and so each asked whether its `this` is one of another origin's, a
+  // SecurityError, before its arguments are counted)
+  ['dom', 'EventTarget', { install: true, crossOrigin: {}, omit: { observable: 'when: Observables are not implemented' } }],
   ['dom', 'Event', {
     event: {
       steps: ['cancelBubble', 'returnValue'],
@@ -643,6 +645,8 @@ const INTERFACES = [
   ['html', 'Location', {
     classOnly: true,
     crossOrigin: { href: 'set', replace: 'method' },
+    // (…a Location with no document answers whoever asks: its steps make the check)
+    checksItself: ['ancestorOrigins'],
     incumbent: ['href', 'protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash', 'assign', 'replace']
   }],
   ['html', 'History', { shell: true, platform: 0 }],
@@ -991,7 +995,7 @@ const REFLECTION = [
 ];
 // What the generated code imports from the runtime (webidl.js).
 const RUNTIME = [
-  'PLATFORM', 'createObject', 'rootInterface', 'checkPlatformSteps', 'Dictionary', 'EMPTY_DICTIONARY', 'freeze', 'frozenCopy', 'rejectedPromise', 'promiseResolvedWith', 'brandKey', 'makeSlots', 'stampSlots', 'slotsOf', 'thisOf', 'thisIs', 'required', 'constructedBy', 'registerInterface', 'interfaceCheck',
+  'PLATFORM', 'createObject', 'rootInterface', 'checkPlatformSteps', 'Dictionary', 'EMPTY_DICTIONARY', 'freeze', 'frozenCopy', 'rejectedPromise', 'promiseResolvedWith', 'brandKey', 'makeSlots', 'stampSlots', 'slotsOf', 'thisOf', 'thisIs', 'required', 'constructedBy', 'registerInterface', 'interfaceCheck', 'accessibleCheck',
   'isBufferOf', 'toBuffer', 'checkBuffer', 'toDOMString', 'toUSVString', 'toByteString', 'toEnum', 'enumValue', 'toBoolean', 'toUnsignedShort', 'toUnsignedLong', 'toShort', 'toLong', 'toUnsignedLongLong', 'toLongLong', 'toEnforcedInteger', 'toClampedInteger', 'toDouble', 'toFloat', 'toUnrestrictedFloat',
   'toUnrestrictedDouble', 'toSequence', 'toRecord', 'isIterable', 'isObject', 'isCallable', 'toObject', 'toInterface', 'toCallbackInterface', 'toCallbackFunction', 'restOf', 'callUserObjectOperation', 'legacyCallbackInterfaceObject',
   'NO_ARGUMENTS', 'pageList', 'listAt', 'defineConstants', 'defineLegacyFactoryFunction', 'legacyPlatformObject', 'namedPropertiesObject', 'observableArray', 'observableArrayOf', 'replaceObservableArray', 'requireSteps', 'nativeIndexedObject', 'defineValueIterator', 'defineIndexedIterator', 'definePairIterator', 'makeIterableSlots', 'defineClassString', 'enumerable', 'installMembers', 'enumerableMembers',
@@ -1884,6 +1888,18 @@ function crossOriginTable(name, members, table) {
   return table;
 }
 
+// Operations returning a promise whose security check throws all the same, where Web IDL's rejects the promise: both
+// engines' (Chrome 159 and Firefox 162, 2026-12-31: `scroll.call(otherOriginWindow)`, Firefox's returning none yet) —
+// not `fetch()`'s, where the two part.
+const THROWS_SECURITY_ERROR = new Set(['Window.scroll', 'Window.scrollTo', 'Window.scrollBy']);
+
+// The test of a member's `this` (Web IDL's "perform a security check" with it, before any argument is looked at): of an
+// interface with CrossOriginProperties, the one that throws a SecurityError for an object of another origin's
+// (`IS_ACCESSIBLE`), but where the member `name` is one of them for `use` ('get', 'set' or 'method') or makes the check
+// itself (`checksItself`); of any other its own.
+const selfTest = ({ crossOrigin, checksItself }, name, use) =>
+  crossOrigin && !checksItself?.includes(name) && !(Object.hasOwn(crossOrigin, name) && crossOrigin[name].split(' ').includes(use)) ? 'IS_ACCESSIBLE' : 'IS_SELF';
+
 // The named properties object of a [Global] interface that supports named properties (Web IDL §3.7.4) — the function its
 // install answers that makes it, of the prototype it is given (webidl.js `namedPropertiesObject`)
 // — or null.
@@ -2033,14 +2049,15 @@ function generateInterface(def, options = {}) {
   // (…a null or undefined `this` the realm's global — Web IDL's operation and attribute steps: a bare
   // `addEventListener(…)` is the window's — and `prefix` the message's, for an operation whose TypeError becomes its
   // promise's rejection)
-  const selfCheck = (prefix) => {
+  // (…and `test` the one it is told by: an interface's own, or of one with CrossOriginProperties the accessible one's,
+  // `selfTest`)
+  const selfCheck = (prefix, test = selfTest(options)) => {
     const message = prefix ? `, ${JSON.stringify(prefix)}` : '';
     if (options.event) return `thisOf(this, '${name}'${message})`;
     // (…an interface whose steps are its engine's, the object in its slots: that object, its members called as methods)
     if (options.engine) return `thisOf(this ?? globalThis, '${name}'${message}).${options.engine}`;
-    return options.install ? `thisIs(this ?? globalThis, IS_SELF${message})` : `thisOf(this ?? globalThis, KEY${message})`;
+    return options.install ? `thisIs(this ?? globalThis, ${test}${message})` : `thisOf(this ?? globalThis, KEY${message})`;
   };
-  const self = selfCheck();
   let indexed = null, valueIterator = false, pairIterator = false, setlike = null, maplike = null, stringifier = null;
   // (…and where its toString goes: an unforgeable stringifier attribute's an own property too — Location's `href`)
   let stringifierOut = null;
@@ -2058,7 +2075,7 @@ function generateInterface(def, options = {}) {
       if (!memberList.some((m) => m.type === 'attribute' && m.name === attribute)) throw new Error(`${name}: \`event\` names ${attribute}, which is no attribute of it`);
     }
   }
-  if (options.crossOrigin) crossOriginTables.push([name, crossOriginTable(name, memberList, options.crossOrigin)]);
+  if (Object.keys(options.crossOrigin ?? {}).length) crossOriginTables.push([name, crossOriginTable(name, memberList, options.crossOrigin)]);
   for (const m of memberList) {
     const label = `${name}.${m.name || m.type}`;
     if ((m.extAttrs || []).some((e) => e.name === 'Unscopable')) unscopables.push(m.name);
@@ -2107,6 +2124,10 @@ function generateInterface(def, options = {}) {
       valueIterator = true;
       continue;
     }
+    // (…what checks the `this` of its getter, of its setter, and of its operation)
+    const self = selfCheck('', selfTest(options, m.name, 'get'));
+    const setterSelf = selfCheck('', selfTest(options, m.name, 'set'));
+    const operationSelf = (prefix, test = selfTest(options, m.name, 'method')) => selfCheck(prefix, test);
     if (m.type === 'attribute' && EVENT_HANDLER_TYPES.has(m.idlType.idlType)) {
       handlers.push(m.name);
       if ((m.extAttrs || []).some((e) => e.name === 'LegacyLenientThis')) lenientHandlers.push(m.name);
@@ -2169,10 +2190,10 @@ function generateInterface(def, options = {}) {
         // handed on to the setter it writes)
         if (forwards) {
           const notObject = JSON.parse(failure({ iface: name, member: m.name }, 'The attribute value is not an object'));
-          incumbentSetters.push(`    ${key}(incumbent, v) { const object = ${slotRead ?? getStep(self)}; if (!isObject(object)) throw new TypeError(${JSON.stringify(notObject)}); putForward(object, '${forwards.rhs.value}', v, incumbent); }`);
+          incumbentSetters.push(`    ${key}(incumbent, v) { const object = ${slotRead ?? getStep(setterSelf)}; if (!isObject(object)) throw new TypeError(${JSON.stringify(notObject)}); putForward(object, '${forwards.rhs.value}', v, incumbent); }`);
         } else if (!m.readonly && !reflection && !eventSlot && !observed && !ceReactionsOf(m) && !enums.has(m.idlType.idlType)) {
           const v = conversion(m.idlType, 'v', { iface: name, member: m.name }, checks);
-          incumbentSetters.push(`    ${key}(incumbent, v) { ${setStep(self, `${v}, incumbent`)}; }`);
+          incumbentSetters.push(`    ${key}(incumbent, v) { ${setStep(setterSelf, `${v}, incumbent`)}; }`);
         } else {
           throw new Error(`${label}: an \`incumbent\` attribute of no plain setter is not generated yet`);
         }
@@ -2182,31 +2203,31 @@ function generateInterface(def, options = {}) {
         // (…the object no object — a document's `location` with no window — a TypeError)
         const target = forwards.rhs.value;
         const notObject = JSON.parse(failure({ iface: name, member: m.name }, 'The attribute value is not an object'));
-        out.push(`    set ${key}(v) { const object = ${slotRead ?? getStep(self)}; if (!isObject(object)) throw new TypeError(${JSON.stringify(notObject)}); object.${target} = v; }`);
+        out.push(`    set ${key}(v) { const object = ${slotRead ?? getStep(setterSelf)}; if (!isObject(object)) throw new TypeError(${JSON.stringify(notObject)}); object.${target} = v; }`);
       } else if ((m.extAttrs || []).some((e) => e.name === 'Replaceable')) {
         // [Replaceable] (Web IDL §3.7.6): a write to the read-only attribute replaces it with a data property of the
         // object — a page's `innerWidth = 1024` keeps its own value, and the attribute is gone for it
-        out.push(`    set ${key}(v) { const self = ${self}; objectDefineProperty(self, '${m.name}', { __proto__: null, value: v, writable: true, enumerable: true, configurable: true }); }`);
+        out.push(`    set ${key}(v) { const self = ${setterSelf}; objectDefineProperty(self, '${m.name}', { __proto__: null, value: v, writable: true, enumerable: true, configurable: true }); }`);
       } else if ((m.extAttrs || []).some((e) => e.name === 'LegacyLenientSetter')) {
         // [LegacyLenientSetter] (Web IDL §3.4.2): a read-only attribute with a setter that does nothing — but check its
         // `this` — so a page's own assignment to it (an old polyfill's) is no error
-        out.push(`    set ${key}(v) { ${self}; }`);
+        out.push(`    set ${key}(v) { ${setterSelf}; }`);
       } else if (!m.readonly && enums.has(m.idlType.idlType)) {
         // (…an enumeration's: a string it has not is ignored, not an error — Web IDL §3.7.6)
         const value = `enumValue(v, ${JSON.stringify(enums.get(m.idlType.idlType))}, ${failure({ iface: name, member: m.name })})`;
         const v = m.idlType.nullable ? `${nullish('v')} ? null : ${value}` : value;
-        out.push(`    set ${key}(v) { const self = ${self}; const value = ${v}; if (value !== undefined) { ${withCEReactions(m, `${setStep('self', 'value')};`)} } }`);
+        out.push(`    set ${key}(v) { const self = ${setterSelf}; const value = ${v}; if (value !== undefined) { ${withCEReactions(m, `${setStep('self', 'value')};`)} } }`);
       } else if (!m.readonly && eventSlot) {
-        out.push(`    set ${key}(v) { ${self}.${slot} = ${conversion(m.idlType, 'v', { iface: name, member: m.name }, checks)}; }`);
+        out.push(`    set ${key}(v) { ${setterSelf}.${slot} = ${conversion(m.idlType, 'v', { iface: name, member: m.name }, checks)}; }`);
       } else if (!m.readonly && observed) {
         const v = conversion(m.idlType, 'v', { iface: name, member: m.name }, checks);
-        out.push(`    set ${key}(v) { const self = ${self}; const values = ${v}; ${withCEReactions(m, `replaceObservableArray(impl.observe_${m.name}, self, values);`)} }`);
+        out.push(`    set ${key}(v) { const self = ${setterSelf}; const values = ${v}; ${withCEReactions(m, `replaceObservableArray(impl.observe_${m.name}, self, values);`)} }`);
       } else if (!m.readonly && reflection) {
         const v = conversion(m.idlType, 'v', { iface: name, member: m.name }, checks);
-        out.push(`    set ${key}(v) { const self = ${self}; v = ${v}; ${withCEReactions(m, `${reflection.set};`)} }`);
+        out.push(`    set ${key}(v) { const self = ${setterSelf}; v = ${v}; ${withCEReactions(m, `${reflection.set};`)} }`);
       } else if (!m.readonly) {
         const v = conversion(m.idlType, 'v', { iface: name, member: m.name }, checks);
-        out.push(`    set ${key}(v) { ${ceReactionsOf(m) ? `const self = ${self}; const value = ${v}; ${withCEReactions(m, `${setStep('self', 'value')};`)}` : `${setStep(self, v)};`} }`);
+        out.push(`    set ${key}(v) { ${ceReactionsOf(m) ? `const self = ${setterSelf}; const value = ${v}; ${withCEReactions(m, `${setStep('self', 'value')};`)}` : `${setStep(setterSelf, v)};`} }`);
       }
       continue;
     }
@@ -2275,10 +2296,10 @@ function generateInterface(def, options = {}) {
           throw new Error(`${label}: an \`incumbent\` operation of other than required arguments is not generated yet`);
         }
         incumbentOperations.push(m.name);
-        out.push(`    ${operation(name, m, checks, selfCheck, m.name, undefined, true)}`);
+        out.push(`    ${operation(name, m, checks, operationSelf, m.name, undefined, true)}`);
         continue;
       }
-      out.push(`    ${group.length > 1 ? overloadedOperation(name, group, checks, selfCheck) : operation(name, m, checks, selfCheck, m.name, steps)}`);
+      out.push(`    ${group.length > 1 ? overloadedOperation(name, group, checks, operationSelf) : operation(name, m, checks, operationSelf, m.name, steps)}`);
       continue;
     }
     throw new Error(`${label}: a ${m.type} member is not generated yet`);
@@ -2289,7 +2310,7 @@ function generateInterface(def, options = {}) {
   if (indexed && !(lengthAttr && /^(?:unsigned )?(?:short|long|long long)$/.test(lengthAttr.idlType.idlType))) {
     throw new Error(`${name}: an indexed getter with no integer-typed \`length\` is not generated yet`);
   }
-  if (stringifier && stringifier !== 'toString') stringifierOut.push(`    toString() { return impl.get_${stringifier}(${self}); }`);
+  if (stringifier && stringifier !== 'toString') stringifierOut.push(`    toString() { return impl.get_${stringifier}(${selfCheck()}); }`);
   if (isLazy(def)) {
     LAZY_INTERFACE_OBJECTS.set(name, {
       parent: def.inheritance ?? null,
@@ -2438,7 +2459,7 @@ function installInterface(def, iface, inClass, { body, statics, unforgeables, in
   if (own.length) lines.push(`  enumerableMembers(${holder});`);
   else if (body.length) lines.push(`  class Members {`, ...body, `  }`, `  installMembers(${holder}, Members.prototype);`);
   if (statics.length) lines.push(`  class Statics {`, ...statics, `  }`, `  installMembers(${iface}, Statics.prototype);`);
-  if (handlers.length) lines.push(`  impl.installEventHandlers(${holder}, ${JSON.stringify(handlers)}, IS_SELF${lenientHandlers.length ? `, ${JSON.stringify(lenientHandlers)}` : ''});`);
+  if (handlers.length) lines.push(`  impl.installEventHandlers(${holder}, ${JSON.stringify(handlers)}, ${selfTest(interfaceOptions(name))}${lenientHandlers.length ? `, ${JSON.stringify(lenientHandlers)}` : ''});`);
   if (pairIterator) lines.push(`  definePairIterator(${iface}.prototype, '${name}', impl.pairAt ?? ((self, i) => listAt(impl.pairs(self), i)), IS_SELF);`);
   if (valueIterator) lines.push(`  defineValueIterator(${iface}.prototype);`);
   else if (indexed) lines.push(`  defineIndexedIterator(${iface}.prototype);`);
@@ -2489,6 +2510,7 @@ function installInterface(def, iface, inClass, { body, statics, unforgeables, in
 function interfaceTests(name, checks, lines) {
   return [
     ...(lines.some((l) => l.includes('IS_SELF')) ? [`  const IS_SELF = interfaceCheck('${name}');`] : []),
+    ...(lines.some((l) => l.includes('IS_ACCESSIBLE')) ? [`  const IS_ACCESSIBLE = accessibleCheck('${name}');`] : []),
     ...[...checks].map((c) => `  const IS_${c} = interfaceCheck('${c}');`)
   ];
 }
@@ -2888,11 +2910,13 @@ function overloadedOperation(iface, group, checks, selfCheck) {
   const overloads = overloadsOf(iface, name, group);
   const params = parameterList(positional(overloads.most), overloads.required);
   const implName = (m) => `${name}_${m.arguments.length ? m.arguments.map((a) => a.name).join('_') : 'none'}`;
-  const lines = selfCheck ? [`const self = ${selfCheck(promise && `Failed to execute '${name}' on '${iface}': `)};`] : [];
+  const throwing = THROWS_SECURITY_ERROR.has(`${iface}.${name}`);
+  const lines = selfCheck ? [`const self = ${selfCheck(promise && `Failed to execute '${name}' on '${iface}': `, throwing ? 'IS_SELF' : undefined)};`] : [];
   if (overloads.required) lines.push(`required(arguments, ${overloads.required}, '${name}', '${iface}');`);
   const call = (m) => withCEReactions(m, `return ${stepCall(iface, implName(m), [...(selfCheck ? ['self'] : []), ...convertArguments(iface, m, checks, byPosition)])};`);
   lines.push(...overloadSwitch(iface, name, overloads, checks, call, `Failed to execute '${name}' on '${iface}': `));
   const body = promise ? ['try {', ...lines.map((l) => `  ${l}`), '} catch (e) {', '  return rejectedPromise(e);', '}'] : lines;
+  if (throwing) body.unshift('IS_ACCESSIBLE(this ?? globalThis);');
   return [`${name}(${params}) {`, ...body.map((l) => `      ${l}`), `    }`].join('\n');
 }
 

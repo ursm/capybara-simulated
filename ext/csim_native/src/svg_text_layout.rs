@@ -322,9 +322,11 @@ pub(crate) fn text_layout(arena: &RealmArena, text: NodeId, part: Option<NodeId>
     }
     // (…each measured: its advance, and its ascent and descent at its size — whole pixels at the scale it is drawn at,
     // its CTM's (Chrome's "screen font size scaling factor": a 20px text under a viewBox's 2× has an ascent of 18 where
-    // the font's is 17.82, a descent of 4.5 where it is 4.32))
-    let scale = drawn_scale(arena, text);
+    // the font's is 17.82, a descent of 4.5 where it is 4.32) — but at no scale for `text-rendering: geometricPrecision`
+    // (Chrome and Firefox))
     let s = style(arena, text)?;
+    let precise = s.get_inherited_text().text_rendering == style::computed_values::text_rendering::T::Geometricprecision;
+    let scale = if precise { 1.0 } else { drawn_scale(arena, text) };
     let flow = Flow::of(&s);
     let rtl = s.get_inherited_box().direction == style::computed_values::direction::T::Rtl;
     let base = if rtl { Level::rtl() } else { Level::ltr() };

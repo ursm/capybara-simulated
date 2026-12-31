@@ -135,13 +135,14 @@ pub(crate) fn timing_allowed(tao: &str, origin: &str) -> bool {
 // `NavigationFetch::timing`): whether the document may time them — every response's "TAO check" passed, that of one at
 // another origin, or of any after it, by its `Timing-Allow-Origin` — whether one was at another origin than the
 // document's, and how long, in milliseconds, the redirects took their servers and the last response's headers did after
-// them.
+// them — and the first of the interim responses (103 Early Hints) ahead of it, where there was one.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Chain {
     pub(crate) allowed: bool,
     pub(crate) crossed: bool,
     pub(crate) redirected: f64,
     pub(crate) responded: f64,
+    pub(crate) interim: Option<f64>,
 }
 impl Chain {
     // …of a response no plan of the host's hops made (a service worker's answer, a held connection's), as its URL — the
@@ -263,6 +264,9 @@ impl Answer {
 // service-workers/resource-timing.sub; the text's "opaque timing info" has none; no `workerStart` in Firefox 162), and
 // none of a network error's.
 const REDIRECT_MS: f64 = 0.1;
+// …and a response's headers, or an interim response, as long after the request as its server slept, where it did, and a
+// tick.
+const RESPONDED_MS: f64 = 0.1;
 pub(crate) enum Field {
     Number(f64),
     Text(String),
@@ -283,7 +287,9 @@ pub(crate) fn entry_fields(f: &Facts) -> Vec<(&'static str, Field)> {
         false => f.start,
     };
     let requested = if f.answered.is_some() { fetched } else { leg.left.max(fetched).min(f.end) };
-    let responded = if f.answered.is_some() { leg.left.max(fetched).min(f.end) } else { (requested + f.chain.responded).min(f.end) };
+    let after = |slept: f64| requested + if slept > 0.0 { slept + RESPONDED_MS } else { 0.0 };
+    let responded = if f.answered.is_some() { leg.left.max(fetched).min(f.end) } else { after(f.chain.responded).min(f.end) };
+    let interim = f.chain.interim.filter(|_| allowed && f.answered.is_none()).map(|slept| after(slept).min(responded));
     let offered = !leg.gone && !f.failed && (allowed || !f.document);
     let only = |yes: bool, time: f64| Number(if yes { time } else { 0.0 });
     let at = |yes: bool| only(yes, fetched);
@@ -310,8 +316,8 @@ pub(crate) fn entry_fields(f: &Facts) -> Vec<(&'static str, Field)> {
         ("secureConnectionStart", at(allowed && f.name.get(..6).is_some_and(|s| s.eq_ignore_ascii_case("https:")))),
         ("requestStart", only(allowed, requested)),
         ("finalResponseHeadersStart", only(allowed, responded)),
-        ("firstInterimResponseStart", Number(0.0)),
-        ("responseStart", only(allowed, responded)),
+        ("firstInterimResponseStart", Number(interim.unwrap_or(0.0))),
+        ("responseStart", only(allowed, interim.unwrap_or(responded))),
         ("responseEnd", Number(f.end)),
         ("workerRouterEvaluationStart", Number(0.0)),
         ("workerCacheLookupStart", Number(0.0)),
@@ -557,11 +563,6 @@ fn entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     let now = crate::agent_clock::perf_now(crate::dom::dom(scope), cid);
     let start = member(scope, desc, "startTime").and_then(|v| v.number_value(scope)).unwrap_or(now);
     let mut end = member(scope, desc, "endTime").and_then(|v| v.number_value(scope)).unwrap_or(now);
-    // (…a tick of the clock after its start at least, as it took time to answer — but a document's resource the memory
-    // cache answered, in none: Chrome and Firefox)
-    if end <= start && !(memory_cached && cached.as_deref() == Some("cache")) {
-        end = crate::agent_clock::perf_answered(crate::dom::dom(scope), cid, start);
-    }
     let opaque = response_type.as_deref() == Some("opaque");
     let worker = member(scope, desc, "worker").and_then(|leg| WorkerLeg::of(scope, leg));
     let told = member(scope, resp.or(answer), "timing");
@@ -573,7 +574,8 @@ fn entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
         Some(told) => {
             let item = |i: u32| told.get_index(scope, i).map_or((false, 0.0), |v| (v.is_true(), v.number_value(scope).unwrap_or(0.0)));
             // (…redirected too where its response, an opaque one, does not say it)
-            (Chain { allowed: item(0).0, crossed: item(1).0, redirected: item(3).1, responded: item(4).1 }, redirected || item(2).0)
+            let interim = told.get_index(scope, 5).filter(|v| v.is_number()).and_then(|v| v.number_value(scope));
+            (Chain { allowed: item(0).0, crossed: item(1).0, redirected: item(3).1, responded: item(4).1, interim }, redirected || item(2).0)
         }
         None => {
             let tao = string_of(scope, resp.or(answer), "tao", false).or(tao_header);
@@ -584,6 +586,13 @@ fn entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
             (chain, redirected)
         }
     };
+    // (…a tick of the clock after its start at least, as it took time to answer — but a document's resource the memory
+    // cache answered, in none: Chrome and Firefox)
+    // (…and after the time its servers slept, which takes none on the clock beyond it)
+    let slept = start + chain.redirected + chain.responded;
+    if (end <= start || (end - slept).abs() < 1e-6) && !(memory_cached && cached.as_deref() == Some("cache")) {
+        end = crate::agent_clock::perf_answered(crate::dom::dom(scope), cid, if end <= start { start } else { slept });
+    }
     let facts = Facts {
         chain,
         opaque,
@@ -712,10 +721,10 @@ mod tests {
         assert_eq!(times(offered(10.0, 15.0, Some(Answer::Made))), [10.0, 0.0, 10.0, 10.0, 15.0, 30.0, 0.0]);
         assert_eq!(times(offered(10.0, 15.0, Some(Answer::Relayed))), [10.0, 0.0, 10.0, 10.0, 15.0, 30.0, 400.0]);
         let answered = Chain { allowed: true, responded: 5.0, ..Chain::default() };
-        assert_eq!(times(Facts { chain: answered.clone(), ..offered(10.0, 15.0, None) }), [10.0, 0.0, 10.0, 15.0, 20.0, 30.0, 400.0]);
+        assert_eq!(times(Facts { chain: answered.clone(), ..offered(10.0, 15.0, None) }), [10.0, 0.0, 10.0, 15.0, 20.1, 30.0, 400.0]);
         // (…waited for in vain, the network's from then all the same)
         let gone = Some(WorkerLeg { from: 10.0, left: 15.0, gone: true });
-        assert_eq!(times(Facts { chain: answered, worker: gone, ..offered(10.0, 15.0, None) }), [0.0, 0.0, 10.0, 15.0, 20.0, 30.0, 400.0]);
+        assert_eq!(times(Facts { chain: answered, worker: gone, ..offered(10.0, 15.0, None) }), [0.0, 0.0, 10.0, 15.0, 20.1, 30.0, 400.0]);
         // (…the last hop's)
         assert_eq!(times(Facts { redirected: true, ..offered(20.0, 25.0, Some(Answer::Made)) }), [20.0, 20.0, 20.0, 20.0, 25.0, 30.0, 0.0]);
         // (…a cross-origin one's too, but a frame's document's)
@@ -753,7 +762,9 @@ mod tests {
             let fields = entry_fields(&f);
             ["redirectStart", "redirectEnd", "fetchStart", "requestStart", "responseStart", "responseEnd"].map(|k| number(&fields, k))
         };
-        assert_eq!(times(Facts { chain: slow, redirected: true, end: 20.0, ..facts() }), [10.0, 13.0, 13.0, 13.0, 17.0, 20.0]);
+        assert_eq!(times(Facts { chain: slow, redirected: true, end: 20.0, ..facts() }), [10.0, 13.0, 13.0, 13.0, 17.1, 20.0]);
+        let interim = entry_fields(&Facts { chain: Chain { interim: Some(1.0), ..slow }, end: 20.0, ..facts() });
+        assert_eq!(["firstInterimResponseStart", "responseStart", "finalResponseHeadersStart"].map(|k| number(&interim, k)), [11.1, 11.1, 14.1]);
         assert_eq!(times(Facts { chain: slow, redirected: true, ..facts() }), [10.0, 12.0, 12.0, 12.0, 12.0, 12.0]);
         assert_eq!(times(Facts { chain: Chain { allowed: false, ..slow }, redirected: true, end: 20.0, ..facts() }), [0.0, 0.0, 10.0, 0.0, 0.0, 20.0]);
     }
