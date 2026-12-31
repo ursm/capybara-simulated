@@ -7,6 +7,8 @@ grid_table:
     rust_measures_put_back: 1200
     rust_records_walked: 4015
     rust_records_spliced: 2000
+  instructions_m:
+    x86_64: 612.8
   wall:
     workload_ms: 45.897
     calib_ms: 1.823
@@ -19,6 +21,8 @@ shadow_host:
     rust_measures_put_back: 1201
     rust_records_walked: 4017
     rust_records_spliced: 2004
+  instructions_m:
+    x86_64: 619.5
   wall:
     workload_ms: 44.757
     calib_ms: 1.821
@@ -31,6 +35,8 @@ layout_walk:
     rust_measures_put_back: 1209
     rust_records_walked: 4340
     rust_records_spliced: 2650
+  instructions_m:
+    x86_64: 832.9
   wall:
     workload_ms: 61.305
     calib_ms: 1.795
@@ -43,6 +49,8 @@ flex_shell:
     rust_measures_put_back: 2406
     rust_records_walked: 624
     rust_records_spliced: 3000
+  instructions_m:
+    x86_64: 219.6
   wall:
     workload_ms: 17.784
     calib_ms: 1.828
@@ -55,6 +63,8 @@ flex_row_shell:
     rust_measures_put_back: 2
     rust_records_walked: 3015
     rust_records_spliced: 12000
+  instructions_m:
+    x86_64: 375.4
   wall:
     workload_ms: 33.315
     calib_ms: 1.764

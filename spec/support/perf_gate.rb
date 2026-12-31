@@ -5,12 +5,13 @@ require 'yaml'
 require 'capybara'
 require 'capybara/simulated'
 require_relative 'engine_global'
+require_relative 'instruction_counter'
 
 # Performance regression gate — the SPEED counterpart to wpt_gate (which holds
 # spec conformance). Speed is the driver's reason to exist (CLAUDE.md rule 3):
 # it is in-process precisely to beat a real browser per test, and every WPT
-# increment risks eroding that lead. This gate runs one fixed, representative
-# workload through the :simulated driver and holds it to a recorded baseline on
+# increment risks eroding that lead. This gate runs fixed, representative
+# workloads through the :simulated driver and holds them to a recorded baseline on
 # two axes.
 #
 #   1. DETERMINISTIC OP-COUNTS (hard gate) — layout passes, subtree-reuse hits
@@ -23,32 +24,28 @@ require_relative 'engine_global'
 #      by regenerating the baseline. That ratchet walks the counts monotonically
 #      down and stops a later change from silently giving a win back.
 #
-#   2. WALL RATIO (soft warn) — the workload's wall time divided by a fixed
-#      pure-V8 arithmetic loop measured on the SAME machine in the SAME run. The
-#      loop only ROUGHLY normalizes machine speed (the bench/dom_scaling
-#      technique: ratios, not absolute times): it does no host calls, allocation
-#      or GC, while the workload crosses the Ruby-V8 boundary, allocates DOM and
-#      triggers GC, so contention / JIT tier-up touch the two differently and the
-#      ratio drifts somewhat on its own. Good enough for a 25%-tolerance trend
-#      signal, not an invariant. The warning also goes to $GITHUB_STEP_SUMMARY (a
-#      durable, visible CI surface), since a reporter message from a flatware
-#      worker on a passing run is easily lost.
-#      A constant-factor slowdown the counts CAN'T see — more work per element,
-#      not more elements — raises it. Wall is noisy under a loaded CI runner, so
-#      this only WARNS; it never reds the gate. But it surfaces the
-#      constant-factor creep that is the driver's real existential risk, which a
-#      count-only gate would hide behind a green check.
+#   2. INSTRUCTIONS (hard gate) — what the counts CAN'T see: a constant factor, more work per element and not more
+#      elements, which is the driver's real existential risk. The CPU's own count of the instructions a visit and its
+#      interaction take in user space (instruction_counter.rb), on every thread: V8 hands compilation and collection to
+#      its workers or keeps them as the moment has it, and only the sum stays put. Held within INSTRUCTIONS_TOLERANCE
+#      either way, for one figure per architecture.
+#
+#      Where no counter runs — GitHub's runners have none, nor has macOS — the WALL RATIO stands in, and only
+#      WARNS: the workload's wall time over a fixed pure-V8 arithmetic loop's, measured on the SAME machine in the SAME
+#      run. The loop only ROUGHLY normalizes machine speed: it does no host calls, allocation or GC, while the workload
+#      crosses the Ruby-V8 boundary, allocates DOM and triggers GC, so contention / JIT tier-up touch the two
+#      differently and a busy machine alone takes the ratio past its 25%. The instruction examples are then pending,
+#      with the reason; the warnings go to $GITHUB_STEP_SUMMARY too.
 #
 # Regenerate the baseline after an intended change (a perf win to lock in, or a
-# conformance fix that legitimately shifts the counts):
+# conformance fix that legitimately shifts the figures):
 #   bundle exec ruby script/regen_perf_baseline.rb
 #
-# Tagged :perf and run in its OWN serial CI step, never the flatware pool: the
+# Tagged :perf and run in its OWN serial CI job, never the flatware pool: the
 # workload is a multi-second CPU burst that would starve timing-sensitive async
 # tests in sibling workers (it flaked the ActionCable subscription test) and that
-# contention would wreck its own wall ratio. The V8 job runs it once (isolated);
-# both flatware runs exclude it via `--tag '~perf'`. The baseline is captured on
-# V8, exactly as the WPT allowlist is. See ci.yml.
+# contention would wreck its own wall ratio. Both flatware runs exclude it via
+# `--tag '~perf'`. See ci.yml.
 module PerfGate
   BASELINE_PATH = File.expand_path('perf_baseline.yml', __dir__)
 
@@ -60,16 +57,21 @@ module PerfGate
   # `flex_row_shell` its ROW twin, cards STRETCHED across rows of a resizing page — see `FLEX_ROW_SHELL_HTML`.
   WORKLOADS = %w[grid_table shadow_host layout_walk flex_shell flex_row_shell].freeze
 
+  # How far a workload's instructions may be from the baseline's. The figure (`capture_instructions`) comes out within 0.4%
+  # of its median from run to run, whatever runs beside it, but `flex_shell`'s, the smallest, within 1.2% — and so may the
+  # one recorded be. Nothing tried on one CPU (a Ryzen 9 9950X) moves the median by more than 1%: Ruby 3.3, 3.4, 4.0 and
+  # 4.1 (0.2% apart), four busy processes on its own two cores, V8's workers made for 1 CPU or for 32, 7 GB of memory or
+  # 91, glibc without AVX2, Rust 1.95 for 1.101 (0.8%); only V8 generating code without AVX took 1.6% more of one
+  # workload. What is past 2.5% is the driver's.
+  INSTRUCTIONS_TOLERANCE = 0.025
+
   # Wall ratio may sit this fraction above baseline before the soft warning
   # fires. Generous on purpose: wall is a trend signal, not a tripwire.
   WALL_WARN_TOL = 0.25
 
-  # Warm-up then measured reps for the wall medians — the steady (JIT-warm)
-  # cost, matching bench/dom_scaling's methodology. Kept small: the gate runs in
-  # its own serial CI step (never the flatware pool — see ci.yml), so this is a
-  # few seconds, and the wall axis is only a soft trend signal anyway.
-  WALL_WARMUP = 1
-  WALL_REPS   = 3
+  # The loads measured, after one to warm up: the steady (JIT-warm) cost, matching bench/dom_scaling's methodology.
+  INSTRUCTIONS_REPS = 4
+  WALL_REPS         = 3
 
   # Rows in the workload table. Big enough that a real O(n²) slip shows in the
   # counts / ratio, small enough to keep the gate a second or two.
@@ -104,9 +106,9 @@ module PerfGate
   # a host ANYWHERE used to cost EVERY element on it. The counts below are the LIGHT DOM's — the same
   # table — so the two workloads differ only by what the host costs it. When this was added the same
   # relayout took 51 ms without the host and 280 ms with it; the gates ask those sheets now, and the
-  # RATIO between the two workloads below is what holds that (see `shadow-host-gates-fail-open`).
+  # COST of the two workloads is what holds that (see `shadow-host-gates-fail-open`).
   #
-  # The COUNT axis holds what the ratio cannot. The class-write gate stayed keyed on the host count
+  # The COUNT axis holds what the cost cannot. The class-write gate stayed keyed on the host count
   # after the others were narrowed, and its cost is a subtree mark, not time: `reuse_hit` read 602
   # here against `grid_table`'s 1200 — half the page's subtree reuse — while the wall ratio put the
   # whole difference at ~3%, inside its own noise. It was invisible until `39267549` made the counter
@@ -143,7 +145,7 @@ module PerfGate
         /* A `@keyframes` block the page SHIPS and nothing references — Bootstrap's `spin`, Tailwind's
            `ping`. `referencedAnimationNames` exists to keep it from opening the transform gate for
            every element, and a shadow host used to make it give up on the page: 1.12x on this shape
-           for a widget that animates nothing. Without it here the ratio below cannot hold that. It
+           for a widget that animates nothing. Without it here the gate cannot hold that. It
            declares no box and matches no element, so the op-counts stay geometry-independent. */
         @keyframes spin { from { transform: rotate(0deg) } to { transform: rotate(360deg) } }
         #{WALK_STYLE if workload == 'layout_walk'}
@@ -315,64 +317,110 @@ module PerfGate
     })
   JS
 
-  # Run one workload and return { 'counts' => {...int}, 'wall' => {...} }. Used
-  # by both the gate (install) and the regen script, so they can never diverge.
-  def self.capture(workload)
-    { 'counts' => capture_counts(workload), 'wall' => capture_wall(workload) }
+  # Run every workload, each in a FRESH session: its op-counts are its first load's (the counters start at 0 on a new
+  # VM), so absolute and not a diff — in a realm naming its engine ops `__dom`, which the counts read. That load warms
+  # the realm and the JIT up for the ones after it, whose names are a page's own, and whose cost the block takes.
+  def self.capture
+    WORKLOADS.to_h {|workload|
+      with_session(workload) {|session|
+        js   = interaction_js(workload)
+        load = -> { session.visit('/'); session.evaluate_script(js) }
+
+        counts = EngineGlobal.within {
+          load.()
+          session.evaluate_script(COUNTS_JS).transform_keys(&:to_s).transform_values(&:to_i)
+        }
+        [workload, {'counts' => counts, **(block_given? ? yield(session, load) : {})}]
+      }
+    }
   end
 
-  # Counts come from a FRESH session (counters start at 0 on a new VM), so the
-  # returned values are the workload's absolute op-counts, not a diff — its realms
-  # naming their engine ops `__dom`, which the counts read (the walls' none).
-  def self.capture_counts(workload)
-    EngineGlobal.within do
-      with_session(workload) do |session|
-        session.visit('/')
-        session.evaluate_script(interaction_js(workload))
-        session.evaluate_script(COUNTS_JS).transform_keys(&:to_s).transform_values(&:to_i)
-      end
-    end
+  # …with what a load takes, in millions of instructions: the median one (of four, the lower of the two in the
+  # middle), as V8 collects its whole heap in one of every five or so, which takes a quarter again as many for the
+  # smallest page.
+  def self.capture_instructions
+    # (…compiling for the first loads, long enough to be the median)
+    jit = %i[YJIT ZJIT].find {|name| RubyVM.const_defined?(name) && RubyVM.const_get(name).enabled? }
+    raise InstructionCounter::Unavailable, "#{jit} is on, whose compiling would be counted" if jit
+
+    counter = InstructionCounter.open
+    capture {|_session, load|
+      GC.start # (…or what Ruby has left to sweep, from the workloads before, is counted in every load)
+      {'instructions_m' => (median(INSTRUCTIONS_REPS) { counter.count(&load) } / 1e6).round(1)}
+    }
+  ensure
+    counter&.close
   end
-  def self.capture_wall(workload)
-    with_session(workload) do |session|
-      session.visit('/')   # warm the realm + JIT before timing
-      elapsed  = median_ms { session.visit('/'); session.evaluate_script(interaction_js(workload)) }
-      calib    = median_ms { session.evaluate_script(CALIB_JS) }
+
+  # …or with its wall time.
+  def self.capture_walls
+    capture {|session, load|
+      session.evaluate_script(CALIB_JS) # (…warm as well)
+      elapsed = median_ms(&load)
+      calib   = median_ms { session.evaluate_script(CALIB_JS) }
+
       {
-        'workload_ms' => elapsed.round(3),
-        'calib_ms'    => calib.round(3),
-        'ratio'       => (elapsed / calib).round(3)
+        'wall' => {
+          'workload_ms' => elapsed.round(3),
+          'calib_ms'    => calib.round(3),
+          'ratio'       => (elapsed / calib).round(3)
+        }
       }
-    end
+    }
   end
 
   def self.baseline
     YAML.safe_load_file(BASELINE_PATH)
   end
 
-  # Wire the gate into an RSpec example group — one describe per workload, each capturing ONCE in
-  # before(:context) (so a `--tag ~perf` run pays nothing), then asserting the two axes.
-  def self.install(group)
-    all = baseline
-    group.class_exec do
-      # ONE capture for every workload, in the OUTER group — the cross-workload example below needs
-      # them measured in the same run on the same machine, which is the whole reason its ratio is worth
-      # holding at all.
-      before(:context) do
-        @all = PerfGate::WORKLOADS.to_h {|w| [w, PerfGate.capture(w)] }
-      end
-    end
-    WORKLOADS.each do |workload|
-      base = all.fetch(workload)
-      group.describe(workload) do
-        before(:context) { @measured = @all.fetch(workload) }
+  # The key of this machine's instruction figures: another architecture's code is other instructions.
+  def self.architecture
+    Gem::Platform.local.cpu
+  end
 
-        it 'layout / cascade op-counts match the baseline (hard)' do
-          expected = base.fetch('counts')
-          actual   = @measured.fetch('counts')
-          mismatches = (expected.keys | actual.keys).sort.filter_map {|k|
-            next if expected[k] == actual[k]
-            "  - #{k}: baseline #{expected[k].inspect} → now #{actual[k].inspect}"
+  def self.instructions_held?(actual, expected)
+    (actual - expected).abs <= expected * INSTRUCTIONS_TOLERANCE
+  end
+
+  def self.allowed
+    "±#{(INSTRUCTIONS_TOLERANCE * 100).round(1)}%"
+  end
+
+  def self.off_by(actual, expected)
+    format('%+.1f%%', (actual / expected.to_f - 1) * 100)
+  end
+
+  # Wire the gate into an RSpec example group — one describe per workload, all measured ONCE in
+  # before(:context) (so a `--tag ~perf` run pays nothing).
+  def self.install(group)
+    all      = baseline
+    expected = WORKLOADS.to_h {|workload| [workload, all.fetch(workload).fetch('instructions_m')[architecture]] }
+
+    group.before(:context) do
+      raise InstructionCounter::Unavailable, "no figure recorded for #{PerfGate.architecture}" unless expected.values.any?
+
+      @measured = PerfGate.capture_instructions
+      figures   = @measured.map {|workload, measured|
+        actual = measured.fetch('instructions_m')
+        base   = expected[workload]
+        "#{workload} #{actual} M (#{base ? PerfGate.off_by(actual, base) : 'no figure recorded'})"
+      }
+      PerfGate.report "[perf] judged by instructions (#{PerfGate.architecture}, #{PerfGate.allowed} allowed): #{figures.join(', ')}"
+    rescue InstructionCounter::Unavailable => e
+      @no_instructions = "no instruction count — #{e.message}"
+      @measured        = PerfGate.capture_walls
+      PerfGate.report "[perf] judged by wall time, which only warns: #{@no_instructions}"
+      PerfGate.warn_of_walls @measured, all
+    end
+
+    WORKLOADS.each do |workload|
+      group.describe(workload) do
+        it 'layout / cascade op-counts match the baseline' do
+          expected_counts = all.fetch(workload).fetch('counts')
+          actual          = @measured.fetch(workload).fetch('counts')
+          mismatches      = (expected_counts.keys | actual.keys).sort.filter_map {|k|
+            next if expected_counts[k] == actual[k]
+            "  - #{k}: baseline #{expected_counts[k].inspect} → now #{actual[k].inspect}"
           }
           why = "perf op-counts changed for #{workload}. This is a REGRESSION (added passes / " \
                 'dropped subtree reuse / O(n²) creep) or an IMPROVEMENT to lock in.'
@@ -382,71 +430,73 @@ module PerfGate
             mismatches.join("\n")
         end
 
-        it 'wall/calibration ratio within the soft budget (warn only, never reds)' do
-          expected = base.fetch('wall').fetch('ratio')
-          actual   = @measured.fetch('wall').fetch('ratio')
-          ceiling  = expected * (1 + PerfGate::WALL_WARN_TOL)
-          if actual > ceiling
-            wall = @measured.fetch('wall')
-            PerfGate.warn_soft(
-              "[perf][WARN] #{workload} wall ratio #{actual} > baseline #{expected} × " \
-              "#{(1 + PerfGate::WALL_WARN_TOL).round(2)} = #{ceiling.round(3)} " \
-              "(workload #{wall['workload_ms']}ms / calib #{wall['calib_ms']}ms). A constant-factor " \
-              'slowdown the op-counts cannot see — NOT blocking. Investigate, or regen if intended.'
-            )
-          end
-          # Soft: the wall axis warns but never fails. The example asserts only that
-          # the measurement was taken, so the gate's pass/fail stays deterministic.
-          expect(actual).to be > 0
-        end
-      end
-    end
+        it 'takes the instructions the baseline says' do
+          skip @no_instructions if @no_instructions
 
-    # …and what neither axis above can see: a change that moves a per-element CONSTANT FACTOR. The held
-    # counters are all element / pass counts, so they are structurally blind to it — the shadow-host
-    # work that took this page from 5.4x to parity moved none of them — and the wall axis warns only
-    # UPWARD, so an improvement is never locked in and an equal giveback later sits inside tolerance.
-    #
-    # The two workloads are the SAME page modulo one shadow host, measured in the same run: their ratio
-    # cancels machine speed and load far better than the arithmetic loop does, and it is exactly the
-    # quantity three increments in a row moved. Held TWO-SIDED, and soft like the other wall axis —
-    # wall is a trend signal, and a reporter warning that fires on an improvement is how the ratchet
-    # asks to be regenerated.
-    # …which is why these two walls are always re-recorded TOGETHER, even by a change that touches
-    # only one of them: either half on its own is not the instrument, and a `grid_table.workload_ms`
-    # that moves in a commit that never touched `grid_table` is the regen doing its job.
-    ratio_base = all.fetch('shadow_host').fetch('wall').fetch('workload_ms') /
-                 all.fetch('grid_table').fetch('wall').fetch('workload_ms')
-    group.describe('shadow_host vs grid_table') do
-      it 'the same page with a shadow host costs about what the baseline says (warn only)' do
-        actual = @all.fetch('shadow_host').fetch('wall').fetch('workload_ms') /
-                 @all.fetch('grid_table').fetch('wall').fetch('workload_ms')
-        drift  = (actual - ratio_base).abs / ratio_base
-        if drift > PerfGate::WALL_WARN_TOL
-          PerfGate.warn_soft(
-            "[perf][WARN] shadow_host / grid_table wall ratio #{actual.round(3)} vs baseline " \
-            "#{ratio_base.round(3)} (#{(drift * 100).round(1)}% drift, tolerance " \
-            "#{(PerfGate::WALL_WARN_TOL * 100).round}%). A per-element constant factor the op-counts " \
-            'cannot see moved — a regression if UP, a win to lock in if DOWN. Regenerate the baseline ' \
-            'either way once you know which.'
-          )
+          actual = @measured.fetch(workload).fetch('instructions_m')
+          base   = expected.fetch(workload)
+          expect(base).not_to be_nil, "no figure recorded for #{workload} on #{PerfGate.architecture}: script/regen_perf_baseline.rb records one"
+          expect(PerfGate.instructions_held?(actual, base)).to be(true), PerfGate.instructions_message(workload, actual, base)
         end
-        expect(actual).to be > 0
       end
     end
   end
 
-  # Emit a non-failing warning to durable surfaces. stderr always (inherited by
+  def self.instructions_message(workload, actual, expected)
+    <<~TEXT
+      #{workload} takes #{actual} M instructions, #{off_by(actual, expected)} from the baseline's #{expected} M (#{architecture}); #{allowed} is allowed.
+
+      The counts beside this say whether the work itself grew; where they hold, each step of it costs more (or less).
+      UP is a slowdown to find and mend: `perf record -e instructions:u` against the last commit that held. The baseline
+      is of `rake compile`'s extension: build that first, if this one is older than the sources or from
+      `rake optimized:compile` (12-22% fewer).
+      If the cost is intended, a win to lock in, or was already accepted on another architecture, retake the figure:
+        bundle exec ruby script/regen_perf_baseline.rb
+      (It keeps one it finds within what is allowed: delete that from the file first.)
+    TEXT
+  end
+
+  # The wall axis, where no instructions are counted: a trend signal, so a warning and never a failure.
+  def self.warn_of_walls(measured, expected)
+    measured.each do |workload, figures|
+      wall    = figures.fetch('wall')
+      ratio   = expected.fetch(workload).fetch('wall').fetch('ratio')
+      ceiling = ratio * (1 + WALL_WARN_TOL)
+      next unless wall['ratio'] > ceiling
+
+      report(
+        "[perf][WARN] #{workload} wall ratio #{wall['ratio']} > baseline #{ratio} × #{(1 + WALL_WARN_TOL).round(2)} = " \
+        "#{ceiling.round(3)} (workload #{wall['workload_ms']}ms / calib #{wall['calib_ms']}ms). A constant-factor " \
+        'slowdown the op-counts cannot see — NOT blocking. Investigate, or regen if intended.'
+      )
+    end
+
+    # …and the two workloads that are the SAME page modulo one shadow host: their ratio cancels machine speed and load
+    # far better than the arithmetic loop does, so it is held on both sides. (Of the instructions it needs no holding:
+    # each of the two is held closer than this.)
+    actual, base = [measured, expected].map {|all|
+      all.fetch('shadow_host').fetch('wall').fetch('workload_ms') / all.fetch('grid_table').fetch('wall').fetch('workload_ms')
+    }
+    return if (actual - base).abs <= base * WALL_WARN_TOL
+
+    report(
+      "[perf][WARN] shadow_host / grid_table wall ratio #{actual.round(3)} vs baseline #{base.round(3)} " \
+      "(#{off_by(actual, base)}, tolerance #{(WALL_WARN_TOL * 100).round}%). A per-element constant factor the " \
+      'op-counts cannot see moved — a regression if UP, a win to lock in if DOWN.'
+    )
+  end
+
+  # Say what fails nothing — a warning, which axis judged — on durable surfaces. stderr always (inherited by
   # flatware workers); the GitHub Actions job summary when present (survives a
   # green multi-process log, where an RSpec reporter message from a worker does
-  # not reliably reach the aggregating parent). Best-effort — a warning must
+  # not reliably reach the aggregating parent). Best-effort — a report must
   # never itself break the run.
-  def self.warn_soft(message)
+  def self.report(message)
     warn(message)
     summary = ENV['GITHUB_STEP_SUMMARY']
     File.write(summary, message + "\n", mode: 'a') if summary && !summary.empty?
   rescue StandardError
-    # a lost warning is acceptable; a raised one is not
+    # a lost report is acceptable; a raised one is not
   end
 
   # --- internals ---------------------------------------------------------------
@@ -465,13 +515,15 @@ module PerfGate
     end
   end
 
+  def self.median(reps, &measure)
+    Array.new(reps, &measure).sort[(reps - 1) / 2]
+  end
+
   def self.median_ms
-    WALL_WARMUP.times { yield }
-    reps = Array.new(WALL_REPS) {
+    median(WALL_REPS) {
       t = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       yield
       (Process.clock_gettime(Process::CLOCK_MONOTONIC) - t) * 1000.0
     }
-    reps.sort[reps.size / 2]
   end
 end
