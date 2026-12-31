@@ -121,6 +121,13 @@ RSpec.describe "execCommand's draft algorithms" do
     [%(<div>foo</div><pre>[]bar\nbaz</pre>), [['delete']], '<div>foobar</div><pre>baz</pre>', 'CF']
   )
   shapes(
+    'puts no element in a <style> or a <script> it joins a line to',
+    *%w[style script].map {|name|
+      open = %(<#{name} type="text/x" style="display:block;white-space:pre">/*a*/)
+      ["#{open}</#{name}><p>[]bcd</p>", [['delete']], "#{open}bcd</#{name}>", 'CF']
+    }
+  )
+  shapes(
     'takes a media element or a canvas whole, but not forward where nothing follows it in the host',
     ['abc<video>def</video>[]ghi', [['delete']], 'abcghi', 'CF'],
     ['abc[]<video>def</video>ghi', [['forwardDelete']], 'abcghi', 'CF'],
