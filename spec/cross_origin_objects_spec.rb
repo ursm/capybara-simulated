@@ -381,7 +381,8 @@ RSpec.describe "another origin's window and Location", :every_host_local do
       )
     end
 
-    it 'navigates its window' do
+    it 'is the one its window still answers with, and navigates it' do
+      expect(session.evaluate_script('S.location === L')).to be(true)
       session.execute_script("L.href = '/same#there'")
       session.within_frame(session.find('#s')) { expect(session.evaluate_script('location.hash')).to eq('#there') }
     end
