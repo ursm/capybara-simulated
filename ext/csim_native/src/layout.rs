@@ -8186,8 +8186,7 @@ fn measure_chunk(
 ) -> MInfo {
     // (…and no chunk inside a line-clamp container is put back or kept: its layout depends on the lines counted before it —
     // nor one on the strip of a multi-column container, which reads the lines a layout of it leaves: columns.rs)
-    let chunk = MEASURE_PASS.with_borrow(|m| m.as_ref().and_then(|p| p.roots.get(i)?.as_ref().copied()));
-    let root = chunk.filter(|_| !line_clamping() && !on_strip());
+    let root = MEASURE_PASS.with(|m| m.borrow().as_ref().and_then(|p| *p.roots.get(i)?)).filter(|_| !line_clamping() && !on_strip());
     let Some(root) = root else {
         return measure_uncached(i, w, imposed_h, inputs, runs, run_texts, grids, children, boxes, failed, fc, bfc_x, bfc_y);
     };
@@ -14302,6 +14301,10 @@ fn ratio_floor(c: usize, w: f64, inputs: &[Cell<Input>], runs: &[Run], run_texts
 }
 // …and in its own frame.
 fn own_ratio_floor(c: usize, w: f64, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> f64 {
+    // (…a box of no ratio, as nearly every one is, with its record not copied to say so)
+    if !(inputs[c].get().aspect > 0.0) {
+        return w;
+    }
     let n = inputs[c].get();
     if !is_auto(n.width) || n.replaced || ratio_width(&n).is_none() || !is_auto(n.min_w) || n.bound_kw[0] != 0 || n.scroll_container() {
         return w;
