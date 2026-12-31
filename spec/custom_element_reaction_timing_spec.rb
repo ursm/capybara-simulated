@@ -254,4 +254,25 @@ RSpec.describe 'custom element reaction timing' do
     JS
     expect(got).to eq([true, true])
   end
+
+  # `commitStyles()` writes the target's `style` attribute once, of all its properties, which an element that observes it hears of before the call
+  # returns, though the method's IDL has no [CEReactions] (Chrome 159 and Firefox 162, 2027-01-01).
+  it 'tells an element of the style commitStyles() writes before the call returns' do
+    app     = ->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><x-styled></x-styled>']] }
+    session = simulated_session(app)
+    session.visit '/'
+    told = session.evaluate_script(<<~JS)
+      (() => {
+        const told = [];
+        customElements.define('x-styled', class extends HTMLElement {
+          static observedAttributes = ['style'];
+          attributeChangedCallback(name) { told.push(name); }
+        });
+        document.querySelector('x-styled').animate([{borderColor: 'rgb(0, 0, 255)'}], 1).commitStyles();
+        told.push('returned');
+        return told;
+      })()
+    JS
+    expect(told).to eq(%w[style returned])
+  end
 end
