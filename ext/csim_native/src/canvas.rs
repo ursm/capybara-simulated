@@ -1105,8 +1105,13 @@ impl Draw<'_> {
     // Cast the shadow (§4.12.5.1.17): the shape's coverage, moved by the offset and weighted by the alpha the paint
     // deposits, blurred, tinted with the shadow colour and composited under the operator, before the shape is: a
     // whole-canvas one leaves the shape no more of the canvas than the shadow did. The coverage is gathered on a plane that
-    // reaches past the canvas by the blur's reach (`Shadow::reach`), so ink just off the canvas still blurs onto it.
+    // reaches past the canvas by the blur's reach (`Shadow::reach`), so ink just off the canvas still blurs onto it. One cast
+    // under `clear` clears all of the canvas the clip leaves (Chrome 159, Firefox 162).
     fn cast(&self, buf: &mut [u8], shape: &Shape<'_>, paint: &Paint<'_>, shadow: &Shadow) -> Result<(), Oom> {
+        if matches!(self.op, Op::Clear) {
+            self.over_all(buf, |_, _| 0.0, |_, _, _| ());
+            return Ok(());
+        }
         let (cw, ch) = (self.cw, self.ch);
         let m = shadow.reach(cw, ch) as f64;
         let whole = self.op.whole_canvas();
@@ -1746,7 +1751,7 @@ impl Target {
                 let stops = stops_of(rest, self.own);
                 // (…no stops, or a linear one of zero length, paints nothing, as a transparent colour does)
                 if stops.is_empty() || matches!(kind, Gradient::Linear { len2, .. } if len2 == 0.0) {
-                    return self.op.whole_canvas().then_some(Paint::Solid { col: Rgb { r: 0.0, g: 0.0, b: 0.0 }, a: 0.0 });
+                    return self.op.cleared_by_transparent().then_some(Paint::Solid { col: Rgb { r: 0.0, g: 0.0, b: 0.0 }, a: 0.0 });
                 }
                 Paint::Gradient { kind, stops, blending: Blending::Canvas }
             }
