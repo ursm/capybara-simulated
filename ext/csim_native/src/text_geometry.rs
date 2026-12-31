@@ -1946,9 +1946,10 @@ impl RealmArena {
         self.island_in(root, node).is_none_or(|island| crate::rendered::is_inline_level(self, island) == Some(true) || !crate::rendered::generates_box(self, island))
     }
 
-    // Whether the empty line `b` is one of `root`'s: none level with text of another box there, which has the line.
+    // Whether the empty line `b` is one of `root`'s: none a box skips, nor one level with text of another box there, which has
+    // the line.
     fn holds_blank(&self, root: NodeId, b: &Blank) -> bool {
-        self.lines_hold(root, b.holder) && !b.beside.iter().any(|&text| self.holds(root, text))
+        self.lines_hold(root, b.holder) && !crate::rendered::skips(self, b.holder) && !b.beside.iter().any(|&text| self.holds(root, text))
     }
 
     // The element a run of `owner`'s moves with: `owner`, or the nearest flat-tree ancestor that carries what is in it (a
