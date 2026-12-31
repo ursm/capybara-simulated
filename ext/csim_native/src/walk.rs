@@ -5700,7 +5700,8 @@ impl<'a> Walk<'a> {
         self.block_contents(run, at, style)
     }
     // Does a cell hold a box whose height is a percentage — what makes a table lay it out twice:
-    // down its in-flow boxes, past none with a definite height of its own or a table.
+    // down its in-flow boxes, past none with a definite height of its own, a table, or one laid out by no box in it (what a
+    // control or a replaced element holds has no style either).
     fn pct_height_child(&self, cell: NodeId) -> Result<bool, &'static str> {
         for c in self.children(cell) {
             if self.pct_height_in(c)? {
@@ -5723,7 +5724,7 @@ impl<'a> Walk<'a> {
         if stretches || [size_lp(&pos.height), size_lp(&pos.min_height), max_size_lp(&pos.max_height)].iter().flatten().any(|lp| lp.has_percentage()) {
             return Ok(true);
         }
-        if size_lp(&pos.height).is_some() || matches!(self.laid_display(c, b).inside(), DisplayInside::Table) {
+        if size_lp(&pos.height).is_some() || matches!(self.laid_display(c, b).inside(), DisplayInside::Table) || replaced_or_control(self.arena, c, self.node(c)) {
             return Ok(false);
         }
         on_deep_stack(|| self.pct_height_child(c))

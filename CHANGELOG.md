@@ -89,6 +89,7 @@
   the selection, a dialog of it, `scrollIntoView()` and a link to a fragment show it, and `contentvisibilityautostatechange` tells of
   it. A test finds, reads, clicks and fills in what is in one as before, but where a skipped section clips its contents
   (`overflow: hidden`), which are not visible until the page has scrolled there, as through Selenium.
+- A table with a `<textarea>` or an `<input>` that a script put an element in no longer leaves the page with no layout.
 - `contain-intrinsic-size: auto …` remembers the size a box had, for `content-visibility: hidden` too.
 - **What `content-visibility` skips is laid out when something asks where it is, not before**: a page of 1,000 `auto` cards takes less
   time than one of plain cards. Until then nothing in a skipped box makes it scroll, is snapped to or has its font fetched.
