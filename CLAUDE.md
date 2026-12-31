@@ -864,6 +864,15 @@ Firefox 162, but for those that give a date:
   progress timeline, which scroll-animations-1 gives none, keeps the offset beside the name; `updateTiming({iterations: Infinity})` of
   an animation on a progress timeline is a TypeError, where the text has each iteration last no time; and the list a `ViewTimeline`
   takes as its `inset` may have the string `'auto'`, where the text has a `CSSNumericValue` or a `CSSKeywordValue`.
+- `createImageBitmap()` takes the `imageOrientation` `'none'` as `'from-image'`, where HTML has it no value any more ("It was renamed to
+  "from-image""); and its `resizeQuality` `'pixelated'` takes each pixel's nearest one whatever the size, where HTML scales to an
+  integer multiple so and the rest of the way by bilinear interpolation (`canvas_image_spec.rb`; 2027-01-01).
+- A canvas's `clear` operator clears under the shape alone, a transparent one too, and all that the clip leaves where the shape casts a
+  shadow, where HTML composites any shape, on a bitmap without end, "within the clipping region" (`canvas_raster_spec.rb`; 2027-01-01).
+- A Text node that `splitText()`, `insertNode()` or `surroundContents()` splits records its shorter data before the new node's insertion,
+  where DOM's split inserts first (`range_contents_spec.rb`; 2027-01-01).
+- The resolved value of `grid-template` has the tracks of an axis as they are listed (`repeat(2, 1fr)`), where its longhands have the
+  sizes in px, of which CSSOM has a shorthand serialized (`grid_track_listing_spec.rb`; 2027-01-01).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.
