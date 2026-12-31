@@ -127,6 +127,23 @@ RSpec.describe 'Web Animations' do
     JS
   end
 
+  # A keyframe's step easing is on the side of a jump the effect is (css-easing's before flag): run in reverse, an animation in its
+  # after phase is before it (WPT effect-value-step-easing-reversed-direction.html; Chrome 159, Firefox 162).
+  it 'eases a keyframe before its jump where a reversed effect has ended' do
+    s = page
+    expect(s.evaluate_script(<<~JS)).to eq([['0px', '100px'], ['100px', '0px']])
+      ['normal', 'reverse'].map((direction) => ['before', 'after'].map((phase) => {
+        const div  = document.getElementById('a');
+        const anim = div.animate({left: ['0px', '100px'], easing: 'steps(1, jump-start)'}, {duration: 100, delay: 100, fill: 'both', direction});
+        anim.pause();
+        anim.currentTime = phase === 'before' ? 0 : 200;
+        const left = getComputedStyle(div).left;
+        anim.cancel();
+        return left;
+      }))
+    JS
+  end
+
   it 'reports its computed timing' do
     s = page
     expect(s.evaluate_script(<<~JS)).to eq([0.25, 1, 1000, 3000])

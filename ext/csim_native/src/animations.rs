@@ -103,6 +103,12 @@ pub(crate) struct ComputedTiming {
     pub(crate) active_time: Option<f64>,
     pub(crate) current_iteration: Option<f64>,
     pub(crate) progress: Option<f64>,
+    // css-easing's "before flag", of the effect's step easing and of its keyframes': which side of a jump it is on.
+    pub(crate) before_jump: bool,
+}
+
+fn eased(easing: &ComputedTimingFunction, progress: f64, before_jump: bool) -> f64 {
+    easing.calculate_output(progress, if before_jump { BeforeFlag::Set } else { BeforeFlag::Unset }, 1e-7)
 }
 
 impl EffectTiming {
@@ -155,6 +161,7 @@ impl EffectTiming {
             active_time: None,
             current_iteration: None,
             progress: None,
+            before_jump: false,
         };
         let Some(local) = local_time else { return out };
 
@@ -226,12 +233,8 @@ impl EffectTiming {
         let directed = if forwards { simple } else { 1.0 - simple };
 
         // …and §4.11: the transformed progress, eased — a step easing told which side of a jump it is on.
-        let before_flag = if (out.phase == Phase::Before && forwards) || (out.phase == Phase::After && !forwards) {
-            BeforeFlag::Set
-        } else {
-            BeforeFlag::Unset
-        };
-        out.progress = Some(self.easing.calculate_output(directed, before_flag, 1e-7));
+        out.before_jump = (out.phase == Phase::Before && forwards) || (out.phase == Phase::After && !forwards);
+        out.progress = Some(eased(&self.easing, directed, out.before_jump));
         out
     }
 }
@@ -959,7 +962,7 @@ impl Animations {
             if frames.iter().any(|(_, f)| matches!(f.offset, Offset::Named(..))) {
                 frames.sort_by(|(x, _), (y, _)| x.total_cmp(y));
             }
-            if let Some(value) = compose_property(&frames, below, progress, timing.phase, accumulate, implicit_easing) {
+            if let Some(value) = compose_property(&frames, below, progress, timing.before_jump, accumulate, implicit_easing) {
                 underlying.insert(id.clone(), value);
             }
         }
@@ -2080,7 +2083,7 @@ fn compose_property(
     frames: &[(f64, &ComputedFrame)],
     underlying: Option<&AnimationValue>,
     progress: f64,
-    phase: Phase,
+    before_jump: bool,
     accumulate: f64,
     implicit_easing: Option<&ComputedTimingFunction>,
 ) -> Option<AnimationValue> {
@@ -2133,13 +2136,12 @@ fn compose_property(
     let (from, to) = (value_of(&keys[start])?, value_of(&keys[end])?);
     let (start_offset, end_offset) = (keys[start].0, keys[end].0);
     let distance = if end_offset > start_offset { (progress - start_offset) / (end_offset - start_offset) } else { 0.0 };
-    let before_flag = if phase == Phase::Before { BeforeFlag::Set } else { BeforeFlag::Unset };
     let easing = match keys[start].1 {
         Some(frame) => frame.easing.as_ref(),
         None => implicit_easing,
     };
     let eased = match easing {
-        Some(easing) => easing.calculate_output(distance, before_flag, 1e-7),
+        Some(easing) => eased(easing, distance, before_jump),
         None => distance,
     };
     // (…a pair of `content-visibility` hidden at the hidden end alone: CSS Contain 3 "Animating and interpolating content-visibility")
