@@ -489,7 +489,6 @@ css/CSS2/visudet/inline-block-baseline-with-block-in-inline-001.html:
 css/compositing/background-blending/background-blend-mode-plus-lighter.html:
 - "== css/compositing/background-blending/reference/background-blend-mode-plus-lighter-ref.html"
 css/compositing/canvas-composite-modes.html:
-- globalCompositeOperation clear
 - globalCompositeOperation destination
 - globalCompositeOperation lighter
 - globalCompositeOperation plus-darker
@@ -1431,10 +1430,6 @@ css/css-grid/alignment/self-baseline/grid-self-baseline-two-dimensional.html:
 css/css-grid/grid-items/grid-item-minimum-size-single-axis-scroll-container.html:
 - ".item 2"
 - ".item 4"
-css/css-grid/grid-layout-properties.html:
-- grid-template.<line-names>
-- grid-template.<string>+
-- grid-template.<string><track-size>+
 css/css-grid/grid-model/grid-gutters-and-flex-content-001.html:
 - ".grid 7"
 - ".grid 8"
@@ -3276,7 +3271,7 @@ css/cssom/getComputedStyle-detached-subtree.html:
 - 'getComputedStyle returns no style for element in non-rendered iframe (display:
   none) from iframe''s window'
 css/cssom/getComputedStyle-pseudo-picker.html:
-- "::picker(select) on non-select element with no rules resolves the style"
+- "::picker(select) on non-select element resolves the style"
 css/cssom/getComputedStyle-pseudo.html:
 - 'Unknown pseudo-element with a known identifier: grammar-error'
 - 'Unknown pseudo-element with a known identifier: spelling-error'
@@ -3374,9 +3369,6 @@ custom-elements/connected-callback-before-insertion-steps.html:
   before attributeChangedCallback
 custom-elements/form-associated/disabled-delegatesFocus.html:
 - Focus events fire on disabled form-associated custom elements with delegatesFocus
-custom-elements/microtasks-and-constructors.html:
-- Microtasks evaluate immediately when the stack is empty inside the parser, causing
-  the checks on no attributes to fail
 custom-elements/parser/parser-sets-attributes-after-built-in-html-script-constructor.html:
 - "<html is=...> preserves constructor-set attributes and sets token attributes when
   constructor returns a different object"
@@ -3386,17 +3378,6 @@ custom-elements/parser/parser-sets-attributes-after-built-in-html-script-constru
   when constructor returns a different object"
 - "<script is=...> preserves constructor-set attributes and sets token attributes
   when constructor throws"
-custom-elements/perform-microtask-checkpoint-before-construction-xml-parser.xhtml:
-- XML parser must perform a microtask checkpoint before constructing a custom element
-custom-elements/perform-microtask-checkpoint-before-construction.html:
-- HTML parser must perform a microtask checkpoint before constructing a custom element
-- HTML parser must perform a microtask checkpoint before constructing a custom element
-  during the adoption agency algorithm
-custom-elements/reactions/Animation.html:
-- Animation.animate must enqueue an attributeChanged reaction when it adds the observed
-  style attribute
-- Animation.animate must enqueue an attributeChanged reaction when it mutates the
-  observed style attribute
 custom-elements/reactions/Document.html:
 - execCommand on Document must enqueue a disconnected reaction when deleting a custom
   element from a contenteditable element
@@ -3404,9 +3385,6 @@ custom-elements/registries/adoption-before-upgrade.window.js:
 - Upgrade after adoption with global registry
 - Upgrade after adoption with global registry (customElements of target not accessed
   before)
-custom-elements/registries/parser-scoped-registry-will-execute-script.html:
-- Parser performs a microtask checkpoint before constructing a scoped-registry custom
-  element
 custom-elements/registries/scoped-custom-element-registry-customelementregistry-attribute-keep-null-in-xhtml.xhtml:
 - XHTML parser should ignore customelementregistry on non-HTML elements
 custom-elements/registries/scoped-custom-element-registry-customelementregistry-attribute-keep-null.html:
@@ -3975,9 +3953,6 @@ dom/nodes/processing-instruction-attributes.html:
 - 'Valid pseudo-attribute: "a·=\"1\"" (source: html-parser)'
 - 'Valid pseudo-attribute: "À=\"1\"" (source: html-parser)'
 - "Valid pseudo-attribute: \"\U00010000=\\\"1\\\"\" (source: html-parser)"
-dom/ranges/Range-mutations-normalize.html:
-- normalize() collapses a range at a trailing empty text node to a position in the
-  parent
 dom/xpath-evaluation-detached-nodes.html:
 - ORDERED_NODE_ITERATOR_TYPE with union of connected element and detached attribute
 - ORDERED_NODE_SNAPSHOT_TYPE does not crash with union containing disconnected element,
@@ -10833,24 +10808,6 @@ html/browsers/history/the-history-interface/traverse_the_history_write_after_loa
 - "[harness] TIMEOUT"
 html/browsers/history/the-location-interface/allow_prototype_cycle_through_location.sub.html:
 - cross-origin, but joined via document.domain, location cycle
-html/browsers/history/the-location-interface/location-prototype-setting-goes-cross-origin-domain.sub.html:
-- 'Became cross-origin via document.domain: setting the prototype to an empty object
-  via __proto__ should throw a "SecurityError" DOMException'
-- 'Became cross-origin via document.domain: setting the prototype to null via Object.setPrototypeOf
-  should not throw'
-- 'Became cross-origin via document.domain: setting the prototype to null via Reflect.setPrototypeOf
-  should return true'
-- 'Became cross-origin via document.domain: setting the prototype to null via __proto__
-  should throw a "SecurityError" since it ends up in CrossOriginGetOwnProperty'
-- 'Became cross-origin via document.domain: setting the prototype to the original
-  value from before going cross-origin via Object.setPrototypeOf should throw a TypeError'
-- 'Became cross-origin via document.domain: setting the prototype to the original
-  value from before going cross-origin via Reflect.setPrototypeOf should return false'
-- 'Became cross-origin via document.domain: setting the prototype to the original
-  value from before going cross-origin via __proto__ should throw a "SecurityError"
-  DOMException'
-- 'Became cross-origin via document.domain: the prototype is now null'
-- 'Became cross-origin via document.domain: the prototype must still be null'
 html/browsers/history/the-location-interface/location_replace_session_history.html:
 - "[harness] TIMEOUT"
 - location.replace replaces the active session history entry
@@ -10860,8 +10817,6 @@ html/browsers/history/the-location-interface/reload_document_write_onload.html:
 - Reload document with document.written content written in load event
 html/browsers/history/the-location-interface/scripted_click_location_assign_during_load.html:
 - location.assign with click during load
-html/browsers/origin/cross-origin-objects/cross-origin-due-to-document-domain-only.html:
-- Cross-origin due to document.domain
 html/browsers/origin/cross-origin-objects/cross-origin-objects-on-new-window.html:
 - Cross-origin object identity preserved across document.domain
 html/browsers/origin/cross-origin-objects/cross-origin-objects.html:
@@ -11190,15 +11145,8 @@ html/canvas/element/manual/filters/svg-flood-filter-visited-color-taints.html:
 html/canvas/element/manual/filters/svg-specular-filter-visited-color-taints.html:
 - Tainting check for visited link in SVG specular lighting filter
 html/canvas/element/manual/imagebitmap/canvas-createImageBitmap-resize.html:
-- createImageBitmap from a Blob with resize option.
-- createImageBitmap from a HTMLCanvasElement with resize option.
 - createImageBitmap from a HTMLImageElement of svg with no specified size with resize
   option.
-- createImageBitmap from a HTMLImageElement with resize option.
-- createImageBitmap from an ImageBitmap with resize option.
-- createImageBitmap from an ImageData with resize option.
-html/canvas/element/manual/imagebitmap/createImageBitmap-exif-orientation_none.html:
-- "[harness] ERROR"
 html/canvas/element/manual/imagebitmap/createImageBitmap-origin.sub.html:
 - 'cross-origin HTMLVideoElement: origin unclear 2dContext.drawImage'
 - 'cross-origin HTMLVideoElement: origin unclear bitmaprenderer.transferFromImageBitmap'
@@ -11212,50 +11160,32 @@ html/canvas/element/manual/imagebitmap/createImageBitmap-origin.sub.html:
 html/canvas/element/manual/text/canvas.2d.direction.inherit.disconnected.canvas.html:
 - "== html/canvas/element/manual/text/canvas.2d.direction-ref.html"
 html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-drawImage-ImageBitmap-Blob.html:
-- Adobe-RGB-FF0000CC.png, Context display-p3, ImageData display-p3, cropSource=true
 - Adobe-RGB-FF0000CC.png, Context display-p3, ImageData srgb, cropSource=false
 - Adobe-RGB-FF0000CC.png, Context display-p3, ImageData srgb, cropSource=true
-- Adobe-RGB-FF0000FF.png, Context display-p3, ImageData display-p3, cropSource=true
 - Adobe-RGB-FF0000FF.png, Context display-p3, ImageData srgb, cropSource=false
 - Adobe-RGB-FF0000FF.png, Context display-p3, ImageData srgb, cropSource=true
-- Adobe-RGB-FFFF00000000CCCC.png, Context display-p3, ImageData display-p3, cropSource=true
 - Adobe-RGB-FFFF00000000CCCC.png, Context display-p3, ImageData srgb, cropSource=false
 - Adobe-RGB-FFFF00000000CCCC.png, Context display-p3, ImageData srgb, cropSource=true
-- Adobe-RGB-FFFF00000000FFFF.png, Context display-p3, ImageData display-p3, cropSource=true
 - Adobe-RGB-FFFF00000000FFFF.png, Context display-p3, ImageData srgb, cropSource=false
 - Adobe-RGB-FFFF00000000FFFF.png, Context display-p3, ImageData srgb, cropSource=true
-- Generic-CMYK-BE000000.jpg, Context display-p3, ImageData display-p3, cropSource=true
-- Generic-CMYK-FF000000.jpg, Context display-p3, ImageData display-p3, cropSource=true
 html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-drawImage-ImageBitmap-cloned.html:
-- Adobe-RGB-FF0000CC.png, Context display-p3, ImageData display-p3, cropSource=true
 - Adobe-RGB-FF0000CC.png, Context display-p3, ImageData srgb, cropSource=false
 - Adobe-RGB-FF0000CC.png, Context display-p3, ImageData srgb, cropSource=true
-- Adobe-RGB-FF0000FF.png, Context display-p3, ImageData display-p3, cropSource=true
 - Adobe-RGB-FF0000FF.png, Context display-p3, ImageData srgb, cropSource=false
 - Adobe-RGB-FF0000FF.png, Context display-p3, ImageData srgb, cropSource=true
-- Adobe-RGB-FFFF00000000CCCC.png, Context display-p3, ImageData display-p3, cropSource=true
 - Adobe-RGB-FFFF00000000CCCC.png, Context display-p3, ImageData srgb, cropSource=false
 - Adobe-RGB-FFFF00000000CCCC.png, Context display-p3, ImageData srgb, cropSource=true
-- Adobe-RGB-FFFF00000000FFFF.png, Context display-p3, ImageData display-p3, cropSource=true
 - Adobe-RGB-FFFF00000000FFFF.png, Context display-p3, ImageData srgb, cropSource=false
 - Adobe-RGB-FFFF00000000FFFF.png, Context display-p3, ImageData srgb, cropSource=true
-- Generic-CMYK-BE000000.jpg, Context display-p3, ImageData display-p3, cropSource=true
-- Generic-CMYK-FF000000.jpg, Context display-p3, ImageData display-p3, cropSource=true
 html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-drawImage-ImageBitmap-image.html:
-- Adobe-RGB-FF0000CC.png, Context display-p3, ImageData display-p3, cropSource=true
 - Adobe-RGB-FF0000CC.png, Context display-p3, ImageData srgb, cropSource=false
 - Adobe-RGB-FF0000CC.png, Context display-p3, ImageData srgb, cropSource=true
-- Adobe-RGB-FF0000FF.png, Context display-p3, ImageData display-p3, cropSource=true
 - Adobe-RGB-FF0000FF.png, Context display-p3, ImageData srgb, cropSource=false
 - Adobe-RGB-FF0000FF.png, Context display-p3, ImageData srgb, cropSource=true
-- Adobe-RGB-FFFF00000000CCCC.png, Context display-p3, ImageData display-p3, cropSource=true
 - Adobe-RGB-FFFF00000000CCCC.png, Context display-p3, ImageData srgb, cropSource=false
 - Adobe-RGB-FFFF00000000CCCC.png, Context display-p3, ImageData srgb, cropSource=true
-- Adobe-RGB-FFFF00000000FFFF.png, Context display-p3, ImageData display-p3, cropSource=true
 - Adobe-RGB-FFFF00000000FFFF.png, Context display-p3, ImageData srgb, cropSource=false
 - Adobe-RGB-FFFF00000000FFFF.png, Context display-p3, ImageData srgb, cropSource=true
-- Generic-CMYK-BE000000.jpg, Context display-p3, ImageData display-p3, cropSource=true
-- Generic-CMYK-FF000000.jpg, Context display-p3, ImageData display-p3, cropSource=true
 html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-drawImage-ImageBitmap-video.html:
 - Rec2020-222000000, Context display-p3, ImageData display-p3, cropSource=false
 - Rec2020-222000000, Context display-p3, ImageData display-p3, cropSource=true
@@ -12091,8 +12021,6 @@ html/rendering/non-replaced-elements/the-page/body-link-attributes-system-colors
 - link attribute on body affects the color of links via the UA style sheet
 - link attribute on body sets the value of the system color on non-link elements
 - vlink attribute on body sets the value of the system color on non-link elements
-html/rendering/replaced-elements/attributes-for-embedded-content-and-images/video-intrinsic-width-height.html:
-- both width/height attributes and style keeping aspect-ratio
 html/rendering/replaced-elements/embedded-content-rendering-rules/audio-controls-001.html:
 - "!= common/blank.html"
 html/rendering/replaced-elements/embedded-content-rendering-rules/audio-controls-002.html:
@@ -12223,13 +12151,8 @@ html/semantics/forms/the-select-element/customizable-select-listbox/select-listb
 html/semantics/forms/the-select-element/customizable-select-listbox/select-listbox-typeahead.optional.html:
 - "<select multiple>: Typeahead should focus options without checking them."
 - "<select>: Typeahead should focus options without checking them."
-html/semantics/forms/the-select-element/customizable-select-multiple-popup/selectedcontent-multiple-updates.html:
-- An unchecked option in the selectedcontent of a select without the multiple attribute
-  isn't rendered
 html/semantics/forms/the-select-element/customizable-select/checkmark-animation.html:
 - "::checkmark pseudo-element animates"
-html/semantics/forms/the-select-element/customizable-select/option-selectedness-wrapper.html:
-- 'drop-down box: inserting a wrapper with a selected option updates selectedcontent'
 html/semantics/forms/the-select-element/customizable-select/picker-icon-animation.html:
 - "::picker-icon pseudo-element animates"
 html/semantics/forms/the-select-element/customizable-select/select-appearance-auto-button-descendant-mutation.html:
@@ -12278,9 +12201,6 @@ html/semantics/forms/the-select-element/customizable-select/select-picker-exit-a
 - Top layer exit animations should work on ::picker(select) just like a popover.
 html/semantics/forms/the-select-element/customizable-select/select-picker-icon-content-image.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-picker-icon-content-image-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-box-type.html:
-- A select rendering as a list box because of multiple has no ::picker(select).
-- A select rendering as a list box because of size has no ::picker(select).
 html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-highlight.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-highlight-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-target-text.html:
@@ -12290,62 +12210,9 @@ html/semantics/forms/the-select-element/customizable-select/select-popover-exit-
 html/semantics/forms/the-select-element/customizable-select/select-pseudo-open-size.html:
 - A select that becomes a list box because of multiple stops matching :open.
 - A select that becomes a list box because of size stops matching :open.
-html/semantics/forms/the-select-element/customizable-select/selectedcontent-clone-timing.html:
-- Removing a <select> and inserting it somewhere else synchronously clones the selected
-  option into <selectedcontent> again.
-- The parser removes the existing children of <selectedcontent> elements, including
-  nested <selectedcontent> elements.
 html/semantics/forms/the-select-element/customizable-select/selectedcontent-custom-element-reactions.html:
-- Changing the selection from a clone's connectedCallback runs the nested reactions
-  before the nested call returns
-- Removing the selected option updates selectedcontent and runs the clones' reactions
-  after remove() returns
 - The parser's clone of a custom element is upgraded and connected before the next
   script runs
-- reset() runs the reactions of the new and the old clone before returning
-- selectedIndex runs the reactions of the new and the old clone before returning
-- setAttribute() of selected runs the reactions of the new and the old clone before
-  returning
-html/semantics/forms/the-select-element/customizable-select/selectedcontent-does-not-clone-omitted-subtrees.html:
-- Cloning an option into selectedcontent does not clone the contents of omitted elements
-- Cloning an option into selectedcontent does not clone the contents of omitted elements
-  in a shadow tree
-- Selecting an option does not clone the contents of its omitted elements into selectedcontent
-html/semantics/forms/the-select-element/customizable-select/selectedcontent-nested-select.html:
-- A selectedcontent element inside a nested select is disabled and never updated.
-- Removing an ancestor of a nested select enables its selectedcontent element.
-html/semantics/forms/the-select-element/customizable-select/selectedcontent-omits-scripts-frames-and-plugins.html:
-- Cloning a selected option into selectedcontent omits script, frame, iframe, embed,
-  and object elements
-- Selecting an option does not clone its frame and iframe elements into selectedcontent
-html/semantics/forms/the-select-element/customizable-select/selectedcontent-option-insertion.html:
-- Inserting selectedcontent followed by an option that changes selectedness updates
-  every selectedcontent once.
-html/semantics/forms/the-select-element/customizable-select/selectedcontent-parser-adoption-agency.html:
-- Removing an option from the stack of open elements updates selectedcontent.
-html/semantics/forms/the-select-element/customizable-select/selectedcontent-parser-removal-csp-strict-dynamic.html:
-- A parser-inserted SVG external script reconnected by the adoption agency algorithm
-  doesn't bypass 'strict-dynamic'
-- A parser-inserted declarative shadow DOM script reconnected by the adoption agency
-  algorithm doesn't bypass 'strict-dynamic'
-- A parser-inserted external module script reconnected by the adoption agency algorithm
-  doesn't bypass 'strict-dynamic'
-- A parser-inserted inline module script reconnected by the adoption agency algorithm
-  doesn't bypass 'strict-dynamic'
-- Parser-inserted scripts disconnected by selectedcontent and reconnected by the adoption
-  agency algorithm don't bypass 'strict-dynamic'
-html/semantics/forms/the-select-element/customizable-select/selectedcontent-parser-removal-script-runs-once.html:
-- Parser-inserted scripts disconnected by selectedcontent and reconnected by the adoption
-  agency algorithm execute without CSP
-html/semantics/forms/the-select-element/customizable-select/selectedcontent-parser-script-runs-once.html:
-- A parser-inserted script in a selected option isn't cloned into selectedcontent
-  before it runs
-html/semantics/forms/the-select-element/customizable-select/selectedcontent-queued-update.html:
-- Moving a selectedcontent element into a select updates all of its selectedcontent
-  elements.
-- Moving a selectedcontent element twice queues a single update.
-- Removing an unselected option from a list box without a selected option does not
-  update selectedcontent.
 html/semantics/forms/the-select-element/customizable-select/selectedcontent-subtree-mutations.html:
 - selectedcontent moved into a select that becomes multiple before the microtask runs
   is not updated.
