@@ -43,6 +43,9 @@
 - An SVG file shown as the page is clipped to its `width` and `height`.
 - An SVG element's `clip-path` of a basic shape has smooth edges, where a circle's was a polygon's; and an `inset()` larger than its box
   is not made smaller, as in Chrome and Firefox.
+- **`background-clip: border-area`** draws a background in the borders' place, alone or with `text`, and `text-decoration: spelling-error`
+  and `grammar-error` draw the browser's own marks.
+- A float is drawn over the block a link beside it is broken around, and takes the click there; and the link's own lines over both.
 
 ### Layout
 
@@ -102,6 +105,10 @@
 - A scroll snap container snaps again each time a transform moves what it is snapped to.
 - A page a scroll-driven animation lays out by turns as scroll anchoring moves it comes to rest, as in Firefox; it kept a waiting
   finder busy.
+- **A percentage height in a page with no doctype** is of the nearest box up from it that has a height, past those of `height: auto`, as in
+  Chrome and Firefox.
+- Flex items whose widths add up to their row's but for the last digits of a sum stay on one line.
+- A picture with a ratio and no size, in a vertical grid or flex container, takes its room down the page, not across it.
 
 ### Styles
 
@@ -164,6 +171,10 @@
   match none).
 - `font-variant-emoji` is a property, and `font` and `font-variant` reset it.
 - A shadow root keeps its `adoptedStyleSheets` as its host is moved into a `<template>`'s contents and out of them.
+- A `<base>` inserted, moved or changed, and a `history.pushState()`, no longer change what the `url()`s of the styles there already are
+  of, and what is parsed after goes by the new base.
+- `overflow-clip-margin` on an `<svg>` is heeded.
+- An animation run in reverse holds a `steps()` keyframe on the side of the jump a browser does.
 
 ### Canvas
 
@@ -255,6 +266,10 @@
 - What is selected in a number field goes as a character no number has is typed over it (`send_keys 'x'`), and a text pasted there
   leaves out what is no number's (`1,234` is 1234), as in Chrome.
 - A page's selection is empty once its range has been moved into another document, and stays so when it is moved back.
+- **A `focus` or a `blur` in a shadow tree is heard by listeners on its host**, and so is any composed event that does not bubble.
+- `set('1,234')` on a number field gives `1234`, as typing it does; it gave an empty field.
+- `a<div style="user-select: none"></div>b` selected is `ab`, with no line feed.
+- An element that leaves the page loses its pointer capture, though it is put back at once.
 
 ### Navigation
 
@@ -419,6 +434,8 @@
   nothing, and asks for it once.
 - **An interim response is in the timeline**: a Rack app that sends one (`rack.early_hints`, Rails' `send_early_hints`) has its
   time as the entry's `firstInterimResponseStart` and `responseStart`.
+- `<link rel=modulepreload as=text>` fires `error`, as in Chrome and Firefox.
+- `moveBefore()` of a `<link>` keeps its style sheet, with no request.
 
 ### Images
 

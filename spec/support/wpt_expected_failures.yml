@@ -480,9 +480,6 @@ cookies/value/value.html:
 - Set cookie but ignore value after LF
 css/CSS2/abspos/abspos-in-block-in-inline-in-relpos-inline-002.html:
 - Block-in-inline at the end should not contribute to inline containing block width
-css/CSS2/normal-flow/block-in-inline-hittest-float-002.html:
-- floats before block-in-inline
-- floats before block-in-inline with background
 css/CSS2/visudet/inline-block-baseline-with-block-in-inline-001.html:
 - An inline-block whose last line box holds a block level box exports that line's
   baseline
@@ -1285,8 +1282,6 @@ css/css-contain/content-visibility/content-visibility-svg-path.html:
 - checkIntersection() should return true in a c-v:hidden subtree.
 - getEnclosureList() should return items in a c-v:hidden subtree.
 - getIntersectionList() should return items in a c-v:hidden subtree.
-css/css-flexbox/align-content-rounding.html:
-- The last item should match the end edge.
 css/css-flexbox/balance/balance-negative-margin-002.html:
 - "#flex > div 2"
 - "#flex > div 3"
@@ -1370,17 +1365,8 @@ css/css-flexbox/intrinsic-size/row-008.html:
 - ".min-width-flexbox 2"
 css/css-flexbox/intrinsic-size/row-use-cases-001.html:
 - no overflow 2
-css/css-flexbox/justify-content-rounding.html:
-- The last item should match the end edge.
-css/css-flexbox/main-axis-margin-rounding.html:
-- The last item should match the end edge.
 css/css-flexbox/percentage-heights-013.html:
 - ".flexbox 4"
-css/css-flexbox/percentage-size-quirks-002.html:
-- ".pct 2"
-css/css-flexbox/percentage-size-quirks-004.html:
-- 'Quirks: column flex with definite height, deep height: 100% in flex item'
-- 'Quirks: percentage height against auto parent resolves for top: 50%'
 css/css-font-loading/font-face-width-descriptor-aliasing.html:
 - "== css/css-font-loading/font-face-width-descriptor-aliasing-ref.html"
 css/css-fonts/matching/fixed-stretch-style-over-weight.html:
@@ -2829,9 +2815,6 @@ css/css-typed-om/the-stylepropertymap/properties/anchor-scope.html:
 css/css-typed-om/the-stylepropertymap/properties/animation-timing-function.html:
 - 'Can set ''animation-timing-function'' to the ''step-end'' keyword: step-end'
 - 'Can set ''animation-timing-function'' to the ''step-start'' keyword: step-start'
-css/css-typed-om/the-stylepropertymap/properties/background-clip.html:
-- "'background-clip' does not support 'border-area text'"
-- "'background-clip' does not support 'text border-area'"
 css/css-typed-om/the-stylepropertymap/properties/background-position.html:
 - "[harness] ERROR"
 css/css-typed-om/the-stylepropertymap/properties/background.html:
@@ -3134,9 +3117,6 @@ css/css-typed-om/the-stylepropertymap/properties/stroke.html:
 - "'stroke' does not support 'red gray'"
 css/css-typed-om/the-stylepropertymap/properties/text-combine-upright.html:
 - "'text-combine-upright' does not support 'digits 3'"
-css/css-typed-om/the-stylepropertymap/properties/text-decoration-line.html:
-- 'Can set ''text-decoration-line'' to the ''grammar-error'' keyword: grammar-error'
-- 'Can set ''text-decoration-line'' to the ''spelling-error'' keyword: spelling-error'
 css/css-typed-om/the-stylepropertymap/properties/text-decoration-skip.html:
 - "'text-decoration-skip' does not support 'leading-spaces trailing-spaces'"
 - "'text-decoration-skip' does not support 'objects edges box-decoration'"
@@ -3248,8 +3228,6 @@ css/css-view-transitions/window-resize-aborts-transition.html:
 css/cssom/adoptedstylesheets-observablearray.html:
 - adoptedStyleSheets defineProperty should reject accessors that become non-callable
   during descriptor conversion
-css/cssom/css-style-attr-decl-block.html:
-- Changes to CSS declaration block after a base URL change
 css/cssom/cssom-getPropertyValue-common-checks.html:
 - All shorthands can serialize their longhands set to 'initial'
 css/cssom/cssstyledeclaration-custom-properties.html:
@@ -3367,8 +3345,6 @@ css/selectors/invalidation/has-with-host-ancestor.html:
 custom-elements/connected-callback-before-insertion-steps.html:
 - Inserting an open details element into a group with another open one calls connectedCallback
   before attributeChangedCallback
-custom-elements/form-associated/disabled-delegatesFocus.html:
-- Focus events fire on disabled form-associated custom elements with delegatesFocus
 custom-elements/parser/parser-sets-attributes-after-built-in-html-script-constructor.html:
 - "<html is=...> preserves constructor-set attributes and sets token attributes when
   constructor returns a different object"
@@ -3537,8 +3513,6 @@ dom/nodes/moveBefore/css-transition-trigger.html:
 dom/nodes/moveBefore/moveBefore-image-map.html:
 - An image moved into a shadow root uses a map in the shadow root
 - An image stops using a map that is moved into a shadow root
-dom/nodes/moveBefore/pointer-events.html:
-- Pointer capture should not be released when moving
 dom/nodes/moveBefore/role-updates-after-move.html:
 - header elements role should become sectionheader when moved into a section
 dom/nodes/moveBefore/selection-preserve.html:
@@ -3548,8 +3522,6 @@ dom/nodes/moveBefore/selection-preserve.html:
 - moveBefore resets selection that enters a subtree, when the whole selection is moved
 - moveBefore selection is not preserved, especially when underlying range gets inverted
 - moveBefore should not reset selection with preceding text
-dom/nodes/moveBefore/stylesheet-cascade-order.html:
-- Moving loaded link stylesheets updates their cascade order
 dom/nodes/node-creation-realm.html:
 - innerHTML parses Text and Comment nodes in the node document's realm after adoption
 dom/nodes/node-realm-mixed-across-adoption.html:
@@ -10499,15 +10471,6 @@ editing/whitespaces/forwarddelete-chars-following-collapsible-white-space.html:
 - Backspace when <p>abc []d<br></p>
 - Ctrl+Delete when "<p>abc []def<br></p>"
 - Delete when <p>abc []d<br></p> after extending selection forward
-encoding/streams/realms.window.js:
-- the output chunks when read is called after write should come from the same realm
-  as the constructor of TextEncoderStream
-- the output chunks when write is called with a pending read should come from the
-  same realm as the constructor of TextEncoderStream
-- the result object when read is called after write should come from the same realm
-  as the constructor of TextDecoderStream
-- the result object when write is called with a pending read should come from the
-  same realm as the constructor of TextDecoderStream
 fetch/api/abort/general.any.js:
 - Fetch aborted & connection closed when aborted after calling response.arrayBuffer()
 - Fetch aborted & connection closed when aborted after calling response.blob()
@@ -12309,9 +12272,6 @@ html/semantics/scripting-1/the-script-element/import-attributes/invalid-import-e
   key, and then type attribute value.
 html/semantics/scripting-1/the-script-element/import-attributes/unsupported-attribute.html:
 - Test that invalid module attribute leads to SyntaxError on window.
-html/semantics/scripting-1/the-script-element/json-module/invalid-content-type.any.js:
-- Try importing JSON module with MIME type applic,ation/vnd.api+json
-- "[dedicatedworker] Try importing JSON module with MIME type applic,ation/vnd.api+json"
 html/semantics/scripting-1/the-script-element/module/dynamic-import/concurrent-failed-imports.any.js:
 - "[dedicatedworker] A joined import is notified with its own fetch result even if
   a sibling's rejection handler re-imports the same specifier"
@@ -13224,19 +13184,6 @@ intersection-observer/scroll-margin-propagation.html:
   iframe 3
 - Scroll margin is not applied to top page, because scroll margin doesn't propagate
   past cross-origin-domain iframe 1
-intersection-observer/svg-overflow-clip-margin-iframe.sub.html:
-- 'overflow: clip visible; overflow-clip-margin: padding-box; same-origin child of
-  cross-site frame'
-- 'overflow: clip visible; overflow-clip-margin: padding-box; same-origin child of
-  same-site frame'
-- 'overflow: hidden; overflow-clip-margin: padding-box; same-origin child of cross-site
-  frame'
-- 'overflow: hidden; overflow-clip-margin: padding-box; same-origin child of same-site
-  frame'
-- 'overflow: visible clip; overflow-clip-margin: padding-box; same-origin child of
-  cross-site frame'
-- 'overflow: visible clip; overflow-clip-margin: padding-box; same-origin child of
-  same-site frame'
 # IN SCOPE, against the test: it asserts "No initial notification while in detached document". Current Intersection
 # Observer §3.2.8 skips no such target: its figures zeros, an entry is queued as its threshold index is not the
 # previous one, initially -1. Firefox 162 and the driver queue it, an entry of zeros; Chrome 159 none (measured
@@ -15831,8 +15778,6 @@ trusted-types/eval-function-constructor.html:
   index 2
 - Function constructor with trusted strings, and a forged toString() for the one at
   index 3
-trusted-types/event-handler-content-attribute-name-case-sensitivity-xhtml.xhtml:
-- 'HTML div: setAttribute("onClick") is not blocked.'
 trusted-types/idlharness.window.js:
 - TrustedHTMLParserOptions interface object length
 - TrustedHTMLParserOptions interface object name
@@ -15928,9 +15873,6 @@ web-animations/animation-model/keyframe-effects/effect-value-iteration-composite
   0%, allowed at 50%)
 - iteration composition of incompatible clip rects (accumulation skipped at 0%, allowed
   at 50%)
-web-animations/animation-model/keyframe-effects/effect-value-step-easing-reversed-direction.html:
-- Reversed step-end easing on a keyframe uses the right limit in the before phase
-- Reversed step-start easing on a keyframe uses the left limit in the after phase
 web-animations/animation-model/side-effects-of-animations-fixedpos-cb-backdrop-filter.html:
 - "== web-animations/animation-model/side-effects-of-animations-fixedpos-cb-backdrop-filter-ref.html"
 web-animations/animation-model/side-effects-of-animations-fixedpos-cb-filter.html:

@@ -199833,6 +199833,37 @@ preload/link-url-encoding.html:
     162 both fetch it after `load`, for their tabs (measured 2026-12-30). Ruled out
     of scope by the user (CLAUDE.md rule 1, 2026-12-30). That no request is made:
     spec/link_manifest_spec.rb.'
+preload/modulepreload-as.html:
+- name: Modulepreload should fire onload with as="text"
+  reason: 'Chrome 159 and Firefox 162 both fail it, doing the same thing, which the driver does (CLAUDE.md rule 1, case 4;
+    measured 2027-01-01): a modulepreload with `as=text` fires `error` and fetches nothing, though both import a text
+    module. HTML: "A module preload destination is "json", "style", "text", or a script-like destination."'
+preload/modulepreload-text.html:
+- name: link rel=modulepreload with as=text should preload text module
+  reason: 'Chrome 159 and Firefox 162 both fail it, doing the same thing, which the driver does (CLAUDE.md rule 1, case 4;
+    measured 2027-01-01): a modulepreload with `as=text` fires `error` and fetches nothing, though both import a text
+    module. HTML: "A module preload destination is "json", "style", "text", or a script-like destination."'
+preload/modulepreload.html:
+- name: link rel=modulepreload for a text module with syntax error will still load
+  reason: 'Chrome 159 and Firefox 162 both fail it, doing the same thing, which the driver does (CLAUDE.md rule 1, case 4;
+    measured 2027-01-01): a modulepreload with `as=text` fires `error` and fetches nothing, though both import a text
+    module. HTML: "A module preload destination is "json", "style", "text", or a script-like destination."'
+- name: link rel=modulepreload with text and empty media
+  reason: 'Chrome 159 and Firefox 162 both fail it, doing the same thing, which the driver does (CLAUDE.md rule 1, case 4;
+    measured 2027-01-01): a modulepreload with `as=text` fires `error` and fetches nothing, though both import a text
+    module. HTML: "A module preload destination is "json", "style", "text", or a script-like destination."'
+- name: link rel=modulepreload with text and matching media
+  reason: 'Chrome 159 and Firefox 162 both fail it, doing the same thing, which the driver does (CLAUDE.md rule 1, case 4;
+    measured 2027-01-01): a modulepreload with `as=text` fires `error` and fetches nothing, though both import a text
+    module. HTML: "A module preload destination is "json", "style", "text", or a script-like destination."'
+- name: link rel=modulepreload with text doesn't re-fetch when imported
+  reason: 'Chrome 159 and Firefox 162 both fail it, doing the same thing, which the driver does (CLAUDE.md rule 1, case 4;
+    measured 2027-01-01): a modulepreload with `as=text` fires `error` and fetches nothing, though both import a text
+    module. HTML: "A module preload destination is "json", "style", "text", or a script-like destination."'
+- name: multiple text link rel=modulepreload with same href
+  reason: 'Chrome 159 and Firefox 162 both fail it, doing the same thing, which the driver does (CLAUDE.md rule 1, case 4;
+    measured 2027-01-01): a modulepreload with `as=text` fires `error` and fetches nothing, though both import a text
+    module. HTML: "A module preload destination is "json", "style", "text", or a script-like destination."'
 preload/preload-error.sub.html:
 - name: '404 (style): preload events'
   reason: 'HTML''s preload: "If response is a network error, fire an event named error
