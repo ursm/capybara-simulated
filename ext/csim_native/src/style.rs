@@ -4189,6 +4189,10 @@ impl StyleEngine {
     pub(crate) fn spinner_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
         self.walked_pseudo_style(arena, id, PseudoElement::InnerSpinButton)
     }
+    // …and a range's thumb, Chrome's `::-webkit-slider-thumb`, as the pointer asks how wide it is (widgets.rs `thumb_length`).
+    pub(crate) fn thumb_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
+        self.pseudo_style(arena, id, PseudoElement::WebkitSliderThumb, &*primary_style(arena, id)?)
+    }
     // …and a top layer element's `::backdrop` (hit_test.rs).
     pub(crate) fn backdrop_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
         let style = self.pseudo_style(arena, id, PseudoElement::Backdrop, &*primary_style(arena, id)?)?;

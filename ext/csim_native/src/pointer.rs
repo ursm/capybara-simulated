@@ -133,6 +133,8 @@ pub(crate) struct MousePointer {
     at: Option<NodeId>,
     // What the button held was pressed at (a click's target is shared with its release's: UI Events).
     pressed: Option<NodeId>,
+    // …and what kind of input that was then, where it was one with something of its own to press.
+    pressed_kind: Option<(NodeId, InputKind)>,
     // The PREVENT MOUSE EVENT flag (§11.1): set at a press whose `pointerdown` was canceled, cleared at the release —
     // which reads it as it was at its `pointerup` (`release_prevented`).
     prevented: bool,
@@ -839,6 +841,7 @@ impl MousePointer {
         let Some(target) = self.target() else { return };
         self.boundaries(arena, hovered, target, got, true);
         self.pressed = Some(target);
+        self.pressed_kind = InputKind::of(arena, target).map(|kind| (target, kind));
         self.press_prevented = false;
         self.focus_selected = false;
         self.selecting = None;
@@ -1119,6 +1122,8 @@ impl MousePointer {
                 // (…an element click of an option focuses its select and picks it whatever the page prevents: ChromeDriver
                 // and geckodriver)
                 Step::Focus(_) | Step::PressOption(_) if self.press_prevented && self.aimed.is_none() => {}
+                // (…none to a range its `input` listener moved: Chrome, Firefox)
+                Step::Focus(target) if self.sliding.as_ref().is_some_and(|s| s.control == target && s.active) && arena.active != Some(target) => {}
                 Step::DragOption(_) if self.move_canceled => {}
                 // (…asked of no layout: most releases are in no open picker)
                 Step::ReleaseOption(at) if self.release_canceled || self.opened_at == Some(self.point) || arena.picker_option(at).is_none() => {}
@@ -1240,6 +1245,13 @@ impl MousePointer {
             self.pressed = Some(over);
         }
     }
+    // Whether a listener has made another control of the pressed input `id`, by its `type`, whose click is none: what was pressed
+    // of it is gone (Chrome, Firefox) — but of a field that became another field, or a range no field, where the two part.
+    fn remade(&self, arena: &RealmArena, id: NodeId) -> bool {
+        let Some(was) = self.pressed_kind.filter(|&(pressed, _)| pressed == id).map(|(_, was)| was) else { return false };
+        let is = InputKind::of(arena, id);
+        is != Some(was) && (was != InputKind::Range || is == Some(InputKind::Field))
+    }
     fn fires(&self, arena: &RealmArena, f: &Fire) -> bool {
         match f.when {
             When::Always => true,
@@ -1247,7 +1259,7 @@ impl MousePointer {
             When::Compat => !self.prevented,
             When::Press => !self.prevented && !arena.click_withheld(f.target),
             When::CompatRelease => !self.release_prevented && !arena.click_withheld(f.target),
-            When::Click => arena.is_connected(f.target) && !arena.click_withheld(f.target),
+            When::Click => arena.is_connected(f.target) && !arena.click_withheld(f.target) && !self.remade(arena, f.target),
         }
     }
 }
@@ -1471,11 +1483,32 @@ fn drag_step_value<'s>(scope: &mut v8::PinScope<'s, '_>, step: Step) -> v8::Loca
     v8::Array::new_with_elements(scope, &items).into()
 }
 
+// The kinds of input that show something of their own to press.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum InputKind {
+    Field,
+    Temporal,
+    Range,
+    File,
+}
+impl InputKind {
+    fn of(arena: &RealmArena, id: NodeId) -> Option<InputKind> {
+        let input = arena.get(id).filter(|n| n.is_html_named("input"))?;
+        match input.input_type() {
+            "range" => Some(InputKind::Range),
+            "file" => Some(InputKind::File),
+            ty if is_temporal(ty) => Some(InputKind::Temporal),
+            _ => input.input_has(crate::input_types::TYPED).then_some(InputKind::Field),
+        }
+    }
+}
 // A range held by its thumb: the value it had as it was pressed, and whether the pointer has given it another since.
 struct Sliding {
     control: NodeId,
     before: String,
     moved: bool,
+    // Whether it was `:active` as it was pressed, which one that is moved in the document is no more.
+    active: bool,
 }
 // Whether `id` is a range (an `<input type=range>`), and whether a user may slide it: one in a document, with a box as that was
 // laid out last, not disabled.
@@ -1499,10 +1532,10 @@ fn slide_step(scope: &mut v8::PinScope<'_, '_>, control: NodeId, press: bool) ->
         d.mouse.sliding = None;
         return None;
     }
-    let now = range_value(arena, control);
-    let to = slid_to(arena, control, [d.mouse.point.0, d.mouse.point.1], press).filter(|to| *to != now);
+    let (now, active) = (range_value(arena, control), arena.active == Some(control));
+    let to = slid_to(arena, d.styles.get(&cid), control, [d.mouse.point.0, d.mouse.point.1], press).filter(|to| *to != now);
     if press {
-        d.mouse.sliding = Some(Sliding { control, before: now, moved: false });
+        d.mouse.sliding = Some(Sliding { control, before: now, moved: false, active });
     }
     if let Some(sliding) = d.mouse.sliding.as_mut() {
         sliding.moved |= to.is_some();

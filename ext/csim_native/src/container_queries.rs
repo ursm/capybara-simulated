@@ -47,7 +47,9 @@ pub(crate) struct Containers {
     pub(crate) owes_animations: Cell<bool>,
     // The arena and the clock the document was last settled at: while neither moves, nor the layout, it is settled.
     settled_at: Option<(u64, f64)>,
-    // The attributes a `style()` query has asked a container for (`attr()`), as the sheets spell them.
+    // The attributes a `style()` query has asked a container for (`attr()`), as the sheets spell them: as few as they name
+    // for as long as the engine lives, a page's document. One no sheet names any more is kept, there being no telling which
+    // styles still in use asked for it; it costs a look at the elements a named container styles as it changes.
     attributes: RefCell<FxHashSet<LocalName>>,
 }
 

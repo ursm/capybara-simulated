@@ -100,6 +100,45 @@ RSpec.describe 'A range slid by the pointer', :engine_global do
     expect(value_at(50, style: 'padding:0 30px;box-sizing:border-box')).to eq('change 10')
   end
 
+  it 'has the thumb the page gives it, as wide as that is' do
+    thumb = ->(declarations, x = 60, y = 10, style: 'appearance:none') {
+      css = "#range::-webkit-slider-thumb{#{declarations}}"
+      value_at(x, y, attributes: 'value=90', style:, beside: "<style>#{css}</style>")
+    }
+    expect(thumb.('appearance:none;width:40px;height:20px')).to eq('change 25')
+    expect(thumb.('appearance:none;width:40px;height:20px', style: '')).to eq('change 25')
+    expect(thumb.('appearance:none;width:20%;height:20px')).to eq('change 25')
+    expect(thumb.('appearance:none;width:80px;max-width:40px;height:20px')).to eq('change 25')
+    expect(thumb.('appearance:none;width:30px;border:5px solid;height:20px;box-sizing:content-box')).to eq('change 25')
+    upright = 'appearance:none;width:20px;height:200px;writing-mode:vertical-lr'
+    expect(thumb.('appearance:none;width:20px;height:40px', 10, 60, style: upright)).to eq('change 25')
+    # (…Firefox takes its size whatever its `appearance`)
+    expect(thumb.('width:40px;height:20px')).to eq('change 28')
+    # (…one with no width of its own takes the whole of the track, and so the press)
+    expect(thumb.('appearance:none;height:20px')).to eq('')
+  end
+
+  it 'writes its values to 15 digits, a whole one with all of its, and the greatest with an exponent' do
+    expect(value_at(75, attributes: 'step=any max=1 value=0')).to eq('change 0.364130434782609')
+    expect(value_at(100, attributes: 'max=1e21 value=0')).to eq('change 5e+20')
+    set = ->(value) { @session.evaluate_script("(range.max = '1e21', range.step = 'any', range.valueAsNumber = #{value}, range.value)") }
+    numbers = {'1 / 3' => '0.333333333333333', '0.1 + 0.2' => '0.3', '1e-7' => '1e-7', '1234567890123456' => '1234567890123456', '1e18' => '1e+18'}
+    expect(numbers.keys.to_h {|number| [number, set.(number)] }).to eq(numbers)
+  end
+
+  # (…what is told of its value, and where Firefox's click goes, are the engines' own)
+  it 'has no click once a listener has made a text field of it' do
+    %w[mousedown input].each do |type|
+      log = slide([150, 10], 'press', 'release', before: "range.on#{type} = () => { range.type = 'text'; };")
+      expect(log.grep(/focus|mouseup|click/)).to eq(%w[focus mouseup])
+    end
+  end
+
+  it 'has no focus once its `input` listener has moved it' do
+    log = slide([150, 10], 'press', 'release', before: 'range.oninput = () => document.body.append(range);')
+    expect(log.grep(/input|focus|change/)).to eq(['input 77', 'change 77'])
+  end
+
   it 'is not slid by a press the page prevents, another button, or once it is disabled' do
     canceled = ->(type) { "range.addEventListener('#{type}', (e) => e.preventDefault());" }
     %w[pointerdown mousedown].each do |type|

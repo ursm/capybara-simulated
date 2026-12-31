@@ -2,10 +2,11 @@
 // element's native appearance"), and the widget inside it — a tick, a dot, an arrow, a track and its thumb, the fields of a
 // date — which HTML leaves to the user agent: Chrome's look, measured on a desktop's light theme.
 
+use style::computed_values::box_sizing::T as BoxSizing;
 use style::computed_values::overflow_x::T as Overflow;
 use style::computed_value_flags::ComputedValueFlags;
 use style::properties::ComputedValues;
-use style::values::computed::{Appearance, Resize};
+use style::values::computed::{Appearance, Length, LengthPercentage, MaxSize, Resize, Size};
 use style::values::generics::color::ColorOrAuto;
 
 use super::edges::{Piece, Rounded};
@@ -15,6 +16,7 @@ use crate::canvas_path::{line_rings, Ring};
 use crate::canvas_state::Color;
 use crate::dom::{NodeId, RealmArena};
 use crate::input_value::Attrs;
+use crate::style::StyleEngine;
 use crate::temporal_fields::Part;
 
 // The colours of a control: its lines and its faces, and of a disabled one, whose are fainter; and the accent.
@@ -157,13 +159,13 @@ pub(crate) fn part_at(arena: &RealmArena, el: NodeId, (x, y): (f64, f64)) -> Opt
 // The value the range `el` is slid to by the pointer at the viewport point `point`, as it is laid out: the one that has the
 // middle of its thumb there — but for a press (`press`) on the thumb, which leaves it where it is (Chrome 159; Firefox 162
 // brings its middle to the press, and leaves the padding out of account: HTML says neither, 2026-12-31).
-pub(crate) fn slid_to(arena: &RealmArena, el: NodeId, point: [f64; 2], press: bool) -> Option<String> {
+pub(crate) fn slid_to(arena: &RealmArena, engine: Option<&StyleEngine>, el: NodeId, point: [f64; 2], press: bool) -> Option<String> {
     let n = arena.get(el)?;
     let s = crate::geometry::box_style(arena, el)?;
     let ([left, top, w, h], e) = (crate::geometry::laid_out_box(arena, el)?, crate::geometry::edges(arena, el)?);
     let [over, right, under, before] = std::array::from_fn(|k| e[k] + e[k + 4]);
     let along = Along::of(&s, [left + before, top + over, w - before - right, h - over - under]);
-    let thumb = THUMB * f64::from(s.effective_zoom.value());
+    let thumb = engine.and_then(|engine| thumb_length(arena, engine, el, &along)).unwrap_or(THUMB * f64::from(s.effective_zoom.value()));
     let (attrs, room) = (Attrs::of(n), along.length() - thumb);
     let to = along.at(crate::geometry::untransformed(arena, el, point)?) - thumb / 2.0;
     if press {
@@ -173,6 +175,24 @@ pub(crate) fn slid_to(arena: &RealmArena, el: NodeId, point: [f64; 2], press: bo
         }
     }
     Some(crate::input_value::range_value_at(if room > 0.0 { to / room } else { 0.0 }, &attrs))
+}
+// How long along its range the thumb is that the page draws itself, its `::-webkit-slider-thumb` of `appearance: none`: as
+// long as its declarations have its border box, or as the range where they have it no size — None for the native one, which
+// is of its own size whatever they say (Chrome).
+fn thumb_length(arena: &RealmArena, engine: &StyleEngine, el: NodeId, along: &Along) -> Option<f64> {
+    let s = engine.thumb_style(arena, el).filter(|s| s.get_box().clone_appearance() == Appearance::None)?;
+    let (pos, padding, border, room) = (s.get_position(), s.get_padding(), crate::walk::used_borders(&s), along.length());
+    let resolved = |lp: &LengthPercentage| f64::from(lp.resolve(Length::new(room as f32)).px());
+    let (size, min, max, sides) = if along.vertical {
+        (&pos.height, &pos.min_height, &pos.max_height, [(&padding.padding_top, border[0]), (&padding.padding_bottom, border[2])])
+    } else {
+        (&pos.width, &pos.min_width, &pos.max_width, [(&padding.padding_left, border[3]), (&padding.padding_right, border[1])])
+    };
+    let edges: f64 = sides.iter().map(|(padding, border)| resolved(&padding.0) + border).sum();
+    let declared = |lp: &LengthPercentage| if pos.box_sizing == BoxSizing::BorderBox { resolved(lp).max(edges) } else { resolved(lp) + edges };
+    let sized = |size: &Size| if let Size::LengthPercentage(lp) = size { Some(declared(&lp.0)) } else { None };
+    let most = if let MaxSize::LengthPercentage(lp) = max { declared(&lp.0) } else { f64::INFINITY };
+    Some(sized(size).unwrap_or(room).min(most).max(sized(min).unwrap_or(edges)))
 }
 fn label_width(font: Font, text: &str) -> f64 {
     let units: Vec<u16> = text.encode_utf16().collect();

@@ -144,8 +144,10 @@ pub(crate) fn number_of(ty: &str, s: &str) -> Option<f64> {
 // A number written back as `ty`'s value ("convert a number to a string") — the empty string where it is no valid
 // one of the type (a date before year 1, or past what a Date holds).
 pub(crate) fn value_of(ty: &str, n: f64) -> String {
-    if matches!(ty, "number" | "range") {
-        return to_js_string(n);
+    match ty {
+        "number" => return to_js_string(n),
+        "range" => return range_text(n),
+        _ => {}
     }
     if !n.is_finite() {
         return String::new();
@@ -278,7 +280,7 @@ pub(crate) fn sanitize_units(ty: &str, v: &[u16], attrs: &Attrs<'_>, colour: &dy
             let s = s.as_deref();
             match ty {
                 "number" => s.filter(|s| parse_float(s).is_some()).map_or_else(Vec::new, |s| units(s.to_string())),
-                "range" => units(to_js_string(range_value(s.unwrap_or(""), attrs))),
+                "range" => units(range_text(range_value(s.unwrap_or(""), attrs))),
                 "color" => units(colour(&String::from_utf16_lossy(v), attrs)),
                 "date" | "month" | "week" | "time" => {
                     s.filter(|s| number_of(ty, s).is_some()).map_or_else(Vec::new, |s| units(s.to_string()))
@@ -304,6 +306,15 @@ fn ascii_email(addr: &str) -> String {
     match ada_url::Url::parse(format!("http://{domain}/").as_str(), None) {
         Ok(url) if !url.hostname().is_empty() => format!("{}{}", &addr[..=at], url.hostname()),
         _ => addr.to_string(),
+    }
+}
+// A range's number as its value has it: a whole one with all its digits, from 1e18 with an exponent, and any other to 15 of
+// them (Chrome, Firefox: `5e+20`, `0.333333333333333`).
+fn range_text(n: f64) -> String {
+    if n.abs() >= 1e18 {
+        format!("{n:e}").replacen('e', "e+", 1)
+    } else {
+        to_js_string(if n.fract() == 0.0 { n } else { to_precision(n, 15) })
     }
 }
 // A range's value: its number (the middle of the range where it has none), clamped into [min, max] (a reversed range
@@ -345,7 +356,7 @@ pub(crate) fn range_position(v: &str, a: &Attrs<'_>) -> Option<f64> {
 pub(crate) fn range_value_at(along: f64, a: &Attrs<'_>) -> String {
     let min = a.min.and_then(parse_float).unwrap_or(0.0);
     let max = a.max.and_then(parse_float).unwrap_or(100.0).max(min);
-    to_js_string(range_value(&to_js_string(min + along.clamp(0.0, 1.0) * (max - min)), a))
+    range_text(range_value(&to_js_string(min + along.clamp(0.0, 1.0) * (max - min)), a))
 }
 
 // ── stepping ──
@@ -552,7 +563,7 @@ pub(crate) fn stepped(arena: &crate::dom::RealmArena, id: crate::dom::NodeId, ke
         End => max,
         _ => parse_float(&value)? + sign * by,
     };
-    let next = to_js_string(to_precision(range_value(&to_js_string(next), &a), 15));
+    let next = range_text(range_value(&to_js_string(next), &a));
     (next != value).then_some(next)
 }
 // __dom.steppedByKey(input, key) -> what a key (`ValueKey`, its place in them) makes of its value (`stepped`); null for no

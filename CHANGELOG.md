@@ -179,7 +179,10 @@
   Either, in a closed `<details>` or in another box whose contents are skipped, does as it is shown, or read by a script.
   Nothing moves it before that: its content emptied and filled again meanwhile, it is where it was.
 - **A range is slid by the pointer**: a click on the track of an `<input type=range>` brings its thumb there, and `drag_to` from it takes
-  the thumb along, with an `input` for each value and a `change` at the release. A click on the thumb leaves it where it is.
+  the thumb along, with an `input` for each value and a `change` at the release. A click on the thumb leaves it where it is. A thumb the
+  page draws (`::-webkit-slider-thumb` of `appearance: none`) is as wide as its style has it.
+- A range's value has no more than 15 digits, unless it is a whole number, and an exponent from 1e18: `0.333333333333333`, `5e+20`.
+- An input a listener of the press has made another control of, by its `type`, is not clicked.
 - **Enter in a field fires its `change`** where it submits no form too: in no form at all, or in one with several fields and no button.
   Whether it submits, and by which button, is what the `change` listeners leave: a button one of them enables is clicked.
 - Enter with Control, Alt or Meta held submits as Enter alone does, and clicks the button in focus.
