@@ -210,6 +210,10 @@
   prefix an element has given another namespace.
 - A script of `createContextualFragment()` runs as soon as it is in, holding back none beside it.
 - A JSON page is read as UTF-8 whatever its `Content-Type` says.
+- **A window of another origin has its named frames** (`popup.frameName`), and a page's own functions called on it or on its `location`
+  (`getSelection.call(popup)`, the getters `Object.getOwnPropertyDescriptor()` finds) throw a SecurityError, where some read what it
+  holds. What its `postMessage()` refuses is refused with the page's own errors, and once its frame is removed it has none of its
+  frames. An object made with a window as its prototype keeps what is written to it, which went to the window.
 
 ### Content Security Policy
 

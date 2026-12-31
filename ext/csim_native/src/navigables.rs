@@ -1937,6 +1937,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "ownContainer", own_container);
     crate::dom::register(scope, ns, "frameElement", frame_element_op);
     crate::dom::register(scope, ns, "ancestorOrigins", ancestor_origins_op);
+    crate::dom::register(scope, ns, "locationInactive", location_inactive);
     crate::dom::register(scope, ns, "unloading", unloading);
     crate::dom::register(scope, ns, "targetUnloading", target_unloading);
     let linked = crate::dom::dom(scope).arena.navigables.linked.store();
@@ -2596,19 +2597,17 @@ fn entry_realm_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackA
 fn listener_realm_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_int32(crate::dom::dom(scope).arena.navigables.entry.unwrap_or(-1));
 }
-// __dom.checkLocationAccess(): a SecurityError where the entry settings object's script may not use the members of the calling
-// realm's Location (HTML: "If this's relevant Document is non-null and its origin is not same origin-domain with the entry
+// __dom.checkLocationAccess(realm): a SecurityError where the entry settings object's script may not use the members of
+// realm `realm`'s Location (HTML: "If this's relevant Document is non-null and its origin is not same origin-domain with the entry
 // settings object's origin, then throw"): it may where its browsing context is gone, its relevant Document null; where
 // the entry realm (`entry_realm`) is that Document's — this one's, or the next one's where a navigation replaced this
 // one's (`browsing_context_realm`); and where it is same origin-domain with that one (realm_location.rs
 // `same_origin_domain`). An entered context of no realm's may not: fail CLOSED.
-fn check_location_access(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope);
-    location_accessible(scope, cid);
-}
-// …realm `cid`'s: whether it may, the SecurityError thrown where not.
-fn location_accessible(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
-    let entry = entry_realm(scope, cid);
+fn check_location_access(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    // (…a realm disposed, null, has no document: nothing to keep from anyone)
+    let Some(cid) = Some(args.get(0)).filter(|v| v.is_number()).and_then(|v| v.int32_value(scope)) else { return };
+    let own = realm_id(scope);
+    let entry = entry_realm(scope, own);
     let arena = &crate::dom::dom(scope).arena;
     // (…its relevant Document its browsing context's active one: the next document's where a navigation replaced its own)
     let active = arena.browsing_context_realm(cid);
@@ -2616,7 +2615,6 @@ fn location_accessible(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
     if !allowed {
         crate::clone::throw_named(scope, "SecurityError", "Blocked a frame from accessing a cross-origin frame.");
     }
-    allowed
 }
 // __dom.incumbentOperation(steps, name, length) -> an operation `name` of `length` arguments, a native function of this
 // realm, whose call is `steps.call(this, incumbent, ...args)` — `incumbent` the global of the incumbent realm, HTML's
@@ -2679,20 +2677,18 @@ fn frame_element_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbac
     let container = container.filter(|&c| arena.get(c).is_some_and(|n| arena.realms_same_origin_domain(cid, n.realm)));
     rv.set(crate::dom::node_value(scope, container));
 }
+// __dom.locationInactive(realm) -> whether realm `realm`'s Location has no relevant Document of its own any more: its
+// browsing context gone, or gone on to another document (HTML's of a document destroyed, no bfcache keeping one here;
+// Chrome and Firefox alike, WPT location-ancestor-origins-inactive-document), or the realm disposed, null.
+fn location_inactive(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = Some(args.get(0)).filter(|v| v.is_number()).and_then(|v| v.int32_value(scope));
+    let arena = &crate::dom::dom(scope).arena;
+    rv.set_bool(cid.is_none_or(|cid| arena.browsing_context_gone(cid) || arena.browsing_context_realm(cid) != cid));
+}
 // __dom.ancestorOrigins() -> the calling realm's document's ancestor origins list (HTML's Location `ancestorOrigins`):
-// its ancestors' origins, nearest first, as they were when it was made (realm_location.rs `ancestor_origins`) — null where
-// the Location has no relevant Document: its browsing context gone, or gone on to another document (HTML's of a document
-// destroyed, no bfcache keeping one here; Chrome and Firefox alike, WPT location-ancestor-origins-inactive-document) —
-// else a SecurityError where `check_location_access` says so.
+// its ancestors' origins, nearest first, as they were when it was made (realm_location.rs `ancestor_origins`).
 fn ancestor_origins_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
-    let arena = &crate::dom::dom(scope).arena;
-    if arena.browsing_context_gone(cid) || arena.browsing_context_realm(cid) != cid {
-        return rv.set_null();
-    }
-    if !location_accessible(scope, cid) {
-        return;
-    }
     let origins = crate::dom::realm(scope, cid).location.ancestor_origins();
     let items: Vec<v8::Local<v8::Value>> = origins.iter().filter_map(|o| v8::String::new(scope, o)).map(Into::into).collect();
     rv.set(v8::Array::new_with_elements(scope, &items).into());
