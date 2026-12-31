@@ -3004,6 +3004,15 @@ impl RealmArena {
         self.state_epoch += 1;
         self.generations.bump(GEN_STYLE_STATE);
     }
+    // What an element of realm `realm` matches moved with no state bit of its own (`set_state`) nor an attribute written: the
+    // memos of its states, and its realm's styles, are to be looked at again.
+    pub(crate) fn pseudo_class_moved(&mut self, realm: i32) {
+        self.mutations += 1;
+        if let Some(state) = self.realm_state_mut(realm) {
+            state.state_epoch += 1;
+            state.generations.bump(GEN_STYLE_STATE);
+        }
+    }
     // `doc`'s parser stopped (its "the end" begun, or it was aborted): the fragment is tried no more, so the target element is
     // what it indicates now, and stays it.
     pub(crate) fn settle_target(&mut self, doc: NodeId) {

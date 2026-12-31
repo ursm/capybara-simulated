@@ -236,13 +236,13 @@ impl RealmArena {
     }
     // Whether the element is of a kind that has states of its own beside the ones any element may have — the user action
     // ones, `:defined`, `:target`, `:dir()`, `:read-only` / `:read-write`, a popover's, `:modal`: a control's and its
-    // options' and groups', a form's, a disclosure's, a table's border (style.rs `element_state`).
+    // options' and groups', a form's, a disclosure's, a media element's playback, a table's border (style.rs `element_state`).
     pub(crate) fn has_states_of_its_own(&self, id: NodeId) -> bool {
         self.get(id).filter(|n| n.is_html()).is_some_and(|n| {
             n.state & STATE_FORM_ASSOCIATED != 0
                 || matches!(
                     &*n.local_name,
-                    "button" | "details" | "dialog" | "fieldset" | "form" | "input" | "optgroup" | "option" | "progress" | "select" | "table" | "textarea"
+                    "audio" | "button" | "details" | "dialog" | "fieldset" | "form" | "input" | "optgroup" | "option" | "progress" | "select" | "table" | "textarea" | "video"
                 )
         })
     }

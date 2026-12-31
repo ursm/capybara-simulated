@@ -1038,8 +1038,12 @@ for (const [spec, text] of Object.entries(STANDARD_TEXT_MOVED)) {
 const EDITORS_DRAFT_ADDITIONS = {
   // https://drafts.csswg.org/css-font-loading-3/#fontface-interface (and the WPT's fontface-size-adjust-descriptor)
   'css-font-loading-ed': `
-    partial dictionary FontFaceDescriptors { CSSOMString sizeAdjust = "100%"; };
-    partial interface FontFace { attribute CSSOMString sizeAdjust; };`,
+    partial dictionary FontFaceDescriptors { CSSOMString width; CSSOMString sizeAdjust = "100%"; };
+    partial interface FontFace {
+      attribute CSSOMString width;
+      attribute CSSOMString variant;
+      attribute CSSOMString sizeAdjust;
+    };`,
   // https://html.spec.whatwg.org/multipage/scripting.html#htmlscriptelement: over HTMLElement's and Node's
   'html-script-ed': `
     partial interface HTMLScriptElement {

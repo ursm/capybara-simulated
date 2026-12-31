@@ -23,7 +23,7 @@ use style::context::{
     CascadeInputs, ThreadLocalStyleContext, TreeCountingCaches, UpdateAnimationsTasks,
 };
 use style::data::{ElementDataMut, ElementDataRef, ElementDataWrapper};
-use style::dom::{AttributeTracker, DummyElementContext, LayoutIterator, NodeInfo, OpaqueNode, TDocument, TElement, TNode, TShadowRoot};
+use style::dom::{AttributeReferences, AttributeTracker, DummyElementContext, LayoutIterator, NodeInfo, OpaqueNode, TDocument, TElement, TNode, TShadowRoot};
 use style::global_style_data::GLOBAL_STYLE_DATA;
 use style::device::Device;
 use style::media_queries::{MediaList, MediaType};
@@ -1260,7 +1260,7 @@ impl StyleEngine {
         use style::font_face::DescriptorId;
         use style::stylesheets::{CssRule, StylesheetInDocument};
         const DESCRIPTORS: [DescriptorId; 13] = [
-            DescriptorId::FontFamily, DescriptorId::FontStyle, DescriptorId::FontWeight, DescriptorId::FontStretch,
+            DescriptorId::FontFamily, DescriptorId::FontStyle, DescriptorId::FontWeight, DescriptorId::FontWidth,
             DescriptorId::FontDisplay, DescriptorId::UnicodeRange, DescriptorId::FontFeatureSettings,
             DescriptorId::FontVariationSettings, DescriptorId::FontLanguageOverride, DescriptorId::AscentOverride,
             DescriptorId::DescentOverride, DescriptorId::LineGapOverride, DescriptorId::SizeAdjust,
@@ -1913,6 +1913,10 @@ impl StyleEngine {
                     "class" | "id" => RestyleHint::empty(),
                     _ => RestyleHint::RESTYLE_SELF,
                 };
+                // (…a container query that asked the element for it may be of any descendant, by its `container-name`)
+                if self.containers.asks_attribute(name) {
+                    hint |= RestyleHint::RESTYLE_IF_AFFECTED_BY_NAMED_STYLE_CONTAINER;
+                }
             }
             slot.has_snapshot.set(true);
             slot.handled_snapshot.set(false);
@@ -4370,6 +4374,7 @@ fn control_state(arena: &RealmArena, id: NodeId) -> ElementState {
     set(ElementState::DEFAULT, arena.is_default(id));
     set(ElementState::OPEN, arena.is_open(id));
     set(ElementState::PLACEHOLDER_SHOWN, arena.is_placeholder_shown(id));
+    set(ElementState::PAUSED, arena.is_paused(id) == Some(true));
     set(ElementState::SERVO_LIST_BOX, arena.is_list_box(id));
     set(ElementState::SERVO_NONZERO_BORDER, arena.has_nonzero_border(id));
     match arena.is_valid_pseudo(id) {
@@ -5850,7 +5855,9 @@ impl<'a> selectors::Element for StyleNode<'a> {
             NonTSPseudoClass::Required => arena.requiredness(id) == Some(true),
             NonTSPseudoClass::InRange => arena.is_in_range(id) == Some(true),
             NonTSPseudoClass::OutOfRange => arena.is_in_range(id) == Some(false),
+            NonTSPseudoClass::Paused => arena.is_paused(id) == Some(true),
             NonTSPseudoClass::PlaceholderShown => arena.is_placeholder_shown(id),
+            NonTSPseudoClass::Playing => arena.is_paused(id) == Some(false),
             NonTSPseudoClass::PopoverOpen => arena.is_popover_open(id),
             NonTSPseudoClass::ServoListBox => arena.is_list_box(id),
             NonTSPseudoClass::ReadOnly => !arena.is_read_write(id),
@@ -5860,7 +5867,9 @@ impl<'a> selectors::Element for StyleNode<'a> {
             NonTSPseudoClass::UserValid => arena.is_user_valid_pseudo(id) == Some(true),
             NonTSPseudoClass::Lang(lang) => arena.matches_lang(id, &lang.to_ascii_lowercase()),
             NonTSPseudoClass::CustomState(state) => arena.has_custom_state(id, &state.0),
-            NonTSPseudoClass::MozMeterOptimum
+            // (…nothing here goes into picture-in-picture)
+            NonTSPseudoClass::PictureInPicture
+            | NonTSPseudoClass::MozMeterOptimum
             | NonTSPseudoClass::MozMeterSubOptimum
             | NonTSPseudoClass::MozMeterSubSubOptimum
             => false,
@@ -6211,8 +6220,12 @@ impl<'a> TElement for StyleNode<'a> {
         declarations
     }
     fn get_attr(&self, attr: &LocalName, ns: &style::Namespace) -> Option<String> {
-        let node = self.node();
-        if ns.0.is_empty() { node.plain_attr(&attr.0) } else { node.ns_attr(&ns.0, &attr.0) }.map(str::to_owned)
+        if ns.0.is_empty() { crate::counters::sheet_attr(self.arena(), self.id, &attr.0) } else { self.node().ns_attr(&ns.0, &attr.0) }.map(str::to_owned)
+    }
+    fn note_queried_attributes(&self, attributes: &AttributeReferences) {
+        if let Some(attributes) = attributes {
+            self.engine().containers.note_attributes(attributes.keys());
+        }
     }
     fn shadow_root(&self) -> Option<StyleNode<'a>> {
         self.node().shadow_root.filter(|&r| self.arena().get(r).is_some()).map(|r| self.at(r))
@@ -6233,6 +6246,9 @@ impl<'a> TElement for StyleNode<'a> {
     }
     fn match_element_lang(&self, _override_lang: Option<Option<AttrValue>>, value: &Lang) -> bool {
         self.arena().matches_lang(self.id, &value.to_ascii_lowercase())
+    }
+    fn is_html_media_element(&self) -> bool {
+        crate::media::is_media(self.node())
     }
     fn is_html_document_body_element(&self) -> bool {
         self.is_html()

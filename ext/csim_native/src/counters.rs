@@ -347,7 +347,6 @@ impl Pass<'_> {
     // A `content`'s text: its strings, `attr()`s, counters and quote marks — none for the alternative text past `/`.
     fn contents(&mut self, style: &ComputedValues, element: NodeId) -> Contents {
         let GenericContent::Items(items) = &style.get_counters().content else { return Contents::default() };
-        let node = self.arena.get(element);
         let names = names(self.arena, self.engine, element, style, LonghandId::Content);
         let mut out = Contents::default();
         for (at, item) in items.items[..items.alt_start.min(items.items.len())].iter().enumerate() {
@@ -374,7 +373,7 @@ impl Pass<'_> {
                 }
                 Item::NoOpenQuote => self.quote_depth += 1,
                 Item::NoCloseQuote => self.quote_depth = self.quote_depth.saturating_sub(1),
-                _ => plain_contents(at, item, node, &mut out),
+                _ => plain_contents(at, item, self.arena, element, &mut out),
             }
         }
         out
@@ -383,13 +382,20 @@ impl Pass<'_> {
 
 // What the `content` item `at` is, one that reads nothing of the tree: a string, an `attr()` of `element` (its fallback where
 // the element has none), or an image.
-pub(crate) fn plain_contents<I>(at: usize, item: &Item<I>, element: Option<&crate::dom::NodeData>, out: &mut Contents) {
+pub(crate) fn plain_contents<I>(at: usize, item: &Item<I>, arena: &RealmArena, element: NodeId, out: &mut Contents) {
     match item {
         Item::Image(_) => out.image(at),
         Item::String(s) => out.write(s),
-        Item::Attr(attr) => out.write(element.and_then(|n| n.get_attr(&attr.attribute)).unwrap_or(&attr.fallback)),
+        Item::Attr(attr) => out.write(sheet_attr(arena, element, &attr.attribute).unwrap_or(&attr.fallback)),
         _ => {}
     }
+}
+
+// The attribute of `element` that an `attr()` names `name`: in lower case for an HTML element of an HTML document, as a selector's.
+pub(crate) fn sheet_attr<'a>(arena: &'a RealmArena, element: NodeId, name: &str) -> Option<&'a str> {
+    let node = arena.get(element)?;
+    let folds = name.bytes().any(|b| b.is_ascii_uppercase()) && node.is_html() && arena.document_mode(Some(arena.shadow_including_root(element))).1;
+    if folds { node.plain_attr(&name.to_ascii_lowercase()) } else { node.plain_attr(name) }
 }
 
 // The quote mark `quotes` gives at `depth` (CSS Generated Content 3 §2.3): its pair at that depth, its last past the

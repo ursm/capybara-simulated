@@ -59,7 +59,7 @@ impl Highlights {
                 }
             }
         });
-        out.pseudos = all.into_iter().map(|highlight| PseudoElement::Highlight(highlight.name)).collect();
+        out.pseudos = all.into_iter().map(|highlight| PseudoElement::Highlight(Some(highlight.name))).collect();
         (!(out.runs.is_empty() && out.elements.is_empty())).then_some(out)
     }
     // Whether any is on what the run `run` has between the places `from` and `to`,
@@ -129,7 +129,7 @@ fn points_in(arena: &RealmArena, cid: i32, [start, from, end, to]: [i64; 4]) -> 
 
 // `highlight(name)` as it reads back.
 pub(crate) fn pseudo_text(name: &str) -> String {
-    PseudoElement::Highlight(Atom::from(name)).to_css_string().trim_start_matches(':').to_owned()
+    PseudoElement::Highlight(Some(Atom::from(name))).to_css_string().trim_start_matches(':').to_owned()
 }
 // The pseudo-element `text`, its name without its colons, names, where that is a `highlight()`.
 pub(crate) fn pseudo_named(text: &str) -> Option<PseudoElement> {
@@ -137,7 +137,7 @@ pub(crate) fn pseudo_named(text: &str) -> Option<PseudoElement> {
     let mut parser = cssparser::Parser::new(&mut input);
     parser.expect_function_matching("highlight").ok()?;
     let name = parser.parse_nested_block(|arg| Ok::<_, cssparser::ParseError<'_, ()>>(Atom::from(&**arg.expect_ident()?))).ok()?;
-    Some(PseudoElement::Highlight(name))
+    Some(PseudoElement::Highlight(Some(name)))
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {

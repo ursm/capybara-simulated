@@ -115,6 +115,15 @@
   it is over itself.
 - `updatePlaybackRate()` on a running animation of a frame that is gone leaves it `pending`, with the rate it had.
 - `document.timeline.currentTime` begins at 0 on the blank page of a session that was reset.
+- **`:has()` with a sibling in its argument is matched again** as an element that argument tells by its tag, a class or an attribute
+  alone is inserted or removed: `:has(div + .a)` was not, for the `<div>`.
+- `:in-range` works in a style sheet: a rule with it was dropped.
+- `:playing` and `:paused`, in a style sheet and in `matches()`, and `:picture-in-picture`, which nothing is.
+- `:lang()` after `::part()`, and `::highlight(*)`, which styles every highlight.
+- A `style()` container query is asked again as an attribute, the font or the writing mode it reads changes.
+- `attr(DATA-X)` finds the attribute in any case on an HTML element.
+- `FontFace` has `width`, and a `@font-face` its `font-width`, beside `stretch` and `font-stretch`; and `font-family: "Arial"`
+  reads back as `Arial`, as in Chrome and Firefox.
 
 ### Canvas
 

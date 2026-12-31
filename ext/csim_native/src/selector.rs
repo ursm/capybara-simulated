@@ -290,7 +290,7 @@ impl<'i> Parser<'i> for CsimParser<'_> {
         Ok(PseudoEl(lower))
     }
 
-    // The functional ones, likewise matching no element: `::highlight(<custom-ident>)`, and the view transitions'
+    // The functional ones, likewise matching no element: `::highlight()` of `*` or a <custom-ident>, and the view transitions'
     // `::view-transition-group()` / `-image-pair()` / `-old()` / `-new()` of `*` or a name (with `.class`es), or none.
     fn parse_functional_pseudo_element<'t>(
         &self,
@@ -300,8 +300,10 @@ impl<'i> Parser<'i> for CsimParser<'_> {
         let lower = name.as_ref().to_ascii_lowercase();
         match lower.as_str() {
             "highlight" => {
-                let name = arguments.expect_ident()?;
-                return Ok(PseudoEl(crate::highlights::pseudo_text(name)));
+                if arguments.try_parse(|i| i.expect_delim('*')).is_ok() {
+                    return Ok(PseudoEl(EVERY_HIGHLIGHT.to_owned()));
+                }
+                return Ok(PseudoEl(crate::highlights::pseudo_text(arguments.expect_ident()?)));
             }
             // (…a customizable `<select>`'s, CSS Forms 1 §4.2: Chrome)
             "picker" => {
@@ -542,6 +544,8 @@ impl<'a> Element for NodeRef<'a> {
             "user-invalid" => arena.is_user_valid_pseudo(id) == Some(false),
             "in-range" => arena.is_in_range(id) == Some(true),
             "out-of-range" => arena.is_in_range(id) == Some(false),
+            "paused" => arena.is_paused(id) == Some(true),
+            "playing" => arena.is_paused(id) == Some(false),
             "defined" => arena.is_defined(id),
             "required" => arena.requiredness(id) == Some(true),
             "optional" => arena.requiredness(id) == Some(false),
@@ -549,7 +553,7 @@ impl<'a> Element for NodeRef<'a> {
             "modal" => arena.is_modal(id),
             "fullscreen" => arena.is_fullscreen(id),
             "filtered" => arena.is_filtered(id),
-            // No history and no autofill: nothing is visited or autofilled.
+            // No history, no autofill, no picture-in-picture: nothing is any of them.
             _ => false,
         }
     }
@@ -615,7 +619,8 @@ impl<'a> Element for NodeRef<'a> {
 }
 
 // The non-tree-structural pseudo-classes this engine knows — any other is invalid. Their state is the arena's
-// (element_state.rs); `:visited` and `:autofill` parse and never match (no history, no autofill). The crate's BUILT-INS
+// (element_state.rs); `:visited`, `:autofill` and `:picture-in-picture` parse and never match (no history, no autofill, no
+// picture-in-picture). The crate's BUILT-INS
 // bypass this list: the tree-structural ones, `:scope`, and `:host`.
 fn is_native_pseudo_class(name: &str) -> bool {
     matches!(
@@ -648,6 +653,9 @@ fn is_native_pseudo_class(name: &str) -> bool {
             | "user-invalid"
             | "in-range"
             | "out-of-range"
+            | "paused"
+            | "picture-in-picture"
+            | "playing"
             | "required"
             | "optional"
             | "defined"
@@ -683,6 +691,8 @@ pub fn pseudo_element_selector(text: &str) -> Option<String> {
 fn argument<'a>(text: &'a str, name: &str) -> &'a str {
     text.trim_start_matches(':').get(name.len()..).filter(|rest| rest.starts_with('(')).unwrap_or("")
 }
+// The name of `::highlight(*)`, which is no one pseudo-element either (Firefox; Chrome styles it).
+const EVERY_HIGHLIGHT: &str = "highlight(*)";
 // …and the name of whatever pseudo-element that parses `text` is alone.
 fn lone_pseudo_element(text: &str) -> Option<String> {
     use selectors::parser::{Combinator, Component};
@@ -693,7 +703,7 @@ fn lone_pseudo_element(text: &str) -> Option<String> {
             .all(|c| matches!(c, Component::PseudoElement(_) | Component::Combinator(Combinator::PseudoElement)));
         alone.then(|| selector.pseudo_element().map(|p| p.0.clone())).flatten()
     })?;
-    standalone_argument(text, name.starts_with("view-transition-")).then_some(name)
+    (name != EVERY_HIGHLIGHT && standalone_argument(text, name.starts_with("view-transition-"))).then_some(name)
 }
 // A pseudo-element a page names an animation effect's target by, as it reads back — lowercase, a legacy `:before` with
 // its two colons — where `text` is a <pseudo-element-selector> (web-animations §6.5.3), and None where it is not: one a
@@ -919,6 +929,7 @@ mod pseudo_argument_tests {
             (":BEFORE", Some("::before")),
             ("::before/*(*/", Some("::before")),
             ("::highlight(Name)", Some("::highlight(Name)")),
+            ("::highlight(*)", None),
             ("::checkmark", Some("::checkmark")),
             ("::Picker(select)", Some("::picker(select)")),
             ("::picker(div)", None),
@@ -948,6 +959,8 @@ mod pseudo_argument_tests {
             ("::before/*(*/ ", None),
             ("::before /*(*/", None),
             ("::highlight(x/*)*/ ", Some("highlight(x)")),
+            ("::highlight(\\*)", Some("highlight(\\*)")),
+            ("::highlight(*)", None),
             ("::highlight(Name\t", Some("highlight(Name)")),
             ("::view-transition-new(name)", Some("view-transition-new(name)")),
             ("::view-transition-group( \\66oo )", Some("view-transition-group(foo)")),
