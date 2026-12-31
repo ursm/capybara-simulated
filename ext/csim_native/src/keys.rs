@@ -1743,14 +1743,15 @@ impl KeyGesture {
     // HTML implicit submission from `control` — Enter in it, or a `set("…\n")` — its form (`implicit_submission_form`)
     // submitted by a click at its default button, whose activation submits it, a click listener that cancels it stopping
     // it; a disabled one blocking the submission — or, with none, an interactive submission from the form itself. A
-    // dirtied field commits its `change` before the `submit`, keeping focus (Chrome and Firefox).
+    // dirtied field commits its `change` before the `submit`, keeping focus, and where it submits nothing too, in no form
+    // (Chrome and Firefox).
     fn implicit_submission(&mut self, arena: &RealmArena, control: NodeId) {
+        self.tell(Step::Commit(control));
         let Some(form) = arena.implicit_submission_form(control) else { return };
         let button = arena.default_button_of(form);
         if button.is_some_and(|b| arena.is_actually_disabled(b)) {
             return;
         }
-        self.tell(Step::Commit(control));
         self.tell(button.map_or(Step::Submit(form), |b| Step::Activate(b, 0)));
     }
 }

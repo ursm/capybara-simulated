@@ -341,6 +341,13 @@ pub(crate) fn range_position(v: &str, a: &Attrs<'_>) -> Option<f64> {
     Some(if max > min { (at - min) / (max - min) } else { 0.0 })
 }
 
+// …and the value it has `along` of the way, as a user slides its thumb there.
+pub(crate) fn range_value_at(along: f64, a: &Attrs<'_>) -> String {
+    let min = a.min.and_then(parse_float).unwrap_or(0.0);
+    let max = a.max.and_then(parse_float).unwrap_or(100.0).max(min);
+    to_js_string(range_value(&to_js_string(min + along.clamp(0.0, 1.0) * (max - min)), a))
+}
+
 // ── stepping ──
 // The allowed value step of a control and its step base, as numbers of its type — None where it has no step: its type has
 // none, or it is `any`.

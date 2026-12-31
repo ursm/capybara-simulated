@@ -154,6 +154,26 @@ pub(crate) fn part_at(arena: &RealmArena, el: NodeId, (x, y): (f64, f64)) -> Opt
     });
     Some(ControlPart::Field(at.filter(|_| x >= left && (top..bottom).contains(&y))))
 }
+// The value the range `el` is slid to by the pointer at the viewport point `point`, as it is laid out: the one that has the
+// middle of its thumb there — but for a press (`press`) on the thumb, which leaves it where it is (Chrome 159; Firefox 162
+// brings its middle to the press, and leaves the padding out of account: HTML says neither, 2026-12-31).
+pub(crate) fn slid_to(arena: &RealmArena, el: NodeId, point: [f64; 2], press: bool) -> Option<String> {
+    let n = arena.get(el)?;
+    let s = crate::geometry::box_style(arena, el)?;
+    let ([left, top, w, h], e) = (crate::geometry::laid_out_box(arena, el)?, crate::geometry::edges(arena, el)?);
+    let [over, right, under, before] = std::array::from_fn(|k| e[k] + e[k + 4]);
+    let along = Along::of(&s, [left + before, top + over, w - before - right, h - over - under]);
+    let thumb = THUMB * f64::from(s.effective_zoom.value());
+    let (attrs, room) = (Attrs::of(n), along.length() - thumb);
+    let to = along.at(crate::geometry::untransformed(arena, el, point)?) - thumb / 2.0;
+    if press {
+        let now = crate::input_value::range_position(&arena.sanitized_value(n, "range"), &attrs)?;
+        if (to - now * room).abs() < thumb / 2.0 {
+            return None;
+        }
+    }
+    Some(crate::input_value::range_value_at(if room > 0.0 { to / room } else { 0.0 }, &attrs))
+}
 fn label_width(font: Font, text: &str) -> f64 {
     let units: Vec<u16> = text.encode_utf16().collect();
     crate::font::with_font(font.face, |fm| fm.measure_run(&units, font.size, 0.0, 0.0, 0.0, 0.0, 0.0)).unwrap_or(0.0)
@@ -180,6 +200,14 @@ struct Along {
     reversed: bool,
 }
 impl Along {
+    fn of(s: &ComputedValues, rect: [f64; 4]) -> Along {
+        Along { rect, vertical: s.writing_mode.is_vertical(), reversed: !s.writing_mode.is_bidi_ltr() }
+    }
+    // How far along it a point is.
+    fn at(&self, [x, y]: [f64; 2]) -> f64 {
+        let from_near = if self.vertical { y - self.rect[1] } else { x - self.rect[0] };
+        if self.reversed { self.length() - from_near } else { from_near }
+    }
     fn length(&self) -> f64 {
         self.rect[if self.vertical { 3 } else { 2 }]
     }
@@ -310,7 +338,7 @@ impl Painter<'_> {
     // A range, a progress bar or a meter: its bar, as much of it filled as it holds, and a range's thumb.
     fn paint_bar(&mut self, el: NodeId, s: &ComputedValues, kind: Kind, rect: [f64; 4], accent: Color, faint: bool, unit: f64) {
         let Some(node) = self.arena.get(el) else { return };
-        let along = Along { rect, vertical: s.writing_mode.is_vertical(), reversed: !s.writing_mode.is_bidi_ltr() };
+        let along = Along::of(s, rect);
         let (length, thumb) = (along.length(), THUMB * unit);
         let (filled, color) = match kind {
             Kind::Range => {

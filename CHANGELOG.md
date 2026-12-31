@@ -178,6 +178,10 @@
   shown, as one of them grows — whether or not a script asks where it is; and an adjustment of scroll anchoring fires `scrollend`.
   Either, in a closed `<details>` or in another box whose contents are skipped, does as it is shown, or read by a script.
   Nothing moves it before that: its content emptied and filled again meanwhile, it is where it was.
+- **A range is slid by the pointer**: a click on the track of an `<input type=range>` brings its thumb there, and `drag_to` from it takes
+  the thumb along, with an `input` for each value and a `change` at the release. A click on the thumb leaves it where it is.
+- **Enter in a field fires its `change`** where it submits no form too: in no form at all, or in one with several fields and no button.
+- `pointerrawupdate`, before each `pointermove` of an `https:` or a `localhost` page.
 - An element made by the parser, or by `innerHTML`, in a shadow root with a custom element registry of its own is that registry's, and a
   constructor or a reaction run by the parser can't `document.write()` or `open()` in any document it is of.
 - A `<slot>` hears `slotchange` as `assign()` gives it a node that is not its host's child.

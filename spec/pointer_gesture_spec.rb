@@ -2,6 +2,7 @@
 
 require 'capybara/simulated'
 require 'rack'
+require_relative 'support/every_host_local'
 require_relative 'support/session_teardown'
 
 # The mouse pointer's gestures as the engine sequences them (pointer.rs `MousePointer`): `:active` while a button is held,
@@ -400,6 +401,36 @@ RSpec.describe 'pointer gestures' do
         ['click', 0, 0]
       )
       expect(session.evaluate_script("(({movementX, movementY}) => [movementX, movementY])(new MouseEvent('mousemove', {movementX: 1.7, movementY: -2.7}))")).to eq([1, -2])
+    end
+
+    # A `pointerrawupdate` comes before each `pointermove`, its movement the same, in a secure context alone; it bubbles, and
+    # is not cancelable (Pointer Events' table, Chrome 159; Firefox 162's is).
+    it 'come in a pointerrawupdate first, in a secure context' do
+      html = '<!DOCTYPE html><meta charset=utf-8><style>body{margin:0}div{height:50px}</style><div id=a></div><div id=b></div>'
+      moved = %w[http https].map {|scheme|
+        session = every_host_local { simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] }) }
+        session.visit "#{scheme}://app.test/"
+        session.find('#a').hover
+        session.execute_script(<<~JS)
+          window.log = [];
+          for (const type of ['pointerover', 'pointerrawupdate', 'pointermove', 'mousemove'])
+            addEventListener(type, (e) => log.push([type, e.target.id, e.movementY, e.bubbles, e.cancelable, e.getCoalescedEvents?.().map((c) => c.type).join()]));
+        JS
+        session.find('#b').hover
+        session.evaluate_script('log')
+      }
+      raw = ['pointerrawupdate', 'b', 50, true, false, 'pointerrawupdate']
+      expect(moved[0].map(&:first)).to eq(%w[pointerover pointermove mousemove])
+      expect(moved[1].map(&:first)).to eq(%w[pointerover pointerrawupdate pointermove mousemove])
+      expect(moved[1][1]).to eq(raw)
+    end
+
+    it 'come in a pointerrawupdate a handler alone hears' do
+      html    = '<!DOCTYPE html><meta charset=utf-8><style>body{margin:0}div{height:50px}</style><div id=a></div><div id=b onpointerrawupdate="window.heard = event.type"></div>'
+      session = every_host_local { simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] }) }
+      session.visit 'https://app.test/'
+      session.find('#b').hover
+      expect(session.evaluate_script('window.heard')).to eq('pointerrawupdate')
     end
 
     # An image button's entries are its click's offset, whole numbers.

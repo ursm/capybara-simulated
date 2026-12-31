@@ -10,7 +10,7 @@ use std::f64::consts::{FRAC_PI_2, PI};
 use crate::dom::{NodeData, NodeId, NodeKind, RealmArena, STATE_ACTIVE, STATE_HOVERED};
 use crate::drag_and_drop::{inside, Drag, DraggedSelection, DropPlace};
 use crate::input_value::ValueKey;
-use crate::paint::{part_at, ControlPart};
+use crate::paint::{part_at, slid_to, ControlPart};
 use crate::temporal_fields::is_temporal;
 use crate::text_selection::Direction;
 
@@ -202,6 +202,8 @@ pub(crate) struct MousePointer {
     on_selection: Option<PressedSelection>,
     // …the number field its spinner stepped, whose change the release commits.
     spun: Option<NodeId>,
+    // …the range whose thumb the press holds, until its release.
+    sliding: Option<Sliding>,
     // …and what the press is on in a control besides its text, taken before the page hears of it.
     on_part: Option<(NodeId, ControlPart)>,
     pressed_at: u32,
@@ -351,6 +353,10 @@ enum Step {
     // …and its `change` at the release: HTML's explicit commit, "when the user let go of the knob" (Chrome; Firefox's at the
     // press).
     CommitSpin(NodeId),
+    // …a press on a range (`true`) or a move of it, which slides its thumb there, and its `change` at the release, of a
+    // value that is another than before the press (Chrome, Firefox).
+    Slide(NodeId, bool),
+    CommitSlide(NodeId),
     ControlCaret(NodeId, u32, (u32, u32)),
     ControlSelected(NodeId, bool),
     // What the pointer does to a select's options, which the engine does (`option_step`): a press selects in a list box, a
@@ -435,11 +441,13 @@ impl MousePointer {
         self.steps.push_back(Step::Fire(Fire { ty, pointer, target, related, button, buttons, detail, when }));
     }
 
-    // The capture of an element whose document is gone, its frame removed or navigated away: none, and nothing left to be told.
+    // The capture of an element whose document is gone, its frame removed or navigated away: none, and nothing left to be
+    // told — nor is a range in one slid any more.
     fn lose_capture_of_gone(&mut self, arena: &RealmArena) {
         let stands = |c: &NodeId| arena.get(*c).is_some_and(|n| arena.navigables.fully_active(n.realm));
         self.capture = self.capture.filter(stands);
         self.pending_capture = self.pending_capture.filter(stands);
+        self.sliding = self.sliding.take().filter(|s| stands(&s.control));
     }
     // "Process pending pointer capture" (§10.4), before a pointer event: the override lost where the pending one is not it,
     // the pending one got where it is not the override — the events of the pointer event that runs them (its button, the
@@ -455,6 +463,10 @@ impl MousePointer {
         }
         if self.pending_capture.is_some_and(|c| !arena.is_connected(c)) {
             self.pending_capture = None;
+        }
+        // (…nor is a range slid that a listener has disabled, or left with no box: Chrome, Firefox)
+        if self.slid().is_some_and(|control| !slides(arena, control)) {
+            self.sliding = None;
         }
         if let Some(lost) = self.capture.filter(|&c| Some(c) != self.pending_capture) {
             self.fire("lostpointercapture", lost, None, button, 0, When::Connected);
@@ -528,11 +540,16 @@ impl MousePointer {
 
     // What the pointer is over as far as its events go: its capture's target, else what it is at.
     fn target(&self) -> Option<NodeId> {
-        self.capture.or(self.at)
+        self.capture.or_else(|| self.slid()).or(self.at)
+    }
+    // …the range whose thumb it holds, which has its events wherever it goes (Chrome, Firefox).
+    fn slid(&self) -> Option<NodeId> {
+        self.sliding.as_ref().map(|s| s.control)
     }
 
-    // A move to what it is at: the boundary events where that is not what was hovered, then `pointermove` and its
-    // `mousemove`. A move with no button changed reports -1 as the pointer's button, 0 as the mouse's (Chrome, Firefox).
+    // A move to what it is at: the boundary events where that is not what was hovered, then `pointerrawupdate` — in a
+    // secure context, whose alone it is, and where something has listened to it — `pointermove` and its `mousemove`. A move
+    // with no button changed reports -1 as the pointer's button, 0 as the mouse's (Chrome, Firefox).
     // A pointer making a drag fires none of its own: its move is an iteration of the drag-and-drop processing model
     // (`plan_iteration`). And a move with the primary button held on what can be dragged begins a drag, once its own
     // events are fired (Chrome and Firefox fire the `pointermove` and the `mousemove` before `dragstart`).
@@ -550,8 +567,15 @@ impl MousePointer {
         if self.into_frame || self.still {
             return;
         }
+        if arena.listener_types.heard("pointerrawupdate") && arena.secure_context(self.cid) {
+            self.fire("pointerrawupdate", target, None, -1, 0, When::Always);
+        }
         self.fire("pointermove", target, None, -1, 0, When::Always);
         self.fire("mousemove", target, None, 0, 0, When::Compat);
+        if let Some(control) = self.slid() {
+            self.move_canceled = false;
+            self.steps.push_back(Step::Slide(control, false));
+        }
         if let Some(source) = self.dragged_selection(arena) {
             self.drag_begun = true;
             self.steps.push_back(Step::DragBegin(source, true));
@@ -565,7 +589,7 @@ impl MousePointer {
             self.steps.push_back(Step::DragOption(at));
         }
         // (…over a frame's document a press outside it selects no further: Chrome, Firefox)
-        let selects = self.buttons & 1 != 0 && !self.drag_begun && self.cid == self.press_cid;
+        let selects = self.buttons & 1 != 0 && !self.drag_begun && self.cid == self.press_cid && self.sliding.is_none();
         if let Some(at) = self.at.filter(|_| self.selecting.is_some() && selects) {
             self.steps.push_back(Step::Select(at));
         }
@@ -647,7 +671,7 @@ impl MousePointer {
     // operation was invoked on a selection, then it is the selection that is being dragged", and Firefox; Chrome drags a
     // draggable element all the same).
     fn dragged_selection(&self, arena: &RealmArena) -> Option<NodeId> {
-        if self.drag_mode == FORCE_DRAG || !self.may_drag() || self.held_prevented {
+        if self.drag_mode == FORCE_DRAG || !self.may_drag() || self.held_prevented || self.sliding.is_some() {
             return None;
         }
         let in_control = self.in_control.filter(|press| matches!(press.selecting, InControl::Collapse(..))).map(|press| press.control);
@@ -823,6 +847,7 @@ impl MousePointer {
         self.on_part = None;
         self.opened_at = None;
         self.spun = None;
+        self.sliding = None;
         (self.held_prevented, self.drag_begun, self.taken_by_drag) = (false, false, false);
         self.press_point = self.point;
         self.press_path.clear();
@@ -836,6 +861,9 @@ impl MousePointer {
         }
         self.fire("pointerdown", target, None, button, 0, When::Always);
         self.fire("mousedown", target, None, button, self.detail, When::Press);
+        if self.button == 0 && is_range(arena, target) {
+            self.steps.push_back(Step::Slide(target, true));
+        }
         self.steps.push_back(Step::Focus(target));
         self.picking = None;
         if self.button == 0 {
@@ -902,6 +930,10 @@ impl MousePointer {
         if let Some(control) = self.spun.take() {
             self.steps.push_back(Step::CommitSpin(control));
         }
+        let slid = self.slid();
+        if let Some(control) = slid {
+            self.steps.push_back(Step::CommitSlide(control));
+        }
         // (…before the `click`, whose listener may select: Firefox — Chrome after it)
         if let Some(ControlPress { control, selecting: InControl::Collapse(at, selected), .. }) = self.in_control.take() {
             self.steps.push_back(Step::ControlCaret(control, at, selected));
@@ -910,7 +942,7 @@ impl MousePointer {
             self.steps.push_back(Step::CollapseSelected(node, offset));
         }
         let pressed = self.pressed.take();
-        let click = captured.or_else(|| pressed.and_then(|p| flat_common_ancestor(arena, p, target)));
+        let click = captured.or(slid).or_else(|| pressed.and_then(|p| flat_common_ancestor(arena, p, target)));
         self.clicked = false;
         if let Some(click) = click {
             // (…an `auxclick` at a disabled form control all the same: HTML withholds `click` events alone, and Chrome
@@ -941,7 +973,7 @@ impl MousePointer {
     // the pointer is over — with the button and the pressure of the pointer event before it, as the spec has its
     // properties match and Firefox fires it (Chrome's holds no button) — the capture lost, and the `pointerout` and
     // `pointerleave` the spec has follow it; no mouse event (Chrome, Firefox), and none of the press left: no button
-    // held, no click to come.
+    // held, no click to come — but the `change` of a range it slid (Chrome).
     fn plan_cancel(&mut self, arena: &RealmArena) {
         self.steps.push_back(Step::Active(None));
         if let Some(target) = self.target() {
@@ -955,9 +987,12 @@ impl MousePointer {
                 self.fire("pointerleave", el, None, -1, 0, When::Connected);
             }
         }
-        let picking = self.picking.take();
+        let (picking, sliding) = (self.picking.take(), self.sliding.take());
         self.abandon();
-        self.picking = picking;
+        (self.picking, self.sliding) = (picking, sliding);
+        if let Some(control) = self.slid() {
+            self.steps.push_back(Step::CommitSlide(control));
+        }
         self.canceled = true;
         self.taken_by_drag = true;
     }
@@ -989,6 +1024,7 @@ impl MousePointer {
         self.selecting = None;
         self.in_control = None;
         self.on_selection = None;
+        self.sliding = None;
         self.prevented = false;
         self.pending_capture = None;
         self.capture = None;
@@ -1069,6 +1105,16 @@ impl MousePointer {
                 }
                 Step::Fire(f) if !self.fires(arena, &f) => {}
                 Step::Caret(_) | Step::Word(_) if self.press_prevented => {}
+                Step::Slide(_, true) if self.press_prevented => {}
+                Step::Slide(_, false) if self.move_canceled || self.sliding.is_none() => {}
+                Step::CommitSlide(_) => {
+                    // (…one disabled at the release all the same, where the pointer has moved it: Chrome, Firefox)
+                    let Some(Sliding { control, before, .. }) = self.sliding.take().filter(|s| s.moved && is_range(arena, s.control) && arena.is_connected(s.control)) else { continue };
+                    if range_value(arena, control) != before {
+                        return Some(step);
+                    }
+                    arena.mark_change(control, false);
+                }
                 Step::CollapseSelected(node, _) if self.release_canceled || !arena.is_connected(node) => {}
                 // (…an element click of an option focuses its select and picks it whatever the page prevents: ChromeDriver
                 // and geckodriver)
@@ -1281,6 +1327,10 @@ const PICKED: u32 = 11;
 const SPIN: u32 = 17;
 // …`[COMMIT_SPIN, control]`: its change committed.
 const COMMIT_SPIN: u32 = 18;
+// …`[SLIDE, control, value]`: a range slid to `value`.
+const SLIDE: u32 = 22;
+// …`[COMMIT_SLIDE, control]`: its change committed.
+const COMMIT_SLIDE: u32 = 23;
 const NOTIFY_PICKED: u32 = 12;
 // …`[READ_TEXT, source]`: the text geometry made current (layout.js `ensureLayout`), and the step answered.
 const READ_TEXT: u32 = 9;
@@ -1314,6 +1364,7 @@ fn step_value<'s>(scope: &mut v8::PinScope<'s, '_>, step: Step, number: u32) -> 
         Step::NotifyPicked(Some(select)) => (NOTIFY_PICKED, select),
         Step::Spin(control, _) => (SPIN, control),
         Step::CommitSpin(control) => (COMMIT_SPIN, control),
+        Step::CommitSlide(control) => (COMMIT_SLIDE, control),
         Step::ReadText(el) => (READ_TEXT, el),
         Step::DragBegin(..)
         | Step::Drag(..)
@@ -1329,6 +1380,7 @@ fn step_value<'s>(scope: &mut v8::PinScope<'s, '_>, step: Step, number: u32) -> 
         | Step::ReleaseOption(_)
         | Step::ClosePicker(_)
         | Step::ControlCaret(..)
+        | Step::Slide(..)
         | Step::NotifyPicked(None) => unreachable!("taken by the engine, or made with its drag"),
     };
     let kind = v8::Integer::new_from_unsigned(scope, kind).into();
@@ -1340,11 +1392,11 @@ fn step_value<'s>(scope: &mut v8::PinScope<'s, '_>, step: Step, number: u32) -> 
     v8::Array::new_with_elements(scope, &[kind, el]).into()
 }
 fn fire_value<'s>(scope: &mut v8::PinScope<'s, '_>, f: Fire) -> v8::Local<'s, v8::Value> {
-    // (…the flags of its type: an enter or a leave neither bubbles nor is cancelable, a capture's got or lost is not
-    // cancelable — Pointer Events' and UI Events' tables)
+    // (…the flags of its type: an enter or a leave neither bubbles nor is cancelable, a raw update and a capture's got or
+    // lost is not cancelable — Pointer Events' and UI Events' tables)
     let flags = match f.ty {
         "pointerenter" | "pointerleave" | "mouseenter" | "mouseleave" => 0,
-        "gotpointercapture" | "lostpointercapture" | "pointercancel" => BUBBLES,
+        "gotpointercapture" | "lostpointercapture" | "pointercancel" | "pointerrawupdate" => BUBBLES,
         _ => BUBBLES | CANCELABLE,
     };
     // (…a pointer's pressure 0.5 while a button is held, 0 while none is: a pointer that reports none, Pointer Events)
@@ -1356,8 +1408,9 @@ fn fire_value<'s>(scope: &mut v8::PinScope<'s, '_>, f: Fire) -> v8::Local<'s, v8
     let numbers: [v8::Local<v8::Value>; 5] = [f.button as f64, f.buttons as f64, f.detail as f64, pressure, flags as f64].map(|n| v8::Number::new(scope, n).into());
     let mut all: Vec<v8::Local<v8::Value>> = vec![kind, ty, target, related];
     all.extend(numbers);
-    // (…a move's alone: "zero for all mouse events except `mousemove` and `pointermove`")
-    if matches!(f.ty, "pointermove" | "mousemove") {
+    // (…a move's alone: "zero for all mouse events except `mousemove` and `pointermove`" — and a raw update's, as Chrome
+    // and Firefox)
+    if matches!(f.ty, "pointerrawupdate" | "pointermove" | "mousemove") {
         all.extend(crate::dom::dom(scope).mouse.movement.map(|n| -> v8::Local<v8::Value> { v8::Number::new(scope, n).into() }));
     }
     v8::Array::new_with_elements(scope, &all).into()
@@ -1416,6 +1469,45 @@ fn drag_step_value<'s>(scope: &mut v8::PinScope<'s, '_>, step: Step) -> v8::Loca
         }
     };
     v8::Array::new_with_elements(scope, &items).into()
+}
+
+// A range held by its thumb: the value it had as it was pressed, and whether the pointer has given it another since.
+struct Sliding {
+    control: NodeId,
+    before: String,
+    moved: bool,
+}
+// Whether `id` is a range (an `<input type=range>`), and whether a user may slide it: one in a document, with a box as that was
+// laid out last, not disabled.
+fn is_range(arena: &RealmArena, id: NodeId) -> bool {
+    arena.get(id).is_some_and(|n| n.is_html_named("input") && n.input_type() == "range")
+}
+fn slides(arena: &RealmArena, id: NodeId) -> bool {
+    is_range(arena, id) && arena.is_connected(id) && !arena.is_actually_disabled(id) && crate::geometry::laid_out_box(arena, id).is_some()
+}
+fn range_value(arena: &RealmArena, id: NodeId) -> String {
+    arena.get(id).map_or_else(String::new, |n| arena.sanitized_value(n, "range"))
+}
+// The value the pointer slides the range `control` to (`Step::Slide`), the page laid out as it stands: none where it is what
+// it has. A press takes hold of its thumb; one a listener disabled, or made another control of, is let go of (Chrome).
+fn slide_step(scope: &mut v8::PinScope<'_, '_>, control: NodeId, press: bool) -> Option<String> {
+    let cid = crate::dom::dom(scope).mouse.cid;
+    crate::walk_ops::lay_out(scope, cid).ok()?;
+    let d = crate::dom::dom(scope);
+    let arena = d.arena.enter_known(cid)?;
+    if !slides(arena, control) {
+        d.mouse.sliding = None;
+        return None;
+    }
+    let now = range_value(arena, control);
+    let to = slid_to(arena, control, [d.mouse.point.0, d.mouse.point.1], press).filter(|to| *to != now);
+    if press {
+        d.mouse.sliding = Some(Sliding { control, before: now, moved: false });
+    }
+    if let Some(sliding) = d.mouse.sliding.as_mut() {
+        sliding.moved |= to.is_some();
+    }
+    to
 }
 
 // What the pointer does to a select's options (`Step::PressOption`, `DragOption`, `ClickOption`, `ReleaseOption`), the page
@@ -1503,6 +1595,13 @@ fn answer_next(scope: &mut v8::PinScope<'_, '_>, mut rv: v8::ReturnValue<'_, v8:
             let select = crate::dom::node_value(scope, Some(select));
             let changed = crate::dom::nodes_value(scope, cid, &changed);
             rv.set(v8::Array::new_with_elements(scope, &[kind, select, changed]).into());
+        }
+        Some(Step::Slide(control, press)) => {
+            let Some(value) = slide_step(scope, control, press) else { return answer_next(scope, rv) };
+            let kind = v8::Integer::new_from_unsigned(scope, SLIDE).into();
+            let control = crate::dom::node_value(scope, Some(control));
+            let value = v8::String::new(scope, &value).unwrap().into();
+            rv.set(v8::Array::new_with_elements(scope, &[kind, control, value]).into());
         }
         Some(step @ Step::NotifyPicked(Some(select))) => {
             if let Some(arena) = d.arena.enter_known(cid) {
@@ -1740,22 +1839,22 @@ fn still_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArgumen
 
 // The frames the pointer crosses as it comes to an element, whose documents it is told in one at a time, each by a gesture of
 // its own in its realm (bridge.entry.js `crossFrames`): none of a pointer that is making a drag, whose own events tell of it,
-// nor of one captured, whose events are its capture's.
+// nor of one captured, or that slides a range, whose events are its capture's or the range's.
 fn crosses(mouse: &MousePointer) -> bool {
     mouse.drag.is_none() && goes_into_frames(mouse)
 }
 pub(crate) fn goes_into_frames(mouse: &MousePointer) -> bool {
-    mouse.capture.is_none() && mouse.pending_capture.is_none()
+    mouse.capture.is_none() && mouse.pending_capture.is_none() && mouse.sliding.is_none()
 }
-// The realm whose document has the pointer, wherever it is: that of the element that captured it, or, of a press made in a
-// frame's document, that frame's until the release (Chrome 159 and Firefox 162, whatever was pressed, and canceled or not) —
-// but a drag's, which goes where it is. None while no document has.
+// The realm whose document has the pointer, wherever it is: that of the element that captured it, or of the range it
+// slides, or, of a press made in a frame's document, that frame's until the release (Chrome 159 and Firefox 162, whatever
+// was pressed, and canceled or not) — but a drag's, which goes where it is. None while no document has.
 fn holder(arena: &RealmArena, mouse: &mut MousePointer) -> Option<i32> {
     if mouse.drag.is_some() {
         return None;
     }
     mouse.lose_capture_of_gone(arena);
-    let captured = mouse.pending_capture.and_then(|c| arena.get(c)).map(|n| n.realm);
+    let captured = mouse.pending_capture.or_else(|| mouse.slid()).and_then(|c| arena.get(c)).map(|n| n.realm);
     captured.or_else(|| Some(mouse.press_cid).filter(|&cid| mouse.buttons != 0 && arena.live_container(cid).is_some()))
 }
 // __dom.pointerHeld(x, y) -> `[realm, x, y]`: the realm that has the pointer (`holder`), another than the calling one, and
@@ -2018,9 +2117,12 @@ fn end_drag_silently(scope: &mut v8::PinScope<'_, '_>) {
         crate::drag_data_store::end_drag(scope, store);
     }
 }
-// Realm `cid` is gone, or begins again: a drag begun in it is over (`end_stale_drag`).
+// Realm `cid` is gone, or begins again: a drag begun in it is over (`end_stale_drag`), and a range slid in it.
 pub(crate) fn realm_gone(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
-    let mouse = &crate::dom::dom(scope).mouse;
+    let mouse = &mut crate::dom::dom(scope).mouse;
+    if mouse.press_cid == cid {
+        mouse.sliding = None;
+    }
     if mouse.drag.iter().chain(&mouse.ending).any(|drag| drag.realm == cid) {
         end_drag_silently(scope);
     }

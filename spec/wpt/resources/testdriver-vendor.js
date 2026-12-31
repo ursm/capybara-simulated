@@ -159,8 +159,11 @@
     // submit/navigate intent in its pending slot so the driver's drain actions
     // it — this JS-side click discards the return value the Ruby click path
     // would otherwise consume (so without it a target=_blank submit is lost).
+    // …at the element's in-view centre point, as WebDriver's: on the option of a list box that is there.
     return backendTask(() => {
-      if (h && typeof w.RustyRacer.steps.clickResolve === 'function') w.RustyRacer.steps.clickResolve(h, null, { leavePending: true });
+      if (!h || typeof w.RustyRacer.steps.clickResolve !== 'function') return;
+      const { x, y, width, height } = w.RustyRacer.steps.pointerRect(h);
+      w.RustyRacer.steps.clickResolve(h, { clientX: Math.floor(x + width / 2), clientY: Math.floor(y + height / 2) }, { leavePending: true });
     });
   };
 })();
