@@ -1405,9 +1405,13 @@ impl Input {
     }
     // …its sizes alone, of a width `size_w` and a height `size_h` in its own frame.
     fn resolve_percent_lengths(&mut self, size_w: f64, size_h: f64) {
+        self.resolve_percents([size_w, size_h, size_w, size_w, size_h, size_h], [true; 6]);
+    }
+    // …those `told` alone, each of its own of `bases`.
+    fn resolve_percents(&mut self, bases: [f64; 6], told: [bool; 6]) {
         let (fracs, px, math) = (self.pct_sizes, self.pct_px, self.pct_math);
         let sizes = [&mut self.width, &mut self.height, &mut self.min_w, &mut self.max_w, &mut self.min_h, &mut self.max_h];
-        for (i, (size, basis)) in sizes.into_iter().zip([size_w, size_h, size_w, size_w, size_h, size_h]).enumerate() {
+        for (i, (size, basis)) in sizes.into_iter().zip(bases).enumerate().filter(|&(i, _)| told[i]) {
             // `frac * basis + px`, the same pair the EDGES resolve (`edge_px + edge_frac * cb_w`):
             // `px` is 0 for a plain percentage and the constant term of a linear `calc()` otherwise.
             if !fracs[i].is_nan() {
@@ -1630,7 +1634,7 @@ impl Input {
     // height that is not definite too (`block_room`).
     fn tell_child(&self, k: &mut Input, content_w: f64, content_h: f64) {
         k.set_basis(content_w, content_h);
-        self.look_past(k, content_h);
+        self.look_past(k, content_w, content_h);
         k.height_is_own = self.height_is_own && (k.stretch_sizes[1] || !k.pct_sizes[1].is_nan());
         if k.orthogonal && content_h.is_nan() {
             *k = k.with_inline_room(self.block_room(content_h));
@@ -1640,21 +1644,23 @@ impl Input {
         }
     }
     // …and, in quirks mode, of the height its percentage one is of where this one's is automatic (`Input::looked_past`): a
-    // `height` of a percentage alone, as the text and Firefox have it, where Chrome has the bounds and a `calc()` too — with
-    // that told on, for what is in it.
-    fn look_past(&self, k: &mut Input, content_h: f64) {
+    // `height` of a percentage alone, as the text and Firefox have it, where Chrome has a `calc()` too, with the bounds beside
+    // it (both; Chrome has a bound alone too) — and that told on, for what is in it. A height is a physical one: of a box whose
+    // lines are vertical none is looked past to, and a horizontal one in it has those lines' length (Chrome, Firefox).
+    fn look_past(&self, k: &mut Input, content_w: f64, content_h: f64) {
         let past = match self.looked_past {
             PAST_NONE_TO => f64::NAN,
             _ if content_h.is_nan() => self.past_h,
             _ => content_h,
         };
+        let told_on = if crate::writing_modes::is_vertical(k.wm) { f64::NAN } else if k.orthogonal { content_w } else { past };
         k.past_h = match k.looked_past {
             PAST_NONE | PAST_NONE_TO => f64::NAN,
-            PAST_LESS_EDGES => k.past_within(past),
-            _ => past,
+            PAST_LESS_EDGES => k.past_within(told_on),
+            _ => told_on,
         };
         if content_h.is_nan() && !past.is_nan() && !k.orthogonal && k.pct_px[1] == 0.0 && k.pct_math[1] == NO_MATH && !k.pct_sizes[1].is_nan() && !k.stretch_sizes[1] {
-            k.height = k.pct_sizes[1] * past;
+            k.resolve_percents([past; 6], [false, true, false, false, true, true]);
             k.bottom_adjoins = false;
         }
     }
@@ -2743,7 +2749,7 @@ pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_text
     } else {
         resolve_keyword_bounds(0, root_cb_w, inputs, runs, run_texts, grids, &children, &failed);
         let root = inputs[0].get();
-        if root.looked_past != PAST_NONE {
+        if root.looked_past != PAST_NONE && !crate::writing_modes::is_vertical(root.wm) {
             inputs[0].set(Input { past_h: root.past_within(root_cb_h), ..root });
         }
         let (ml, mr) = (Input::m(root.ml), Input::m(root.mr));
@@ -12525,11 +12531,11 @@ fn content_intrinsic(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: 
         } else if k.pct_h_decl {
             let height = height_for(&k);
             let mut told = k.with_percent_heights(height, if n.display == DISPLAY_FLEX && !n.flex_main_is_x { f64::NAN } else { height });
-            n.look_past(&mut told, height);
+            n.look_past(&mut told, f64::NAN, height);
             held.hold(c, told);
         } else if k.looked_past != PAST_NONE {
             let mut told = k;
-            n.look_past(&mut told, height_for(&k));
+            n.look_past(&mut told, f64::NAN, height_for(&k));
             held.hold(c, told);
         }
     }

@@ -69,6 +69,21 @@ RSpec.describe 'percentage heights in quirks mode' do
     ).to all(eq(0))
   end
 
+  # (…while those beside a percentage height are of what that is: both)
+  it 'has the bounds beside a percentage height of the same height' do
+    sizes = ['height: 50%; max-height: 20%', 'height: 50%; min-height: 80%', 'height: 50%; max-height: calc(10% + 10%)', 'height: 50%; min-height: 10%']
+    got = heights(sizes.map {|size| "<div><div id='t' style='#{size}'><div style='height: 5000px'></div></div></div>" })
+    expect(got.map {|height| height.round(6) }).to eq([0.2, 0.8, 0.2, 0.5])
+  end
+
+  # (…a physical height alone: none of a width across vertical lines, and one along them of their length)
+  it 'looks past no box of vertical lines' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, ["<style>body { margin: 0 }</style><div style='width: 200px'><div style='writing-mode: vertical-rl'><div id=t style='width: 50%; height: 20px'></div></div></div>"]] })
+    s.visit '/'
+    expect(s.evaluate_script("document.getElementById('t').getBoundingClientRect().width")).to eq(0)
+    expect(heights(["<div style='writing-mode: horizontal-tb'>#{child}</div>"], css: 'html { writing-mode: vertical-rl } body { margin: 0 }')).to eq([0.5])
+  end
+
   it 'takes the margins of the root and the body from the viewport they would fill' do
     s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, ["<style>html { margin: 10px } body { margin: 8px; padding: 3px }</style><body>#{child}"]] })
     s.visit '/'
