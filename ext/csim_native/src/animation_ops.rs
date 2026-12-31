@@ -72,11 +72,12 @@ fn frame_delay(scope: &mut v8::PinScope<'_, '_>, realm: i32, iterations: bool) -
     let mut delay = None;
     style_op(scope, realm, |scope| {
         let d = dom(scope);
-        if d.arena.realm_state(realm).is_none() || d.arena.rendering_held(realm) {
+        let Some(engine) = d.styles.get_mut(&realm) else { return };
+        let now = d.arena.timeline_time(realm);
+        // (…nearly every page, asked at each read: nothing to run, at the time it was last asked)
+        if engine.web_animations.idle_at(now) || d.arena.realm_state(realm).is_none() || d.arena.rendering_held(realm) {
             return;
         }
-        let now = d.arena.timeline_time(realm);
-        let Some(engine) = d.styles.get_mut(&realm) else { return };
         at_clock(engine, now);
         delay = engine.web_animations.next_frame_delay(iterations);
     });

@@ -2482,13 +2482,26 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "imagePosition", image_position);
 }
 
-// __dom.renderedBox(nid, out) / scrollSize(nid, out) -> whether `nid` has one: its box as the page measures it
-// (`rendered_box`), and its scrollable overflow region's size (`scroll_size`) as `scrollWidth` / `scrollHeight` report it,
-// in its own coordinate space (`zoom_of`) — written to the Float64Array `out`. laidOutScrollSize(nid, out): that region as
-// laid out, zoomed, as the viewport's pixels are — what a full-page screenshot is as tall as.
-fn rendered_box_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
-    answer_into(scope, &args, rv, rendered_box);
+// __dom.renderedBox(nid, out) -> whether the element `nid` is rendered and has a box: that as the page measures it
+// (`rendered_box`), written to the Float64Array `out` — the whole of a page's read of it, its document styled, and laid out
+// where it is rendered, in the one call.
+fn rendered_box_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
+    let laid = crate::dom::nid_arg(scope, &args, 0).is_some_and(|id| {
+        crate::sheet_feed::fed(scope, cid).is_ok()
+            && crate::rendered::rendered_in(scope, cid, id, true, false) == Some(true)
+            && crate::walk_ops::lay_out_for(scope, cid, id).is_ok()
+    });
+    if laid {
+        answer_into(scope, &args, rv, rendered_box);
+    } else {
+        rv.set_bool(false);
+    }
 }
+// __dom.scrollSize(nid, out) -> whether `nid` has a scrollable overflow region: its size (`scroll_size`) as `scrollWidth` /
+// `scrollHeight` report it, in its own coordinate space (`zoom_of`), written to the Float64Array `out`.
+// laidOutScrollSize(nid, out): that region as laid out, zoomed, as the viewport's pixels are — what a full-page screenshot
+// is as tall as.
 fn scroll_size_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
     answer_into(scope, &args, rv, |arena, id| scroll_size(arena, id).map(|[w, h, ..]| [w, h].map(|v| v / zoom_of(arena, id))));
 }
