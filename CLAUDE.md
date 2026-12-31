@@ -826,6 +826,12 @@ Firefox 162, but for those that give a date:
   §4.4.15.2 applies the new one as "animation's current time is unresolved" (`web_animations_spec.rb`; 2026-12-31).
 - What a shared worker's script throws as it is run fires an ErrorEvent at its SharedWorkers, where HTML reports up from a dedicated
   worker alone (`shared_worker_error_spec.rb`; 2026-12-31).
+- `slot.assign()` signals a slot given other nodes though none is its host's child, or its root assigns by name, where DOM signals only
+  as the assigned nodes change (`slot_signal_spec.rb`; 2026-12-31).
+- An upload's events of a same-origin XMLHttpRequest go to the listeners added in its `loadstart` too, where XHR sets its upload
+  listener flag in `send()`, before that (`xhr_phases_spec.rb`; 2026-12-31).
+- A `font-family` of one identifier given in quotes is written without them, where CSSOM keeps a string
+  (`cssom_declarations_spec.rb`; 2026-12-31).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.
