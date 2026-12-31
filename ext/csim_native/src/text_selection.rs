@@ -699,9 +699,7 @@ mod tests {
         let typed = |keys: &str| {
             let mut text = Vec::new();
             for k in u(keys) {
-                if number_takes(&text, &[k], &[]) {
-                    text.push(k);
-                }
+                text.extend(number_takes(&text, &[k], &[]));
             }
             String::from_utf16(&text).unwrap()
         };
@@ -712,13 +710,14 @@ mod tests {
         ] {
             assert_eq!(typed(keys), held, "{keys}");
         }
-        // (…a text inserted at once goes in whole or not at all)
-        assert!(!number_takes(&u("1"), &u("2x"), &[]));
-        assert!(!number_takes(&u("1"), &u("."), &u("e5")));
+        // (…of a text inserted at once, each character it takes)
+        assert_eq!(number_takes(&u("1"), &u("2x"), &[]), u("2"));
+        assert_eq!(number_takes(&[], &u("1.5.2"), &[]), u("1.52"));
+        assert_eq!(number_takes(&u("1"), &u("."), &u("e5")), u(""));
         // (…and a sign at the start of an exponent's number, or right after an `e` no sign follows)
-        assert!(number_takes(&[], &u("-"), &u("1e+1")));
-        assert!(!number_takes(&u("1e"), &u("-"), &u("+1")));
-        assert!(number_takes(&u("1e"), &u("-"), &u("1")));
+        assert_eq!(number_takes(&[], &u("-"), &u("1e+1")), u("-"));
+        assert_eq!(number_takes(&u("1e"), &u("-"), &u("+1")), u(""));
+        assert_eq!(number_takes(&u("1e"), &u("-"), &u("1")), u("-"));
     }
 
     #[test]

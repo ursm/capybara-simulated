@@ -462,7 +462,8 @@ impl Steps {
         let enlarged = self.crop.is_none() && scale.iter().any(|&by| by > 1.0);
         Some((vector.whole(scope, if enlarged || !fits { scale } else { [1.0; 2] })?, self))
     }
-    // The pixels cropped, resized and flipped (`bitmap_pixels`), and their size — none for a size too large to hold, which browsers too report an InvalidStateError (their max-texture limit).
+    // The pixels cropped, resized and flipped (`bitmap_pixels`), and their size — none for a size too large to hold, which
+    // browsers too report an InvalidStateError (their max-texture limit).
     fn transformed(&self, px: &[u8], [w, h]: [u32; 2]) -> Option<(Vec<u8>, [u32; 2])> {
         let [sx, sy, sw, sh] = self.crop.unwrap_or([0.0; 4]);
         let geometry = [f64::from(w), f64::from(h), f64::from(u8::from(self.crop.is_some())), sx, sy, sw, sh, self.resize[0], self.resize[1], f64::from(u8::from(self.flip))];
@@ -643,30 +644,27 @@ mod tests {
     }
 
     // Its own refusals first (a crop of no area a RangeError's, a resize of none an InvalidStateError's), and what it does
-    // to the pixels: nothing asked, the source's own moved or copied; a resize to the size they have no other pixels.
+    // to the pixels: nothing asked, the source's own moved or copied; a resize to the size they have, the same.
     #[test]
     fn create_image_bitmap_steps() {
         let of = |g: &[f64]| Steps::of(g).unwrap();
         let none = f64::NAN;
         assert!(Steps::of(&[0.0; 3]).is_none());
-        assert_eq!(of(&[1.0, 0.0, 0.0, 0.0, 1.0, none, none, 0.0, 0.0]).refusal(), Some(CROP_NO_AREA));
-        assert_eq!(of(&[1.0, 0.0, 0.0, 1.0, 0.0, 0.0, none, 0.0, 0.0]).refusal(), Some(CROP_NO_AREA));
-        assert_eq!(of(&[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, none, 0.0, 0.0]).refusal(), Some(BAD));
-        assert_eq!(of(&[0.0, 0.0, 0.0, 0.0, 0.0, none, 0.0, 0.0, 0.0]).refusal(), Some(BAD));
-        assert_eq!(of(&[1.0, 0.0, 0.0, -1.0, -1.0, 1.0, 1.0, 0.0, 0.0]).refusal(), None);
+        assert_eq!(of(&[1.0, 0.0, 0.0, 0.0, 1.0, none, none, 0.0, 0.0, 0.0]).refusal(), Some(CROP_NO_AREA));
+        assert_eq!(of(&[1.0, 0.0, 0.0, 1.0, 0.0, 0.0, none, 0.0, 0.0, 0.0]).refusal(), Some(CROP_NO_AREA));
+        assert_eq!(of(&[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, none, 0.0, 0.0, 0.0]).refusal(), Some(BAD));
+        assert_eq!(of(&[0.0, 0.0, 0.0, 0.0, 0.0, none, 0.0, 0.0, 0.0, 0.0]).refusal(), Some(BAD));
+        assert_eq!(of(&[1.0, 0.0, 0.0, -1.0, -1.0, 1.0, 1.0, 0.0, 0.0, 0.0]).refusal(), None);
 
         let px = [1u8, 2, 3, 4];
-        let plain = of(&[0.0, 0.0, 0.0, 0.0, 0.0, none, none, 0.0, 0.0]);
+        let plain = of(&[0.0, 0.0, 0.0, 0.0, 0.0, none, none, 0.0, 0.0, 0.0]);
         assert!(!plain.transforms());
-        assert_eq!(plain.fit(), None);
-        let same_size = of(&[0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0]);
-        assert_eq!(same_size.fit(), Some((1, 1)));
-        assert_eq!(same_size.transformed(&px, [1, 1]), Some((px.to_vec(), [1, 1], false)));
-        let flipped = of(&[0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0]);
-        assert_eq!(flipped.fit(), None);
-        assert_eq!(flipped.transformed(&px, [1, 1]), Some((px.to_vec(), [1, 1], true)));
+        let same_size = of(&[0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0]);
+        assert_eq!(same_size.transformed(&px, [1, 1]), Some((px.to_vec(), [1, 1])));
+        let flipped = of(&[0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0]);
+        assert_eq!(flipped.transformed(&px, [1, 1]), Some((px.to_vec(), [1, 1])));
         // (…a size too large to hold)
-        assert_eq!(of(&[0.0, 0.0, 0.0, 0.0, 0.0, 65536.0, 65536.0, 0.0, 0.0]).transformed(&px, [1, 1]), None);
+        assert_eq!(of(&[0.0, 0.0, 0.0, 0.0, 0.0, 65536.0, 65536.0, 0.0, 0.0, 0.0]).transformed(&px, [1, 1]), None);
     }
 
     // Smoothing off and axis-aligned: the pixels whose centres the rectangle holds, whichever way the CTM scales it.
