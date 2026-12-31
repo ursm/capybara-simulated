@@ -1537,11 +1537,7 @@ impl Animations {
     // start and end events there, or, `iterations`, the iteration it is in: what the page's event loop is to reach rather
     // than fast-forward past. None: nothing runs.
     pub(crate) fn next_frame_delay(&self, iterations: bool) -> Option<f64> {
-        // (…at once where events are queued for the next rendering update to send — a script's `cancel()` of the last
-        // animation running leaves no other frame to send them in: Web Animations "update animations and send events")
-        // …and where something is still to be told its handle: a promise settled, a finish to notify, of an animation
-        // whose end the timeline passed as something else moved it.
-        if !self.playback_events.is_empty() || !self.css_events.is_empty() || !self.signals.is_empty() {
+        if self.owes_a_frame() {
             return Some(0.0);
         }
         let mut best: Option<f64> = None;
@@ -1562,6 +1558,18 @@ impl Animations {
             }
         }
         best
+    }
+
+    // …at once where events are queued for the next rendering update to send — a script's `cancel()` of the last animation
+    // running leaves no other frame to send them in: Web Animations "update animations and send events" — and where
+    // something is still to be told its handle: a promise settled, a finish to notify, of an animation whose end the
+    // timeline passed as something else moved it.
+    fn owes_a_frame(&self) -> bool {
+        !self.playback_events.is_empty() || !self.css_events.is_empty() || !self.signals.is_empty()
+    }
+    // …and whether it is at `now` with none to ask for, no animation there to run.
+    pub(crate) fn idle_at(&self, now: f64) -> bool {
+        self.timeline_time == Some(now) && self.animations.is_empty() && !self.owes_a_frame()
     }
 
     // …the time of animation `id`, `a`, that it is to reach from `current`, whichever way it goes.

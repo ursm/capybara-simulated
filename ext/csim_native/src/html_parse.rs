@@ -67,15 +67,6 @@ fn ns_code(ns: &Namespace) -> i32 {
     }
 }
 
-fn namespace_of(code: i32) -> Namespace {
-    match code {
-        2 => html5ever::ns!(svg),
-        3 => html5ever::ns!(mathml),
-        0 => html5ever::ns!(),
-        _ => html5ever::ns!(html),
-    }
-}
-
 pub(crate) enum Operand {
     Int(i32),
     Str(String),
@@ -1338,7 +1329,12 @@ fn doc_parser(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 
 // A namespace as `ns_code` numbers it, as the arena names it.
 pub(crate) fn arena_namespace(code: i32) -> web_atoms::Namespace {
-    web_atoms::Namespace::from(&*namespace_of(code))
+    match code {
+        2 => web_atoms::ns!(svg),
+        3 => web_atoms::ns!(mathml),
+        0 => web_atoms::ns!(),
+        _ => web_atoms::ns!(html),
+    }
 }
 
 // …and an attribute's: the foreign attributes' namespaces too (xlink, xml, xmlns), as `ns_code` numbers them.

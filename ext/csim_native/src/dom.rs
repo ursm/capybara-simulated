@@ -1818,16 +1818,22 @@ impl std::ops::DerefMut for RealmArena {
 
 impl RealmArena {
     // The arena with realm `cid`'s state the one it holds (made afresh for a realm it has not seen).
+    #[inline]
     pub(crate) fn enter(&mut self, cid: i32) -> &mut RealmArena {
         if cid != self.cur {
-            let incoming = self.parked.remove(&cid).unwrap_or_default();
-            let left = std::mem::replace(&mut self.state, incoming);
-            if !self.dropped.contains(&self.cur) {
-                self.parked.insert(self.cur, left);
-            }
-            self.cur = cid;
+            self.change_realm(cid);
         }
         self
+    }
+    // (…out of line: nearly every op enters the realm there is, and a state is kilobytes to move)
+    #[inline(never)]
+    fn change_realm(&mut self, cid: i32) {
+        let incoming = self.parked.remove(&cid).unwrap_or_default();
+        let left = std::mem::replace(&mut self.state, incoming);
+        if !self.dropped.contains(&self.cur) {
+            self.parked.insert(self.cur, left);
+        }
+        self.cur = cid;
     }
     // The realms it has seen, and has not dropped.
     pub(crate) fn known_realms(&self) -> Vec<i32> {
@@ -2138,14 +2144,15 @@ impl RealmArena {
             held.stamp.set(epoch);
             held.image_boxes(self).filter_map(|image| self.get(image)).for_each(|image| image.stamp.set(epoch));
         }
-        let mut stack = vec![id];
-        while let Some(n) = stack.pop() {
+        // (…up through the parents, what else it is part of aside: most have a parent alone, and nothing to keep)
+        let (mut up, mut stack) = (Some(id), Vec::new());
+        while let Some(n) = up.take().or_else(|| stack.pop()) {
             let Some(node) = self.get(n) else { continue };
             if node.stamp.get() == epoch {
                 continue;
             }
             node.stamp.set(epoch);
-            stack.extend(node.parent);
+            up = node.parent;
             stack.extend(node.host);
             stack.extend(node.assigned_slot);
         }
