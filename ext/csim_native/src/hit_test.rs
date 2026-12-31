@@ -209,6 +209,8 @@ pub(crate) struct Painting<'a> {
     painted: FxHashMap<NodeId, Option<[f64; 4]>>,
     // …and whether a box takes no hit for how it is turned, for each way it is come to from below (`unseen`).
     unseen: RefCell<FxHashMap<(NodeId, bool, bool), bool>>,
+    // The runs of the layout's text, where a hit asks where that is drawn (text_geometry.rs `with_text`).
+    prior: Option<&'a crate::walk::Prior>,
 }
 
 // The effects that composite a subtree as ONE image before it meets the page: an opacity below 1, a blend mode, an
@@ -252,6 +254,7 @@ impl<'a> Painting<'a> {
             point: None,
             painted: FxHashMap::default(),
             unseen: RefCell::default(),
+            prior: None,
         }
     }
 
@@ -325,7 +328,12 @@ impl<'a> Painting<'a> {
             && !matches!(s.get_box().clone_position(), Position::Absolute | Position::Fixed)
     }
     fn inline_level(&self, id: NodeId, s: &ComputedValues) -> bool {
-        matches!(self.display(id, s).outside(), DisplayOutside::Inline)
+        match self.display(id, s).outside() {
+            DisplayOutside::Inline => true,
+            // (…a part of a table right in an inline box: its anonymous table is an inline-level one, CSS 2.1 §17.2.1)
+            DisplayOutside::InternalTable | DisplayOutside::TableCaption => crate::geometry::boxed_parent(self.arena, id).is_some_and(|up| self.style(up).is_some_and(|s| self.paints_box_inline(up, &s))),
+            _ => false,
+        }
     }
     // A non-atomic inline, which paints its own box in the inline phase of the context it sits in.
     fn paints_box_inline(&self, id: NodeId, s: &ComputedValues) -> bool {
@@ -793,7 +801,7 @@ impl<'a> Painting<'a> {
                 }
                 let layer = match self.arena.block_runs.get(&id) {
                     Some(runs) if pieces_at(self.arena, id, x, y).all(|piece| runs.contains(&piece)) => Layer::BlockRun(id),
-                    _ if self.paints_replaced(id) => Layer::Content(id),
+                    _ if self.paints_replaced(id) || self.shows_text_at(id, x, y) => Layer::Content(id),
                     _ => Layer::Box(id),
                 };
                 let key = self.key(layer);
@@ -854,6 +862,13 @@ impl<'a> Painting<'a> {
             out.push(root);
         }
         out
+    }
+    // Whether a text right in `id`, no inline box, is drawn at the viewport point: over the block backgrounds and the floats, as
+    // all inline content is, whatever box comes after it (Chrome and Firefox).
+    fn shows_text_at(&self, id: NodeId, x: f64, y: f64) -> bool {
+        let Some(node) = self.arena.get(id).filter(|_| !self.style(id).is_some_and(|s| self.paints_box_inline(id, &s))) else { return false };
+        let mut texts = crate::geometry::flat_children(self.arena, node).iter().copied().filter(|&c| self.arena.get(c).is_some_and(|c| c.kind == NodeKind::Text)).peekable();
+        texts.peek().is_some() && self.arena.with_text(self.prior, |g| texts.any(|text| self.arena.shows_at(g, text, x, y))).unwrap_or(false)
     }
     // The places in `preorder` of box `id` and what is under it.
     fn subtree(&self, id: NodeId) -> Option<std::ops::Range<usize>> {
@@ -1305,7 +1320,8 @@ pub(crate) fn painting_in<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask: im
             engine.timeline_to(arena, now);
             &*engine
         });
-        Some(on_deep_stack(|| ask(&mut Painting::new(arena, engine))))
+        let prior = d.walk_reuse.get(&cid).and_then(|r| r.last());
+        Some(on_deep_stack(|| ask(&mut Painting { prior, ..Painting::new(arena, engine) })))
     })
 }
 

@@ -46,6 +46,8 @@
 - **`background-clip: border-area`** draws a background in the borders' place, alone or with `text`, and `text-decoration: spelling-error`
   and `grammar-error` draw the browser's own marks.
 - A float is drawn over the block a link beside it is broken around, and takes the click there; and the link's own lines over both.
+- **A text takes the hit over a box that comes after its own block and overlaps it**, as it is drawn: `elementFromPoint()` and a click
+  land on it, as in Chrome and Firefox.
 
 ### Layout
 

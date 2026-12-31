@@ -184,6 +184,30 @@ RSpec.describe 'paint order' do
     end
   end
 
+  # …while a text in that block, inline content too, is over those lines, as a text is over any block that comes after its own.
+  it 'takes the hit on a text for the block it is in, over what is behind the text' do
+    line = 't' * 30
+    over = ['<h3 id="over">Title text</h3>', '<div id="over" style="display:flex">Title text</div>', '<div><p id="over">Title text</p></div>']
+    over.each do |block|
+      html = "<style>*{margin:0;font:20px/20px monospace}a>*{margin-top:-15px}</style><a id='link'>#{line}#{block}</a>"
+      expect([[60, 10], [300, 10]].map {|x, y| hit(html, x: x, y: y) }).to eq(%w[over link]), block
+    end
+    expect(hit("<div id='text' style='font:20px/20px monospace'>#{line}</div><div id='after' style='margin-top:-15px;height:20px'></div>", x: 60, y: 10)).to eq('text')
+    expect(hit("<div id='text' style='font:20px/20px monospace'>text</div><div id='after' style='margin-top:-15px;height:20px'></div>", x: 60, y: 10)).to eq('after')
+  end
+
+  # (…a part of a table right in an inline box no block: its anonymous table is an inline-level one)
+  it 'paints a cell over the inline box it is right in' do
+    [
+      '<b id="cell" style="display:table-cell;width:60px;height:20px"></b>',
+      '<b style="display:table-row"><b id="cell" style="display:table-cell;width:60px;height:20px"></b></b>',
+      '<b style="display:contents"><b id="cell" style="display:table-cell;width:60px;height:20px"></b></b>',
+      '<b style="display:table-cell;width:60px;height:20px"><i id="cell" style="display:block;height:20px"></i></b>'
+    ].each do |cell|
+      expect(hit("<a style='font:20px/20px monospace'>tt#{cell}tt</a>", x: 50, y: 10)).to eq('cell'), cell
+    end
+  end
+
   it 'paints a replaced element with the lines, over a float' do
     expect(hit(<<~HTML)).to eq('c')
       <canvas id="c" style="display:block;width:100px;height:100px"></canvas><div
