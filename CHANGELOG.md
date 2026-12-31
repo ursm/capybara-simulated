@@ -90,6 +90,8 @@
   it. A test finds, reads, clicks and fills in what is in one as before, but where a skipped section clips its contents
   (`overflow: hidden`), which are not visible until the page has scrolled there, as through Selenium.
 - `contain-intrinsic-size: auto …` remembers the size a box had, for `content-visibility: hidden` too.
+- What reaches out of a `contain: layout` box no longer makes the box round it scroll.
+- A scroll snap container snaps again each time a transform moves what it is snapped to.
 
 ### Styles
 

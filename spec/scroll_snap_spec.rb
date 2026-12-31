@@ -321,4 +321,16 @@ RSpec.describe 'scroll snapping' do
       expect(session.evaluate_script('box.scrollTop')).to eq(50)
     end
   end
+
+  # (…each change of it, not the first alone: Chrome 159, Firefox 162)
+  it 'follows the box it snapped to as its transform changes, and changes again' do
+    slide   = '<div style="height:100px;scroll-snap-align:start"></div>'
+    session = page_of(%(<div class=s style="scroll-snap-type:y mandatory">#{slide * 4}<div style="height:500px"></div></div>))
+    tops    = ['', 'translateY(20px)', 'translateY(50px)', 'translateY(-10px)', 'none'].map {|transform|
+      session.execute_script("const s = document.querySelector('.s'); #{transform.empty? ? 's.scrollTop = 100' : "s.children[1].style.transform = '#{transform}'"}")
+      session.driver.browser.advance_virtual_clock_ms(100)
+      session.evaluate_script("document.querySelector('.s').scrollTop")
+    }
+    expect(tops).to eq([100, 120, 150, 90, 100])
+  end
 end

@@ -28,6 +28,9 @@ pub(crate) struct ScrollSnaps {
     // The area each container came to rest at in each axis, by its last scroll or layout: none where it snapped to nothing,
     // though one be aligned there as near as it can be — a proximity container scrolled past its end (Chrome and Firefox).
     resting: RefCell<FxHashMap<NodeId, Resting>>,
+    // …and each container as that layout settled it, which the next is told from: the transforms of its areas are the styles'
+    // by then, not those it was laid out under.
+    settled: Vec<(NodeId, Container)>,
 }
 impl ScrollSnaps {
     // …for the next layout to note its own in.
@@ -388,30 +391,35 @@ pub(crate) struct Rest {
     at: [f64; 2],
     areas: Resting,
 }
-pub(crate) fn rests(arena: &RealmArena) -> Vec<Rest> {
+pub(crate) fn rests(arena: &mut RealmArena) -> Vec<Rest> {
+    let settled = std::mem::take(&mut arena.scroll_snaps.settled);
     let at_rest = |(of, was): (NodeId, Container)| {
         let at = arena.get(of)?.scroll;
         let areas = was.rested_at(arena, at, *arena.scroll_snaps.resting.borrow().get(&of)?);
         Some(Rest { of, at, areas, was })
     };
-    Container::all(arena).into_iter().filter_map(at_rest).collect()
+    settled.into_iter().filter_map(at_rest).collect()
 }
 // …and after it, the offset each moves to: where that area is aligned now — or, where it is gone or there was none, where a
 // scroll to where the container is would end, content first laid out among it. One the layout left as it was stays, at a
 // place a proximity container does not snap from as well. One nobody sees waits (skipped_scrollers.rs),
 // and one that `waited` since the last layout starts over.
-pub(crate) fn resnap(arena: &RealmArena, rested: &[Rest], waited: &Waiting) -> Vec<(NodeId, [f64; 2])> {
-    let moved = |(p, c): (NodeId, Container)| {
+pub(crate) fn resnap(arena: &mut RealmArena, rested: &[Rest], waited: &Waiting) -> Vec<(NodeId, [f64; 2])> {
+    let settled = Container::all(arena);
+    let moved = |(p, c): &(NodeId, Container)| {
+        let p = *p;
         if arena.waiting_scrollers.holds(p) {
             return None;
         }
         let rest = rested.iter().find(|r| r.of == p).filter(|_| !waited.holds(p));
-        if rest.is_some_and(|r| arena.get(p).is_some_and(|n| r.at == n.scroll) && r.was == c) {
+        if rest.is_some_and(|r| arena.get(p).is_some_and(|n| r.at == n.scroll) && r.was == *c) {
             return None;
         }
-        brought_back(arena, p, &c, rest.map(|r| r.areas))
+        brought_back(arena, p, c, rest.map(|r| r.areas))
     };
-    Container::all(arena).into_iter().filter_map(moved).collect()
+    let moves = settled.iter().filter_map(moved).collect();
+    arena.scroll_snaps.settled = settled;
+    moves
 }
 // …and those of `ready`, which waited, as the layout stands.
 pub(crate) fn snap_waiting(arena: &RealmArena, ready: &[NodeId]) -> Vec<(NodeId, [f64; 2])> {

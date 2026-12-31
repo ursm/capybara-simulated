@@ -7225,14 +7225,21 @@ impl<'a> Walk<'a> {
 
     // Is the box under LAYOUT CONTAINMENT, whose baseline is as if it had none (CSS Contain 2 §3.3)? Declared, or turned
     // on by a `content-visibility` other than `visible` (§4) — on any box but a non-replaced inline one and a table's
-    // internal ones.
+    // internal ones, its cells aside where it is declared (`content-visibility` applies where size containment can).
     fn takes_layout_containment(&self, id: NodeId, style: &ComputedValues) -> bool {
         use style::computed_values::content_visibility::T as ContentVisibility;
         use style::values::computed::Contain;
         let b = style.get_box();
-        let asked = b.contain.contains(Contain::LAYOUT) || b.content_visibility != ContentVisibility::Visible;
+        let declared = b.contain.contains(Contain::LAYOUT);
+        if !declared && b.content_visibility == ContentVisibility::Visible {
+            return false;
+        }
         let d = self.laid_display(id, b);
-        asked && (matches!(d.inside(), DisplayInside::Table) || crate::geometry::takes_size_containment(self.arena, id, &d))
+        match d.inside() {
+            DisplayInside::Table => true,
+            DisplayInside::TableCell => declared,
+            _ => crate::geometry::takes_size_containment(self.arena, id, &d)
+        }
     }
 
     // Does the element establish a block formatting context? Asked of a block-level

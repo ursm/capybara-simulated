@@ -1880,8 +1880,9 @@ pub(crate) struct Box {
     // walk read them (walk.rs `Traits`); 0 where the pass that built it set none.
     pub(crate) position: u8,
     pub(crate) traits: u8,
-    // …and how it clips its content (`Input::clip`).
+    // …and how it clips its content (`Input::clip`), and whether it is under layout containment (`Input::contained`).
     pub(crate) clip: u8,
+    pub(crate) contained: bool,
     // The rectangle its LINES' content covers, `[left, top, right, bottom]` from its border box's origin — what of it
     // overflows the box is scrollable overflow (geometry.rs `extent`) — or, of a scroll container of blocks, a line at its
     // start as far down as its flow comes: past each box in it, by the margin collapsed after it; none for any other box.
@@ -1923,7 +1924,7 @@ impl Box {
     }
     // A box as a pass starts it for record `n`: nowhere yet, clipping as the record says.
     fn of(n: &Input) -> Box {
-        Box { clip: n.clip, ..Box::at(n.nid, [0.0; 4]) }
+        Box { clip: n.clip, contained: n.contained, ..Box::at(n.nid, [0.0; 4]) }
     }
     // An orthogonal flow root's box, laid out in its own frame, as its parent has it: the other way round.
     fn turn(&mut self) {
@@ -1934,7 +1935,7 @@ impl Box {
     }
     // …and the box of node `nid` at `[x, y, w, h]`, and nothing else about it.
     pub(crate) fn at(nid: f64, [x, y, w, h]: [f64; 4]) -> Box {
-        Box { nid, x, y, w, h, first_baseline: None, last_baseline: None, inline_block_baseline: None, orthogonal_baselines: [None; 2], natural_h: None, clamped_h: false, run_end: RunEnd::Held, cb_w: None, used_margins: None, rel: [0.0; 2], edges: None, out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, traits: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, hidden: false, area: None, static_at: [0.0; 4], line: 0, on_first_line: false, legend: false, legend_spill: 0.0, taken_out: [0.0; 2] }
+        Box { nid, x, y, w, h, first_baseline: None, last_baseline: None, inline_block_baseline: None, orthogonal_baselines: [None; 2], natural_h: None, clamped_h: false, run_end: RunEnd::Held, cb_w: None, used_margins: None, rel: [0.0; 2], edges: None, out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, traits: 0, clip: 0, contained: false, line_rect: None, clamp_point: None, suppressed: false, hidden: false, area: None, static_at: [0.0; 4], line: 0, on_first_line: false, legend: false, legend_spill: 0.0, taken_out: [0.0; 2] }
     }
 }
 // A box's style declares a transform, or its element is drawn under one of its own (a `<foreignObject>`); it has no margin
@@ -13391,17 +13392,17 @@ fn cell_shift(k: &Input, slack: f64) -> f64 {
 }
 // The baseline table cell `k`, laid out as `b`, shares with its row where it is `baseline`-aligned, in its border box: its
 // first line's or in-flow row's, else — "the bottom of content edge of the cell box" (CSS 2.1 §17.5.3) — where its content
-// ends, its declared height aside. None where it has nothing in it, no `child` in flow nor inline box (Chrome counts an
-// out-of-flow box as something in it), or is of the other axis than its row (Chrome; Firefox moves the row's baseline for
-// one, though not the cell itself), nor where its content ends in another column than it starts in: what the row shares is
-// where its first fragment's lines are (CSS Tables 3 says nothing of it; Chrome aligns nothing in a row a break is in,
-// Firefox everything).
+// ends, its declared height aside, as under layout containment, which leaves it no line of its own to share. None where it
+// has nothing in it, no `child` in flow nor inline box (Chrome counts an out-of-flow box as something in it), or is of the
+// other axis than its row (Chrome; Firefox moves the row's baseline for one, though not the cell itself), nor where its
+// content ends in another column than it starts in: what the row shares is where its first fragment's lines are (CSS Tables
+// 3 says nothing of it; Chrome aligns nothing in a row a break is in, Firefox everything).
 fn cell_baseline(k: &Input, b: &Box, child: bool) -> Option<f64> {
     if k.cell_valign != 0 || k.orthogonal {
         return None;
     }
     let end = || b.natural_h.unwrap_or(b.h) - k.pb - k.bb;
-    b.first_baseline.or_else(|| (child || k.run_count > 0).then(end).filter(|&end| end <= column_bound()))
+    b.first_baseline.filter(|_| !k.contained).or_else(|| (child || k.run_count > 0).then(end).filter(|&end| end <= column_bound()))
 }
 // What the `items` of a flex container's line, or of a grid's row, make its baseline, its first or its `last`, in its
 // coordinates: the one those `aligned` by such a baseline share, else by the other one, else item `end`'s — the first or
