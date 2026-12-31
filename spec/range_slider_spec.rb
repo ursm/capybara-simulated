@@ -114,6 +114,10 @@ RSpec.describe 'A range slid by the pointer', :engine_global do
     expect(thumb.('appearance:none;width:20px;height:40px', 10, 60, style: upright)).to eq('change 25')
     # (…Firefox takes its size whatever its `appearance`)
     expect(thumb.('width:40px;height:20px')).to eq('change 28')
+    expect(thumb.('appearance:none;width:max-content;padding:0 20px;height:20px')).to eq('change 25')
+    # (…as it is before the press makes the range `:active`)
+    active = '<style>#range::-webkit-slider-thumb{appearance:none;width:40px}#range:active::-webkit-slider-thumb{width:80px}</style>'
+    expect(value_at(60, attributes: 'value=90', style: 'appearance:none', beside: active)).to eq('change 25')
     # (…one with no width of its own takes the whole of the track, and so the press)
     expect(thumb.('appearance:none;height:20px')).to eq('')
   end
@@ -124,6 +128,8 @@ RSpec.describe 'A range slid by the pointer', :engine_global do
     set = ->(value) { @session.evaluate_script("(range.max = '1e21', range.step = 'any', range.valueAsNumber = #{value}, range.value)") }
     numbers = {'1 / 3' => '0.333333333333333', '0.1 + 0.2' => '0.3', '1e-7' => '1e-7', '1234567890123456' => '1234567890123456', '1e18' => '1e+18'}
     expect(numbers.keys.to_h {|number| [number, set.(number)] }).to eq(numbers)
+    # (…on the grid of its step too)
+    expect(@session.evaluate_script("(range.step = 1, range.valueAsNumber = 1234567890123456, range.value)")).to eq('1234567890123456')
   end
 
   # (…what is told of its value, and where Firefox's click goes, are the engines' own)

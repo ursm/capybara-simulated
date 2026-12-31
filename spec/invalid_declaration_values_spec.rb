@@ -74,6 +74,23 @@ RSpec.describe 'invalid declaration values' do
       .to eq([false, false, true])
   end
 
+  # (…a list of selectors with an invalid one in it is no rule: Selectors 4 §4.1)
+  it "keeps a rule for a part of a control in a state, a part it has no name for too" do
+    app = lambda {|_env| [200, {'content-type' => 'text/html'}, [<<~HTML]] }
+      <!DOCTYPE html><style>
+        p, input::-webkit-slider-thumb:hover, input::-webkit-slider-runnable-track:active { color: rgb(1, 2, 3) }
+        p, ::-webkit-scrollbar-thumb:hover, ::-webkit-inner-spin-button:focus { width: 50px }
+        p, ::file-selector-button:not(:hover), ::details-content:hover { height: 60px }
+        p, ::before:hover { height: 70px }
+      </style><p>
+    HTML
+    s = simulated_session(app)
+    s.visit '/'
+    expect(s.evaluate_script("['color', 'width', 'height'].map((name) => getComputedStyle(document.querySelector('p'))[name])")).to eq(
+      ['rgb(1, 2, 3)', '50px', '60px']
+    )
+  end
+
   it 'keeps a shipped value mdn has no entry for yet' do
     # Customizable Select's `appearance: base-select` is shipped and absent from mdn's grammar data,
     # so the keyword table alone would drop it.

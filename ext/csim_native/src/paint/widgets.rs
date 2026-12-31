@@ -157,15 +157,10 @@ pub(crate) fn part_at(arena: &RealmArena, el: NodeId, (x, y): (f64, f64)) -> Opt
     Some(ControlPart::Field(at.filter(|_| x >= left && (top..bottom).contains(&y))))
 }
 // The value the range `el` is slid to by the pointer at the viewport point `point`, as it is laid out: the one that has the
-// middle of its thumb there — but for a press (`press`) on the thumb, which leaves it where it is (Chrome 159; Firefox 162
+// middle of its `thumb`, so long along it, there — but for a press (`press`) on the thumb, which leaves it where it is (Chrome 159; Firefox 162
 // brings its middle to the press, and leaves the padding out of account: HTML says neither, 2026-12-31).
-pub(crate) fn slid_to(arena: &RealmArena, engine: Option<&StyleEngine>, el: NodeId, point: [f64; 2], press: bool) -> Option<String> {
-    let n = arena.get(el)?;
-    let s = crate::geometry::box_style(arena, el)?;
-    let ([left, top, w, h], e) = (crate::geometry::laid_out_box(arena, el)?, crate::geometry::edges(arena, el)?);
-    let [over, right, under, before] = std::array::from_fn(|k| e[k] + e[k + 4]);
-    let along = Along::of(&s, [left + before, top + over, w - before - right, h - over - under]);
-    let thumb = engine.and_then(|engine| thumb_length(arena, engine, el, &along)).unwrap_or(THUMB * f64::from(s.effective_zoom.value()));
+pub(crate) fn slid_to(arena: &RealmArena, el: NodeId, point: [f64; 2], thumb: f64, press: bool) -> Option<String> {
+    let (n, along) = (arena.get(el)?, Along::range(arena, el)?);
     let (attrs, room) = (Attrs::of(n), along.length() - thumb);
     let to = along.at(crate::geometry::untransformed(arena, el, point)?) - thumb / 2.0;
     if press {
@@ -176,8 +171,15 @@ pub(crate) fn slid_to(arena: &RealmArena, engine: Option<&StyleEngine>, el: Node
     }
     Some(crate::input_value::range_value_at(if room > 0.0 { to / room } else { 0.0 }, &attrs))
 }
+// How long along it the thumb of the range `el` is.
+pub(crate) fn thumb_of(arena: &RealmArena, engine: Option<&StyleEngine>, el: NodeId) -> Option<f64> {
+    let (s, along) = (crate::geometry::box_style(arena, el)?, Along::range(arena, el)?);
+    let drawn = engine.and_then(|engine| thumb_length(arena, engine, el, &along));
+    Some(drawn.unwrap_or(THUMB * f64::from(s.effective_zoom.value())))
+}
 // How long along its range the thumb is that the page draws itself, its `::-webkit-slider-thumb` of `appearance: none`: as
-// long as its declarations have its border box, or as the range where they have it no size — None for the native one, which
+// long as its declarations have its border box, as the range where they have it no size, or as its edges alone where that is
+// to be its content's, of which it has none — None for the native one, which
 // is of its own size whatever they say (Chrome).
 fn thumb_length(arena: &RealmArena, engine: &StyleEngine, el: NodeId, along: &Along) -> Option<f64> {
     let s = engine.thumb_style(arena, el).filter(|s| s.get_box().clone_appearance() == Appearance::None)?;
@@ -190,7 +192,11 @@ fn thumb_length(arena: &RealmArena, engine: &StyleEngine, el: NodeId, along: &Al
     };
     let edges: f64 = sides.iter().map(|(padding, border)| resolved(&padding.0) + border).sum();
     let declared = |lp: &LengthPercentage| if pos.box_sizing == BoxSizing::BorderBox { resolved(lp).max(edges) } else { resolved(lp) + edges };
-    let sized = |size: &Size| if let Size::LengthPercentage(lp) = size { Some(declared(&lp.0)) } else { None };
+    let sized = |size: &Size| match size {
+        Size::LengthPercentage(lp) => Some(declared(&lp.0)),
+        Size::MinContent | Size::MaxContent | Size::FitContent => Some(edges),
+        _ => None,
+    };
     let most = if let MaxSize::LengthPercentage(lp) = max { declared(&lp.0) } else { f64::INFINITY };
     Some(sized(size).unwrap_or(room).min(most).max(sized(min).unwrap_or(edges)))
 }
@@ -222,6 +228,12 @@ struct Along {
 impl Along {
     fn of(s: &ComputedValues, rect: [f64; 4]) -> Along {
         Along { rect, vertical: s.writing_mode.is_vertical(), reversed: !s.writing_mode.is_bidi_ltr() }
+    }
+    // …the one the range `el` is, along its content box as it is laid out.
+    fn range(arena: &RealmArena, el: NodeId) -> Option<Along> {
+        let ([left, top, w, h], e) = (crate::geometry::laid_out_box(arena, el)?, crate::geometry::edges(arena, el)?);
+        let [over, right, under, before] = std::array::from_fn(|k| e[k] + e[k + 4]);
+        Some(Along::of(&*crate::geometry::box_style(arena, el)?, [left + before, top + over, w - before - right, h - over - under]))
     }
     // How far along it a point is.
     fn at(&self, [x, y]: [f64; 2]) -> f64 {

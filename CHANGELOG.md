@@ -182,7 +182,9 @@
   the thumb along, with an `input` for each value and a `change` at the release. A click on the thumb leaves it where it is. A thumb the
   page draws (`::-webkit-slider-thumb` of `appearance: none`) is as wide as its style has it.
 - A range's value has no more than 15 digits, unless it is a whole number, and an exponent from 1e18: `0.333333333333333`, `5e+20`.
-- An input a listener of the press has made another control of, by its `type`, is not clicked.
+- An input a listener of the press has made another control of, by its `type`, is not clicked, nor is what it is in.
+- A rule for a control's part in a state (`::-webkit-slider-thumb:hover`, `::file-selector-button:hover`) no longer takes the other
+  selectors of its list with it, and `::details-content:hover` matches.
 - **Enter in a field fires its `change`** where it submits no form too: in no form at all, or in one with several fields and no button.
   Whether it submits, and by which button, is what the `change` listeners leave: a button one of them enables is clicked.
 - Enter with Control, Alt or Meta held submits as Enter alone does, and clicks the button in focus.

@@ -49,6 +49,13 @@ RSpec.describe '::details-content' do
     end
   end
 
+  it 'is in the states of what is in it' do
+    s = visited('<details open><summary>s</summary><div>xx</div></details>', '::details-content:hover { color: red }')
+    expect(s.evaluate_script('content().color')).to eq('rgb(0, 0, 0)')
+    s.find('div').hover
+    expect(s.evaluate_script('content().color')).to eq('rgb(255, 0, 0)')
+  end
+
   it 'hands its content what inherits, and takes a pseudo-element of its own' do
     css = '::details-content { color: red; font-size: 20px } ::details-content::before { content: "x"; display: block }'
     s = visited('<details open><summary>s</summary><div>xx</div></details>', css)

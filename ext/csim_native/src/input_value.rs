@@ -338,10 +338,16 @@ fn range_value(v: &str, a: &Attrs<'_>) -> f64 {
     if snapped > max {
         snapped -= step;
     }
-    // (…to 15 digits of the greatest number it is made of: 7 less 66 steps of 0.1 is 0.4)
+    // (…to 15 digits of the greatest number it is made of, 7 less 66 steps of 0.1 being 0.4, where it has any past the point)
     let magnitude = |x: f64| x.abs().log10().floor();
     let lost = if snapped == 0.0 { 0.0 } else { (magnitude(base).max(magnitude(step)) - magnitude(snapped)).max(0.0) };
-    if lost < 15.0 { to_precision(snapped, 15 - lost as usize) } else { 0.0 }
+    if lost >= 15.0 {
+        0.0
+    } else if lost == 0.0 && snapped.fract() == 0.0 {
+        snapped
+    } else {
+        to_precision(snapped, 15 - lost as usize)
+    }
 }
 
 // How far along it a range has the value `v`: 0 at its minimum, 1 at its maximum — None for one it cannot have.

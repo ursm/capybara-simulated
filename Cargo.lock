@@ -2324,7 +2324,7 @@ dependencies = [
 [[package]]
 name = "selectors"
 version = "0.40.0"
-source = "git+https://github.com/ursm/stylo?rev=061bccee6a6a6ccf76102f50a3327d66e8c4a233#061bccee6a6a6ccf76102f50a3327d66e8c4a233"
+source = "git+https://github.com/ursm/stylo?rev=4688eaf511fea1532e60c1d76d02d6a548b763f1#4688eaf511fea1532e60c1d76d02d6a548b763f1"
 dependencies = [
  "bitflags",
  "cssparser",
@@ -2419,7 +2419,7 @@ dependencies = [
 [[package]]
 name = "servo_arc"
 version = "0.4.3"
-source = "git+https://github.com/ursm/stylo?rev=061bccee6a6a6ccf76102f50a3327d66e8c4a233#061bccee6a6a6ccf76102f50a3327d66e8c4a233"
+source = "git+https://github.com/ursm/stylo?rev=4688eaf511fea1532e60c1d76d02d6a548b763f1#4688eaf511fea1532e60c1d76d02d6a548b763f1"
 dependencies = [
  "serde",
  "stable_deref_trait",
@@ -2665,7 +2665,7 @@ dependencies = [
 [[package]]
 name = "stylo"
 version = "0.21.0"
-source = "git+https://github.com/ursm/stylo?rev=061bccee6a6a6ccf76102f50a3327d66e8c4a233#061bccee6a6a6ccf76102f50a3327d66e8c4a233"
+source = "git+https://github.com/ursm/stylo?rev=4688eaf511fea1532e60c1d76d02d6a548b763f1#4688eaf511fea1532e60c1d76d02d6a548b763f1"
 dependencies = [
  "app_units",
  "arrayvec",
@@ -2721,7 +2721,7 @@ dependencies = [
 [[package]]
 name = "stylo_atoms"
 version = "0.21.0"
-source = "git+https://github.com/ursm/stylo?rev=061bccee6a6a6ccf76102f50a3327d66e8c4a233#061bccee6a6a6ccf76102f50a3327d66e8c4a233"
+source = "git+https://github.com/ursm/stylo?rev=4688eaf511fea1532e60c1d76d02d6a548b763f1#4688eaf511fea1532e60c1d76d02d6a548b763f1"
 dependencies = [
  "string_cache 0.9.0",
  "string_cache_codegen 0.6.1",
@@ -2730,7 +2730,7 @@ dependencies = [
 [[package]]
 name = "stylo_derive"
 version = "0.21.0"
-source = "git+https://github.com/ursm/stylo?rev=061bccee6a6a6ccf76102f50a3327d66e8c4a233#061bccee6a6a6ccf76102f50a3327d66e8c4a233"
+source = "git+https://github.com/ursm/stylo?rev=4688eaf511fea1532e60c1d76d02d6a548b763f1#4688eaf511fea1532e60c1d76d02d6a548b763f1"
 dependencies = [
  "darling",
  "proc-macro2",
@@ -2742,7 +2742,7 @@ dependencies = [
 [[package]]
 name = "stylo_dom"
 version = "0.21.0"
-source = "git+https://github.com/ursm/stylo?rev=061bccee6a6a6ccf76102f50a3327d66e8c4a233#061bccee6a6a6ccf76102f50a3327d66e8c4a233"
+source = "git+https://github.com/ursm/stylo?rev=4688eaf511fea1532e60c1d76d02d6a548b763f1#4688eaf511fea1532e60c1d76d02d6a548b763f1"
 dependencies = [
  "bitflags",
  "stylo_malloc_size_of",
@@ -2751,7 +2751,7 @@ dependencies = [
 [[package]]
 name = "stylo_malloc_size_of"
 version = "0.21.0"
-source = "git+https://github.com/ursm/stylo?rev=061bccee6a6a6ccf76102f50a3327d66e8c4a233#061bccee6a6a6ccf76102f50a3327d66e8c4a233"
+source = "git+https://github.com/ursm/stylo?rev=4688eaf511fea1532e60c1d76d02d6a548b763f1#4688eaf511fea1532e60c1d76d02d6a548b763f1"
 dependencies = [
  "app_units",
  "cssparser",
@@ -2768,7 +2768,7 @@ dependencies = [
 [[package]]
 name = "stylo_static_prefs"
 version = "0.21.0"
-source = "git+https://github.com/ursm/stylo?rev=061bccee6a6a6ccf76102f50a3327d66e8c4a233#061bccee6a6a6ccf76102f50a3327d66e8c4a233"
+source = "git+https://github.com/ursm/stylo?rev=4688eaf511fea1532e60c1d76d02d6a548b763f1#4688eaf511fea1532e60c1d76d02d6a548b763f1"
 dependencies = [
  "toml",
 ]
@@ -2776,7 +2776,7 @@ dependencies = [
 [[package]]
 name = "stylo_traits"
 version = "0.21.0"
-source = "git+https://github.com/ursm/stylo?rev=061bccee6a6a6ccf76102f50a3327d66e8c4a233#061bccee6a6a6ccf76102f50a3327d66e8c4a233"
+source = "git+https://github.com/ursm/stylo?rev=4688eaf511fea1532e60c1d76d02d6a548b763f1#4688eaf511fea1532e60c1d76d02d6a548b763f1"
 dependencies = [
  "app_units",
  "bitflags",
@@ -2955,7 +2955,7 @@ checksum = "c7c4ceeeca15c8384bbc3e011dbd8fccb7f068a440b752b7d9b32ceb0ca0e2e8"
 [[package]]
 name = "to_shmem"
 version = "0.5.0"
-source = "git+https://github.com/ursm/stylo?rev=061bccee6a6a6ccf76102f50a3327d66e8c4a233#061bccee6a6a6ccf76102f50a3327d66e8c4a233"
+source = "git+https://github.com/ursm/stylo?rev=4688eaf511fea1532e60c1d76d02d6a548b763f1#4688eaf511fea1532e60c1d76d02d6a548b763f1"
 dependencies = [
  "cssparser",
  "servo_arc",
@@ -2968,7 +2968,7 @@ dependencies = [
 [[package]]
 name = "to_shmem_derive"
 version = "0.1.0"
-source = "git+https://github.com/ursm/stylo?rev=061bccee6a6a6ccf76102f50a3327d66e8c4a233#061bccee6a6a6ccf76102f50a3327d66e8c4a233"
+source = "git+https://github.com/ursm/stylo?rev=4688eaf511fea1532e60c1d76d02d6a548b763f1#4688eaf511fea1532e60c1d76d02d6a548b763f1"
 dependencies = [
  "darling",
  "proc-macro2",

@@ -10,7 +10,7 @@ use std::f64::consts::{FRAC_PI_2, PI};
 use crate::dom::{NodeData, NodeId, NodeKind, RealmArena, STATE_ACTIVE, STATE_HOVERED};
 use crate::drag_and_drop::{inside, Drag, DraggedSelection, DropPlace};
 use crate::input_value::ValueKey;
-use crate::paint::{part_at, slid_to, ControlPart};
+use crate::paint::{part_at, slid_to, thumb_of, ControlPart};
 use crate::temporal_fields::is_temporal;
 use crate::text_selection::Direction;
 
@@ -204,8 +204,10 @@ pub(crate) struct MousePointer {
     on_selection: Option<PressedSelection>,
     // …the number field its spinner stepped, whose change the release commits.
     spun: Option<NodeId>,
-    // …the range whose thumb the press holds, until its release.
+    // …the range whose thumb the press holds, until its release,
     sliding: Option<Sliding>,
+    // …that thumb as long as it was before the press made it `:active` (`Step::Grip`).
+    grip: Option<f64>,
     // …and what the press is on in a control besides its text, taken before the page hears of it.
     on_part: Option<(NodeId, ControlPart)>,
     pressed_at: u32,
@@ -358,6 +360,8 @@ enum Step {
     // …a press on a range (`true`) or a move of it, which slides its thumb there, and its `change` at the release, of a
     // value that is another than before the press (Chrome, Firefox).
     Slide(NodeId, bool),
+    // …a press's look at the thumb of the range pressed, ahead of its `:active` (Chrome, Firefox).
+    Grip(NodeId),
     CommitSlide(NodeId),
     ControlCaret(NodeId, u32, (u32, u32)),
     ControlSelected(NodeId, bool),
@@ -858,6 +862,10 @@ impl MousePointer {
             self.press_path.extend(std::iter::successors(Some(target), |&n| crate::geometry::flat_parent(arena, n)).filter(|&n| arena.get(n).is_some_and(NodeData::is_page_element)));
         }
         self.buttons |= button_bit(self.button);
+        self.grip = None;
+        if self.button == 0 && is_range(arena, target) {
+            self.steps.push_back(Step::Grip(target));
+        }
         self.steps.push_back(Step::Active(Some(target)));
         if is_text_control(arena, target) || arena.get(target).is_some_and(|n| n.is_html_named("input") && is_temporal(n.input_type())) {
             self.steps.push_back(Step::Control(target, false));
@@ -1245,11 +1253,12 @@ impl MousePointer {
             self.pressed = Some(over);
         }
     }
-    // Whether a listener has made another control of the pressed input `id`, by its `type`, whose click is none: what was pressed
-    // of it is gone (Chrome, Firefox) — but of a field that became another field, or a range no field, where the two part.
-    fn remade(&self, arena: &RealmArena, id: NodeId) -> bool {
-        let Some(was) = self.pressed_kind.filter(|&(pressed, _)| pressed == id).map(|(_, was)| was) else { return false };
-        let is = InputKind::of(arena, id);
+    // Whether a listener has made another control of the pressed input, by its `type`, and the press has no click, on what is
+    // around it neither: what was pressed is gone (Chrome, Firefox) — but of a field that became another field, or a range no
+    // field, where the two part.
+    fn remade(&self, arena: &RealmArena) -> bool {
+        let Some((pressed, was)) = self.pressed_kind else { return false };
+        let is = InputKind::of(arena, pressed);
         is != Some(was) && (was != InputKind::Range || is == Some(InputKind::Field))
     }
     fn fires(&self, arena: &RealmArena, f: &Fire) -> bool {
@@ -1259,7 +1268,7 @@ impl MousePointer {
             When::Compat => !self.prevented,
             When::Press => !self.prevented && !arena.click_withheld(f.target),
             When::CompatRelease => !self.release_prevented && !arena.click_withheld(f.target),
-            When::Click => arena.is_connected(f.target) && !arena.click_withheld(f.target) && !self.remade(arena, f.target),
+            When::Click => arena.is_connected(f.target) && !arena.click_withheld(f.target) && !self.remade(arena),
         }
     }
 }
@@ -1392,6 +1401,7 @@ fn step_value<'s>(scope: &mut v8::PinScope<'s, '_>, step: Step, number: u32) -> 
         | Step::ReleaseOption(_)
         | Step::ClosePicker(_)
         | Step::ControlCaret(..)
+        | Step::Grip(_)
         | Step::Slide(..)
         | Step::NotifyPicked(None) => unreachable!("taken by the engine, or made with its drag"),
     };
@@ -1521,6 +1531,14 @@ fn slides(arena: &RealmArena, id: NodeId) -> bool {
 fn range_value(arena: &RealmArena, id: NodeId) -> String {
     arena.get(id).map_or_else(String::new, |n| arena.sanitized_value(n, "range"))
 }
+// The thumb of the range `control` measured as it is pressed (`Step::Grip`).
+fn grip_step(scope: &mut v8::PinScope<'_, '_>, control: NodeId) {
+    let cid = crate::dom::dom(scope).mouse.cid;
+    if crate::walk_ops::lay_out(scope, cid).is_ok() {
+        let d = crate::dom::dom(scope);
+        d.mouse.grip = d.arena.enter_known(cid).and_then(|arena| thumb_of(arena, d.styles.get(&cid), control));
+    }
+}
 // The value the pointer slides the range `control` to (`Step::Slide`), the page laid out as it stands: none where it is what
 // it has. A press takes hold of its thumb; one a listener disabled, or made another control of, is let go of (Chrome).
 fn slide_step(scope: &mut v8::PinScope<'_, '_>, control: NodeId, press: bool) -> Option<String> {
@@ -1533,7 +1551,8 @@ fn slide_step(scope: &mut v8::PinScope<'_, '_>, control: NodeId, press: bool) ->
         return None;
     }
     let (now, active) = (range_value(arena, control), arena.active == Some(control));
-    let to = slid_to(arena, d.styles.get(&cid), control, [d.mouse.point.0, d.mouse.point.1], press).filter(|to| *to != now);
+    let thumb = d.mouse.grip.filter(|_| press).or_else(|| thumb_of(arena, d.styles.get(&cid), control))?;
+    let to = slid_to(arena, control, [d.mouse.point.0, d.mouse.point.1], thumb, press).filter(|to| *to != now);
     if press {
         d.mouse.sliding = Some(Sliding { control, before: now, moved: false, active });
     }
@@ -1628,6 +1647,10 @@ fn answer_next(scope: &mut v8::PinScope<'_, '_>, mut rv: v8::ReturnValue<'_, v8:
             let select = crate::dom::node_value(scope, Some(select));
             let changed = crate::dom::nodes_value(scope, cid, &changed);
             rv.set(v8::Array::new_with_elements(scope, &[kind, select, changed]).into());
+        }
+        Some(Step::Grip(control)) => {
+            grip_step(scope, control);
+            answer_next(scope, rv);
         }
         Some(Step::Slide(control, press)) => {
             let Some(value) = slide_step(scope, control, press) else { return answer_next(scope, rv) };
