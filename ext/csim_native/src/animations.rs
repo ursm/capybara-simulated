@@ -505,6 +505,9 @@ pub(crate) struct Animations {
     // The elements whose animations' properties changed — an effect came or went, or its keyframes changed — since a
     // flush last took them (`take_retargeted`) to look again at what they set (`StyleEngine::reconcile_animated`).
     retargeted: Vec<NodeId>,
+    // The CSS animations and transitions of elements in contents the page skips, which stop where they are until those are shown
+    // (`StyleEngine::stop_skipped`).
+    pub(crate) stopped: rustc_hash::FxHashSet<AnimationId>,
     // The CSS animations each target owns, which style asks about every restyle.
     pub(crate) css_by_owner: ByTarget<AnimationId>,
     // Style change events that started transitions, counted: a transition's place among its owner's.
@@ -1413,7 +1416,7 @@ impl Animations {
                 continue;
             }
             // (…a pending task left to the update's commit, after its animation frame callbacks — `commit_pending`)
-            if pending.is_none() {
+            if pending.is_none() && !self.stopped.contains(&id) {
                 self.update_finished_state(id, false, false);
             }
         }
@@ -1421,7 +1424,7 @@ impl Animations {
         // but for one this update's own earlier steps made: `Css::fresh`)
         self.in_update = false;
         for &id in &ids {
-            let owes = self.animations.get(&id).is_some_and(|a| {
+            let owes = !self.stopped.contains(&id) && self.animations.get(&id).is_some_and(|a| {
                 a.css.as_ref().is_some_and(|c| {
                     a.pending.is_none() || (matches!(c.kind, crate::css::CssKind::Transition(_)) && !c.fresh)
                 })
@@ -1442,7 +1445,7 @@ impl Animations {
     // queued for that next update to send (a `cancel()` in its `ready` reaction owes an `animationcancel` from there).
     pub(crate) fn commit_pending(&mut self, now: f64) {
         self.set_timeline_time(now);
-        let mut ids: Vec<(u64, AnimationId)> = self.animations.iter().filter(|(_, a)| a.pending.is_some()).map(|(&id, a)| (a.sequence, id)).collect();
+        let mut ids: Vec<(u64, AnimationId)> = self.animations.iter().filter(|(id, a)| a.pending.is_some() && !self.stopped.contains(id)).map(|(&id, a)| (a.sequence, id)).collect();
         ids.sort_unstable();
         for (_, id) in ids {
             let a = &self.animations[&id];
@@ -1469,14 +1472,20 @@ impl Animations {
         if self.inactive || self.timeline_time == Some(now) {
             return;
         }
-        self.timeline_time = Some(now);
+        let passed = now - self.timeline_time.replace(now).unwrap_or(now);
+        // (…one that is stopped starting later by as long)
+        for id in &self.stopped {
+            if let Some(start) = self.animations.get_mut(id).and_then(|a| a.start_time.as_mut()) {
+                *start += passed;
+            }
+        }
         // (…every animation whose current time the timeline's carries: a start time and no hold — one that has just
         // run past its end included — and whose finished state follows, as a frame's would: held at its end.)
         // (In composite order: what each queues — a finish notification — goes out in it.)
         let mut moving: Vec<(u64, AnimationId)> = self
             .animations
             .iter()
-            .filter(|(_, a)| a.start_time.is_some() && a.hold_time.is_none() && a.pending.is_none())
+            .filter(|(id, a)| a.start_time.is_some() && a.hold_time.is_none() && a.pending.is_none() && !self.stopped.contains(id))
             .map(|(&id, a)| (a.sequence, id))
             .collect();
         moving.sort_unstable();
@@ -1542,7 +1551,7 @@ impl Animations {
         }
         let mut best: Option<f64> = None;
         for (&id, a) in &self.animations {
-            let due = if a.timeline.is_none() {
+            let due = if a.timeline.is_none() || self.stopped.contains(&id) {
                 None
             } else if a.pending.is_some() {
                 Some(0.0)

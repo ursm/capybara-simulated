@@ -81,8 +81,8 @@ fn ua_not_rendered(n: &NodeData) -> bool {
 }
 
 // What is SKIPPED (CSS Contain 2 §4, "skips its contents"): laid out and measured, but neither painted nor hit nor found —
-// the contents of a box whose `content-visibility` is `hidden` (style.rs `skips_contents`: a `hidden=until-found`'s and those
-// of a closed `<details>`'s `::details-content` among them). Chrome paints none of either and measures both. Each node's
+// the contents of a box whose `content-visibility` hides them (a `hidden=until-found`'s and those of a closed `<details>`'s
+// `::details-content` among them), or is `auto` away from the viewport (content_visibility.rs). Chrome paints none of either and measures both. Each node's
 // answer kept for as long as one pass asks.
 #[derive(Default)]
 pub(crate) struct Skipped {
@@ -139,13 +139,13 @@ impl Skipped {
         skipped
     }
 }
-// Whether `el` skips its contents.
+// Whether `el` skips its contents (content_visibility.rs)…
 pub(crate) fn skips(arena: &RealmArena, el: NodeId) -> bool {
-    skips_in(arena, el, primary_style(arena, el).as_deref())
+    primary_style(arena, el).is_some_and(|style| crate::content_visibility::skips(arena, el, &style))
 }
-// …its style already read: `style`.
-pub(crate) fn skips_in(arena: &RealmArena, el: NodeId, style: Option<&ComputedValues>) -> bool {
-    arena.is_element(el) && style.is_some_and(crate::style::skips_contents)
+// …or hides them, wherever the user looks.
+pub(crate) fn hides_contents(arena: &RealmArena, el: NodeId) -> bool {
+    primary_style(arena, el).is_some_and(|style| crate::content_visibility::hides(arena, el, &style))
 }
 
 // Is `id` RENDERED — an element of a connected document with a box: in no frame that has none, no `display: none` up its
@@ -180,13 +180,14 @@ fn rendered_in_document(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId
                     return false;
                 }
                 // (…nor in SVG content its conditional processing excludes, an `<svg>` whose `display` computes to `none`, or
-                // what is never drawn where it is)
+                // what is never drawn where it is; nor in the top layer from contents that are hidden)
                 if crate::svg_geometry::unrendered(arena, n)
+                    || crate::content_visibility::hidden_from_top_layer(arena, cur)
                     || crate::svg_geometry::is_svg(n) && crate::svg_geometry::undisplayed(arena, cur, n, primary_style(arena, cur).as_deref())
                 {
                     return false;
                 }
-                if honour_skips && cur != id && primary_style(arena, cur).is_some_and(|s| crate::style::skips_contents(&s)) {
+                if honour_skips && cur != id && hides_contents(arena, cur) {
                     return false;
                 }
             }
@@ -219,7 +220,7 @@ pub(crate) fn generates_text_box(engine: &mut StyleEngine, arena: &RealmArena, i
     if INVISIBLE_TAGS.contains(&tag(n)) || has_fallback_only_content(arena, n) || ua_not_rendered(n) || crate::svg_geometry::unrendered(arena, n) {
         return false;
     }
-    engine.shown(arena, id, now) != 0 && !engine.skips(arena, id, now)
+    engine.shown(arena, id, now) != 0 && !hides_contents(arena, id)
 }
 // …and does the frame `el` generate one, whatever is in it? (…none at `display: contents`)
 pub(crate) fn generates_frame_box(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, now: f64) -> bool {
@@ -582,7 +583,7 @@ impl Walk<'_> {
             if let Some(options) = options_as_lines(self.engine, arena, id, self.now) {
                 return if hidden || selected { Vec::new() } else { self.lines_of(&options, transform) };
             }
-            if !generates_text_box(self.engine, arena, id, node, self.now) {
+            if !self.reads(id, node) {
                 return Vec::new();
             }
             // (…a textarea's content is its VALUE, no rendered text of an ancestor's — asked about itself, it is)
@@ -834,7 +835,7 @@ impl Walk<'_> {
             // (…nor an inline whose content owes nothing either side: `abc<span><div></div></span>def` breaks)
             // (…and an empty cell or row its separator all the same)
             let owes = part_leading > 0 || part_owed > 0;
-            if part.is_empty() && !is_cell && !is_row && !owes && !(is_block && cn.shadow_root.is_none() && generates_text_box(self.engine, arena, c, cn, self.now)) {
+            if part.is_empty() && !is_cell && !is_row && !owes && !(is_block && cn.shadow_root.is_none() && self.reads(c, cn)) {
                 if let Some((at_start, ends, breaks, _, unseen)) = line {
                     (self.at_start, self.ends_collapsible, self.break_pending, self.ends_unseen) = (at_start, ends && !space_since, breaks, unseen);
                 }
@@ -1051,6 +1052,11 @@ impl Walk<'_> {
             (at, split) = (parent, arena.child_index(at) + 1);
         }
         false
+    }
+    // Whether element `id` has text this reads: an `innerText` none of what the page skips, where a driver and a selection have
+    // that of a `content-visibility: auto` box (Chrome; Firefox's selection has it not).
+    fn reads(&mut self, id: NodeId, node: &NodeData) -> bool {
+        generates_text_box(self.engine, self.arena, id, node, self.now) && !(self.reading == Reading::InnerText && skips(self.arena, id))
     }
     // Whether anything of `id` shows that a selection could go on with: text, a line break, a rule or a replaced element, or white space
     // for all there is in a cell or a list item.
@@ -1466,7 +1472,7 @@ fn tree_root(arena: &RealmArena, mut id: NodeId) -> NodeId {
     id
 }
 // (…whether `id` has any of the range in it: all of a tree other than the range's, which a host the range holds renders)
-fn intersects(arena: &RealmArena, id: NodeId, (start, end): ((NodeId, u32), (NodeId, u32)), root: Option<NodeId>) -> bool {
+pub(crate) fn intersects(arena: &RealmArena, id: NodeId, (start, end): ((NodeId, u32), (NodeId, u32)), root: Option<NodeId>) -> bool {
     let Some(parent) = arena.parent_of(id) else { return true };
     if root.is_some_and(|r| tree_root(arena, parent) != r) {
         return true;
@@ -2133,7 +2139,14 @@ fn kept_text(scope: &mut v8::PinScope<'_, '_>, id: NodeId, inner: bool) -> Optio
         // node-tree walk gave the rendered "a").
         let not_rendered = inner && !textarea && !rendered(engine, arena, id, true, false, None, now);
         let reading = if inner { Reading::InnerText } else { Reading::Driver };
-        let text = if not_rendered || inner && in_closed_drop_down(arena, id) { arena.text_content(id) } else { on_deep_stack(|| visible_text(engine, arena, id, reading, now)) };
+        let text = if not_rendered || inner && in_closed_drop_down(arena, id) {
+            arena.text_content(id)
+        } else if inner && crate::content_visibility::in_skipped_contents(arena, id) {
+            // (…of what the page skips, none: Chrome, Firefox)
+            Vec::new()
+        } else {
+            on_deep_stack(|| visible_text(engine, arena, id, reading, now))
+        };
         (text.into(), !engine.web_animations.moves_rendering())
     })?;
     if !textarea && stands {

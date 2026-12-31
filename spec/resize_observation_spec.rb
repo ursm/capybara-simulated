@@ -3,8 +3,8 @@ require_relative 'support/poll_until'
 require_relative 'support/session_teardown'
 
 # A ResizeObserver's gather and its entries read ONE answer (resize_observation.rs): content `content-visibility: hidden`
-# skips is not laid out, so its sizes are 0 by 0 for both — when the gather measured its box and the entry did not, the
-# observation never settled and reported a loop every frame. A page-set `devicePixelRatio` is no ratio of the display's at
+# skips has none to tell of until it is shown (Chrome and Firefox) — when the gather measured its box and the entry did not,
+# the observation never settled and reported a loop every frame. A page-set `devicePixelRatio` is no ratio of the display's at
 # all: its device pixels are the engine's (viewport.rs `DEVICE_PIXEL_RATIO`), whatever the page writes.
 RSpec.describe 'Resize observations' do
   let(:html) {
@@ -27,7 +27,7 @@ RSpec.describe 'Resize observations' do
   it 'settles an observation of skipped content, and of a device-pixel box at a ratio that is none' do
     session.visit '/'
     expect(session).to have_css('#done')
-    expect(session.evaluate_script('[calls, errors]')).to eq([2, 0])
+    expect(session.evaluate_script('[calls, errors]')).to eq([1, 0])
   end
 
   # The device-pixel-content-box is in the display's device pixels, whatever `devicePixelRatio` a page writes over the

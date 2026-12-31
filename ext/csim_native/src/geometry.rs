@@ -60,9 +60,16 @@ pub(crate) fn is_first_letter(node: &crate::dom::NodeData) -> bool {
 pub(crate) fn render_parent(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
     if arena.in_top_layer(id) { None } else { spanned_columns(arena, id).or_else(|| flat_parent(arena, id)) }
 }
+// …and `id`'s flat tree ancestors, itself first (`flat_ancestry`) or not.
+pub(crate) fn flat_ancestry(arena: &RealmArena, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+    std::iter::successors(Some(id), |&at| flat_parent(arena, at))
+}
+pub(crate) fn flat_ancestors(arena: &RealmArena, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+    flat_ancestry(arena, id).skip(1)
+}
 // Whether `a` is `b` or one of its flat-tree ancestors.
 pub(crate) fn flat_inclusive_ancestor(arena: &RealmArena, a: NodeId, b: NodeId) -> bool {
-    std::iter::successors(Some(b), |&n| flat_parent(arena, n)).any(|n| n == a)
+    flat_ancestry(arena, b).any(|n| n == a)
 }
 
 // …and its children there (the style engine's `traversal_children`): a host's are its shadow root's, a slot its assigned
@@ -1858,8 +1865,8 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
     let scrolls = laid(arena, node).is_some_and(|b| b.clip & CLIP_SCROLLS != 0);
     // (…an `<svg>`'s graphics, a `<foreignObject>` among them, being none of it, clipped or not: Chrome and Firefox)
     let children = if crate::svg_geometry::is_svg(node) && !crate::svg_geometry::is_foreign_object(node) { Vec::new() } else { box_children(arena, id) };
-    // (…what it skips is clipped to a box of no room: paint containment, CSS Contain 2 §3.5)
-    let skips = !(children.is_empty() || laid(arena, node).is_some_and(|b| b.traits & TRAIT_SKIPS == 0)) && crate::rendered::skips(arena, id);
+    // (…what it skips is clipped to a box of no room, paint containment, CSS Contain 2 §3.5 — where it does not scroll to it)
+    let skips = !(scrolls || children.is_empty() || laid(arena, node).is_some_and(|b| b.traits & TRAIT_SKIPS == 0)) && crate::rendered::skips(arena, id);
     // (…a box wholly past the edge it scrolls FROM is no scrollable overflow in either axis: CSS Overflow 3 §2.2 — Chrome:
     // `left: -9999px; top: 3000px` makes the page no taller)
     let unreachable = |[l, t, r, b]: [f64; 4]| {
@@ -2653,7 +2660,8 @@ pub(crate) struct BorderArea {
 }
 pub(crate) fn border_area(arena: &RealmArena, id: NodeId, border: [f64; 4]) -> BorderArea {
     let edges = declared_edges(arena, id).unwrap_or([0.0; 12]);
-    let fieldset = arena.get(id).filter(|n| n.is_html_named("fieldset")).and_then(|n| laid(arena, n));
+    // (…one that skips its contents, and shows no legend, as any other box)
+    let fieldset = arena.get(id).filter(|n| n.is_html_named("fieldset") && !crate::rendered::skips(arena, id)).and_then(|n| laid(arena, n));
     let legend = || box_children(arena, id).into_iter().find_map(|c| laid(arena, arena.get(c)?).filter(|b| b.legend));
     let Some((b, l)) = fieldset.and_then(|b| Some((b, legend()?))) else { return BorderArea { rect: border, edges, gap: None, above: 0.0 } };
     let side = block_start_side(arena, id);
@@ -2814,4 +2822,19 @@ pub(crate) fn lay_out_realms_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, node
     for r in wanted {
         let _ = crate::walk_ops::lay_out_realm(scope, r);
     }
+}
+// …and with them the documents theirs are nested in.
+pub(crate) fn lay_out_documents_around(scope: &mut v8::PinScope<'_, '_>, cid: i32, mut nodes: Vec<NodeId>) {
+    let arena = &crate::dom::dom(scope).arena;
+    let mut realms: Vec<i32> = Vec::new();
+    for k in 0..nodes.len() {
+        let mut at = arena.get(nodes[k]).map(|n| n.realm);
+        while let Some(realm) = at.filter(|realm| !realms.contains(realm)) {
+            realms.push(realm);
+            let container = arena.live_container(realm);
+            nodes.extend(container);
+            at = container.and_then(|c| arena.get(c)).map(|n| n.realm);
+        }
+    }
+    lay_out_realms_of(scope, cid, &nodes);
 }

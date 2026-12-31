@@ -144,8 +144,12 @@ impl RealmArena {
         self.get(id).is_some_and(|n| n.is_html_named("fieldset"))
     }
 
-    // Whether `id` is in the skipped contents of an element up its flat tree.
-    fn in_skipped_contents(&self, id: NodeId, kept: &Clips) -> bool {
+    // Whether `id` is in the skipped contents of an element up its flat tree (content_visibility.rs `in_skipped_contents`),
+    // each answer kept for the pass.
+    pub(crate) fn in_skipped_contents(&self, id: NodeId, kept: &Clips) -> bool {
+        if !self.content_visibility.may_skip() {
+            return false;
+        }
         let mut passed = Vec::new();
         let mut at = id;
         let skipped = loop {
@@ -168,11 +172,12 @@ impl RealmArena {
 
     // A target's bounding box: an SVG graphics element's its stroke's too (svg-stroke-change.html, Chrome and Firefox), and
     // a point for one in a `<defs>` or the like, which intersects as any box does (both) — and none in skipped contents, a closed
-    // `<details>`'s or a `content-visibility: hidden` box's (css-contain-2 §4: "as if it was not rendered", both).
+    // `<details>`'s or a box's its `content-visibility` hides (css-contain-2 §4: "as if it was not rendered", both).
     fn intersection_bounds(&self, target: NodeId, kept: &Clips) -> Option<[f64; 4]> {
-        if self.in_skipped_contents(target, kept) {
-            return None;
-        }
+        (!self.in_skipped_contents(target, kept)).then(|| self.box_bounds(target)).flatten()
+    }
+    // …wherever it is.
+    fn box_bounds(&self, target: NodeId) -> Option<[f64; 4]> {
         match crate::svg_geometry::outer_svg(self, target) {
             Some(_) => crate::svg_geometry::rect_in_viewport(self, target, true).or_else(|| crate::svg_geometry::unseen_rect(self, target)),
             None => crate::geometry::rendered_box(self, target),
@@ -183,7 +188,7 @@ impl RealmArena {
     // scrollport on the way grown by `scroll`, and whether it is under that root.
     fn clipped_up(&self, from: NodeId, mut rect: Option<[f64; 4]>, root: Option<NodeId>, scroll: &[Margin; 4], kept: &Clips) -> (Option<[f64; 4]>, bool) {
         let mut reached_root = root.is_none();
-        if rect.is_none() || self.in_skipped_contents(from, kept) {
+        if rect.is_none() {
             return (None, reached_root);
         }
         // (…what clips an SVG element inside its outer `<svg>`)
@@ -281,37 +286,12 @@ impl FrameMap {
 // then of zeros, the root's bounds too, as Chrome's are of the second (Chrome notifies nothing of the first). (Every
 // document on the way laid out already; `kept` the pass's.)
 pub(crate) fn observe_in_top_viewport(scope: &mut v8::PinScope<'_, '_>, target: NodeId, margin: &[Margin; 4], scroll: &[Margin; 4], thresholds: &[f64], kept: &Clips) -> Option<(Observation, [f64; 4])> {
-    let mut realm = crate::dom::dom(scope).arena.get(target)?.realm;
-    let (bounds, mut rect) = crate::rendered::measured_in(scope, realm, kept, |arena| {
+    let realm = crate::dom::dom(scope).arena.get(target)?.realm;
+    let (bounds, rect) = crate::rendered::measured_in(scope, realm, kept, |arena| {
         let bounds = arena.intersection_bounds(target, kept);
         (bounds, arena.clipped_up(target, bounds, None, scroll, kept).0)
     });
-    let mut frames = Vec::new();
-    let viewport = loop {
-        let arena = crate::dom::realm(scope, realm);
-        let viewport = [0.0, 0.0, arena.viewport[0], arena.viewport[1]];
-        let Some((container, parent)) = arena.live_container(realm).and_then(|c| Some((c, arena.get(c)?.realm))) else {
-            // (…a window's document, or one of no navigable: a frame's, or a closed or navigated window's)
-            let nav = &arena.navigables;
-            if arena.top_level_realm(realm) != realm || !nav.fully_active(realm) || nav.lost_navigable(realm) {
-                return None;
-            }
-            break viewport;
-        };
-        rect = rect.and_then(|r| intersect(r, grown(viewport, scroll)));
-        let arena = crate::dom::realm(scope, parent);
-        let [x, y, ..] = crate::geometry::frame_viewport(arena, container)?;
-        let map = FrameMap { origin: [x, y], chain: crate::geometry::transform_chain(arena, container) };
-        rect = rect.map(|r| map.out(r));
-        rect = crate::rendered::measured_in(scope, parent, kept, |arena| {
-            // (…by its own `clip-path` too, "container" being the frame's element from here on: Chrome)
-            let left = crate::clip_path::clip_bounds(arena, container, kept, |edge| edge);
-            let rect = left.map_or(rect, |left| rect.and_then(|r| intersect(r, left)));
-            arena.clipped_up(container, rect, None, scroll, kept).0
-        });
-        frames.push(map);
-        realm = parent;
-    };
+    let (rect, frames, viewport) = through_frames(scope, realm, rect, scroll, kept)?;
     let seen = rect.and_then(|r| intersect(r, grown(grown(viewport, scroll), margin)));
     let seen = frames.iter().rev().fold(seen, |r, map| r.map(|r| map.back(r)));
     // (…an edge the way there and back moved by a hair is the target's own: a whole target's ratio is 1)
@@ -321,6 +301,58 @@ pub(crate) fn observe_in_top_viewport(scope: &mut v8::PinScope<'_, '_>, target: 
         [l, t, if (l, r) == (b[0], b[0] + b[2]) { b[2] } else { r - l }, if (t, d) == (b[1], b[1] + b[3]) { b[3] } else { d - t }]
     });
     Some((Observation::of(bounds, seen, thresholds), grown(viewport, margin)))
+}
+// `rect`, in the viewport of realm `realm`'s document, in that of its top-level document, clipped by all it is in on the way:
+// with the frames it went out through, innermost first, and that viewport.
+fn through_frames(scope: &mut v8::PinScope<'_, '_>, mut realm: i32, mut rect: Option<[f64; 4]>, scroll: &[Margin; 4], kept: &Clips) -> Option<(Option<[f64; 4]>, Vec<FrameMap>, [f64; 4])> {
+    let mut frames = Vec::new();
+    loop {
+        let arena = crate::dom::realm(scope, realm);
+        let viewport = [0.0, 0.0, arena.viewport[0], arena.viewport[1]];
+        let Some((container, parent)) = arena.live_container(realm).and_then(|c| Some((c, arena.get(c)?.realm))) else {
+            // (…a window's document, or one of no navigable: a frame's, or a closed or navigated window's)
+            let nav = &arena.navigables;
+            if arena.top_level_realm(realm) != realm || !nav.fully_active(realm) || nav.lost_navigable(realm) {
+                return None;
+            }
+            return Some((rect, frames, viewport));
+        };
+        rect = rect.and_then(|r| intersect(r, grown(viewport, scroll)));
+        let arena = crate::dom::realm(scope, parent);
+        let [x, y, ..] = crate::geometry::frame_viewport(arena, container)?;
+        let map = FrameMap { origin: [x, y], chain: crate::geometry::transform_chain(arena, container) };
+        rect = rect.map(|r| map.out(r));
+        rect = crate::rendered::measured_in(scope, parent, kept, |arena| {
+            // (…none of it where the frame is in skipped contents itself)
+            let rect = rect.filter(|_| !arena.in_skipped_contents(container, kept));
+            // (…by its own `clip-path` too, "container" being the frame's element from here on: Chrome)
+            let left = crate::clip_path::clip_bounds(arena, container, kept, |edge| edge);
+            let rect = left.map_or(rect, |left| rect.and_then(|r| intersect(r, left)));
+            arena.clipped_up(container, rect, None, scroll, kept).0
+        });
+        frames.push(map);
+        realm = parent;
+    }
+}
+// Whether the box of `target` is within `margin` of the viewport of its top-level document, by that viewport's size: the box is
+// what is grown, and then clipped by all it is in, so one within that of what a scroller or a frame shows is too (Chrome;
+// Firefox grows the viewport, which leaves out what a scroller has out of sight) — in skipped contents too.
+pub(crate) fn is_near_viewport(scope: &mut v8::PinScope<'_, '_>, target: NodeId, margin: f64, kept: &Clips) -> bool {
+    let Some(realm) = crate::dom::dom(scope).arena.get(target).map(|n| n.realm) else { return false };
+    let top = crate::dom::dom(scope).arena.top_level_realm(realm);
+    // (…none for a frame of another origin than the page's, as an intersection observer's: Chrome and the WPT)
+    let margin = if crate::dom::dom(scope).arena.realms_same_origin_domain(realm, top) { margin } else { 0.0 };
+    let [w, h] = crate::dom::realm(scope, top).viewport;
+    let none = [Margin { value: 0.0, percent: false }; 4];
+    let (rect, solid) = crate::rendered::measured_in(scope, realm, kept, |arena| {
+        let bounds = arena.box_bounds(target);
+        let solid = bounds.is_some_and(|[_, _, w, h]| w > 0.0 && h > 0.0);
+        let bounds = bounds.map(|[x, y, bw, bh]| [x - w * margin, y - h * margin, bw + 2.0 * w * margin, bh + 2.0 * h * margin]);
+        (arena.clipped_up(target, bounds, None, &none, kept).0, solid)
+    });
+    // (…a box with no size by its edge alone: Chrome)
+    let reaches = |[_, _, w, h]: [f64; 4]| !solid || w > 0.0 && h > 0.0;
+    through_frames(scope, realm, rect, &none, kept).is_some_and(|(rect, _, viewport)| rect.and_then(|r| intersect(r, viewport)).is_some_and(reaches))
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {

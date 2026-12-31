@@ -239,7 +239,7 @@ pub(crate) fn pseudo_around(pseudo: &PseudoElement) -> Option<PseudoElement> {
 fn capturable(arena: &RealmArena, id: NodeId) -> bool {
     has_box(arena, id)
         && crate::geometry::column_pieces(arena, id).is_none()
-        && !std::iter::successors(crate::geometry::flat_parent(arena, id), |&at| crate::geometry::flat_parent(arena, at)).any(|at| crate::rendered::skips(arena, at))
+        && !crate::content_visibility::in_skipped_contents(arena, id)
 }
 // The elements of the page a capture takes: each with a name, in paint order.
 fn found(painting: &mut Painting<'_>, viewport: [f64; 2]) -> Vec<Found> {

@@ -626,6 +626,7 @@ const INTERFACES = [
   ['websockets', 'CloseEvent', { event: {} }],
   ['css-animations', 'AnimationEvent', { event: {} }],
   ['css-transitions', 'TransitionEvent', { event: {} }],
+  ['css-contain', 'ContentVisibilityAutoStateChangeEvent', { event: {} }],
   ['web-animations-2', 'AnimationPlaybackEvent', { event: {} }],
   ['clipboard-apis', 'ClipboardEvent', { event: {} }],
   ['cssom-view', 'MediaQueryListEvent', { event: {} }],
@@ -1071,7 +1072,8 @@ all['chrome-legacy'] = parseIdl(`
 // `caretPositionFromPoint()` of and both have beside it; and what SVG's specs left out of their IDL as they gave an element
 // an attribute, or a value of one: a `<textPath>`'s `side`, which both engines reflect, and the number of a
 // `<feComposite>`'s `lighter`, which Firefox and the WPT have; a `<filter>`'s `href`, and the `hreflang` and `type` SVG 2 no longer
-// gives an `<a>`, which both engines do. And SVG
+// gives an `<a>`, which both engines do; and the
+// handler of the event css-contain-2 fires at an `auto` element, which both have where the others are. And SVG
 // 1.1's point, rectangle and matrix, which the Geometry Interfaces make other names of DOMPoint, DOMRect and DOMMatrix
 // ([LegacyWindowAlias]) and both engines keep as interfaces of their own: their numbers `float`s, but a matrix's, whose are
 // DOMMatrix's `double`s (Chrome; Firefox's `float`s), and a matrix taken as SVG 2's methods take one (Firefox; an SVGMatrix
@@ -1079,6 +1081,7 @@ all['chrome-legacy'] = parseIdl(`
 const SVG_INTERFACES_OF_THEIR_OWN = { DOMPoint: 'SVGPoint', DOMRect: 'SVGRect', DOMMatrix: 'SVGMatrix' };
 all.engines = parseIdl(`
   [Exposed=Window] interface HTMLDocument : Document {};
+  partial interface mixin GlobalEventHandlers { attribute EventHandler oncontentvisibilityautostatechange; };
   partial interface Document { [NewObject] Range? caretRangeFromPoint(optional long x = 0, optional long y = 0); };
   partial interface SVGTextPathElement {
     const unsigned short TEXTPATH_SIDETYPE_UNKNOWN = 0;

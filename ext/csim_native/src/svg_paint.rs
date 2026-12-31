@@ -1553,7 +1553,8 @@ impl<'a> Writer<'a> {
         let arena = self.arena;
         let Some(href) = n.svg_href() else { return };
         if geometry::own_fragment(arena, id, href).is_some() {
-            let name = geometry::referenced(arena, id, href).and_then(|target| {
+            let shown = geometry::referenced(arena, id, href).filter(|&target| !crate::content_visibility::skipped_apart(arena, target, id) && !crate::rendered::skips(arena, target));
+            let name = shown.and_then(|target| {
                 let at = At { m: self.page, vp, reach: MOST_REACH };
                 self.resource(id, Space::of(vp), |w, name| {
                     let _ = write!(w.out, r#"<g id="{name}">"#);

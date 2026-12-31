@@ -2425,6 +2425,7 @@ impl StyleEngine {
             return;
         }
         self.advance_to(arena, now_ms);
+        arena.settle_content();
         // (Keyframes a change made stale are computed before the traversal it restyles: their values are what that
         // traversal's before-change and after-change styles hold, so an animation starting starts no transition.)
         self.compute_effects(arena);
@@ -2450,6 +2451,8 @@ impl StyleEngine {
         if !arena.event_loop.animates_another(arena.cur) {
             self.web_animations.complete_transitions();
         }
+        // (…and what this made of its boxes that skip their contents)
+        arena.settle_content();
     }
 
     // The containers `moved` are another size, or in another scroll state, than their contents were styled with: those are
@@ -2701,6 +2704,28 @@ impl StyleEngine {
         op(&mut self.web_animations)
     }
 
+    // The document timeline at `now`, before anything reads or moves an animation: those in skipped contents stay where they are.
+    pub(crate) fn timeline_to(&mut self, arena: &RealmArena, now: f64) {
+        if self.web_animations.timeline_time != Some(now) {
+            self.stop_skipped(arena);
+            self.web_animations_op(|model| model.set_timeline_time(now));
+        }
+    }
+    // The CSS animations and transitions of what the page skips now, stopped until it is shown (CSS Contain 2 §4: "existing
+    // animations do not advance in their timeline"; Firefox. Chrome's go on, with no event or style of theirs until then).
+    pub(crate) fn stop_skipped(&mut self, arena: &RealmArena) {
+        if !arena.content_visibility.may_skip() {
+            return;
+        }
+        let model = &self.web_animations;
+        let skipped = |id: &waapi::AnimationId| {
+            let owner = model.animations.get(id).and_then(|a| a.css.as_ref()?.owner.as_ref());
+            owner.is_some_and(|owner| owner.pseudo.is_some() && crate::rendered::skips(arena, owner.node) || crate::content_visibility::in_skipped_contents(arena, owner.node))
+        };
+        let stopped = model.css_by_owner.iter().filter(skipped).collect();
+        self.web_animations.stopped = stopped;
+    }
+
     // A shorthand's value in `style`, as CSSOM's `getPropertyValue` gives it: its longhands' resolved values serialized
     // as the shorthand — None where they do not make one. …except `text-decoration`'s colour, which Chrome and Firefox
     // both leave out while it is `currentcolor` (`<del>`'s is `line-through`), however it resolves: taken COMPUTED, it is
@@ -2712,7 +2737,7 @@ impl StyleEngine {
                 style.computed_or_resolved_value(longhand, None, &mut computed).ok()?;
                 computed
             } else {
-                style.computed_value_to_string(PropertyDeclarationId::Longhand(longhand))
+                declared_or_remembered(style, longhand, style.computed_value_to_string(PropertyDeclarationId::Longhand(longhand)))
             })
         })
     }
@@ -3630,6 +3655,7 @@ impl StyleEngine {
             self.restyled_to.clear();
         }
         self.clock = now_ms;
+        self.stop_skipped(arena);
         self.web_animations.set_timeline_time(now_ms);
         let restyle = self.web_animations.take_targets_to_restyle();
         let Some(doc) = self.doc.filter(|_| !restyle.is_empty()) else { return };
@@ -4215,7 +4241,7 @@ impl StyleEngine {
     // Whether `id` is SHOWN, as the engine styled it: 0 where no box is — it has no style (an ancestor is `display:
     // none`, which styles none of its descendants, or no slot takes it into the flat tree), its own `display` is
     // `none`, or it is SVG content never drawn where it is (`never_drawn`); 1 where it is displayed and visible, 2 where it is displayed but its `visibility` hides it. Content an
-    // ancestor's `content-visibility: hidden` SKIPS is shown — laid out, and measured as Chrome measures it — and is
+    // ancestor's `content-visibility` SKIPS is shown — laid out, and measured as Chrome measures it — and is
     // what `rendered`'s skips leave out (rendered.rs `Skipped`). One question for what the JS cascade answered by
     // matching the hide rules of every ancestor (`isVisibleNodeImpl`).
     pub(crate) fn shown(&mut self, arena: &RealmArena, id: NodeId, now_ms: f64) -> u8 {
@@ -4227,12 +4253,6 @@ impl StyleEngine {
         if style.get_inherited_box().visibility == style::computed_values::visibility::T::Visible { 1 } else { 2 }
     }
 
-
-    // Whether `id` SKIPS its contents (`skips_contents`), as the document is styled now — shown itself, and nothing under it.
-    pub(crate) fn skips(&mut self, arena: &RealmArena, id: NodeId, now_ms: f64) -> bool {
-        self.flush(arena, now_ms);
-        primary_style(arena, id).is_some_and(|s| skips_contents(&s))
-    }
 
     // The computed value of the longhand `name` on `id`, as `getComputedStyle` serializes a computed value; None for
     // a shorthand, an unknown property, or an element not in the document.
@@ -4335,12 +4355,29 @@ impl StyleEngine {
                 };
                 style_traits::ToCss::to_css_string(&style::values::computed::CSSPixelLength::new(style.effective_zoom.unzoom(zoomed)))
             }
+            PropertyDeclarationId::Longhand(longhand) if is_contain_intrinsic(longhand) => declared_or_remembered(style, longhand, value),
             // …and a legacy alignment (walk.rs `legacy_align`) by the side it is: HTML §15.3 has `text-align: center` there,
             // Chrome its own `-webkit-center`, Firefox its own `-moz-center`.
             PropertyDeclarationId::Longhand(LonghandId::TextAlign) => value.strip_prefix("-moz-").map_or(value.clone(), str::to_owned),
             _ => value,
         }
     }
+}
+
+// The computed `value` of a `contain-intrinsic-*` longhand: with the `auto` a box of `content-visibility: auto` has whatever it
+// declares, as it remembers its size (content_visibility.rs; both engines). Of any other longhand, as it is.
+pub(crate) fn declared_or_remembered(style: &ComputedValues, longhand: LonghandId, value: String) -> String {
+    if is_contain_intrinsic(longhand) && crate::content_visibility::is_auto(style) && !value.starts_with("auto") {
+        format!("auto {value}")
+    } else {
+        value
+    }
+}
+fn is_contain_intrinsic(longhand: LonghandId) -> bool {
+    matches!(
+        longhand,
+        LonghandId::ContainIntrinsicWidth | LonghandId::ContainIntrinsicHeight | LonghandId::ContainIntrinsicInlineSize | LonghandId::ContainIntrinsicBlockSize
+    )
 }
 
 // `id`'s state as stylo's bits: every state pseudo-class the arena answers, so that two elements whose bits are equal
@@ -5119,13 +5156,6 @@ pub(crate) fn image_style(arena: &RealmArena, id: NodeId) -> Option<Arc<Computed
 pub(crate) fn boxless(style: &ComputedValues) -> bool {
     style.get_box().clone_display().is_contents()
 }
-// Whether a box of `style` skips its contents: `content-visibility: hidden` (a `hidden=until-found`'s, in the UA sheet) on
-// a box that can take size containment, which is what `content-visibility` applies to (CSS Contain 2 §3.1).
-pub(crate) fn skips_contents(style: &ComputedValues) -> bool {
-    use style::computed_values::content_visibility::T as ContentVisibility;
-    style.get_box().content_visibility == ContentVisibility::Hidden && takes_size_containment(&style.get_box().clone_display())
-}
-
 // Whether a (non-replaced) box of display `d` can take size containment: not one with no principal box, a non-atomic inline (a
 // `ruby` container among them), a table, or an internal table or ruby box — a hidden `<span>`, `<tr>`, `<td>` or `<rt>`
 // skips nothing, as Firefox shows.
@@ -5398,6 +5428,7 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                 el.arena().note_observers();
                 el.arena().owe_observations(crate::observations::POST_LAYOUT);
             }
+            el.arena().content_visibility.styled(el.id, after[0].as_deref());
             for (pseudo, (o, n)) in PSEUDOS.iter().zip(before.iter().zip(&after).skip(1)) {
                 if o.is_none() && n.is_some() {
                     engine.containers.pseudo_styled(waapi::Target { node: el.id, pseudo: Some(pseudo.clone()) });

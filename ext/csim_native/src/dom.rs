@@ -1749,6 +1749,8 @@ pub(crate) struct RealmState {
     pub(crate) last_selected: std::cell::RefCell<rustc_hash::FxHashMap<NodeId, NodeId>>,
     // Its anchors, and the boxes placed by them (anchors.rs).
     pub(crate) anchors: crate::anchors::Anchors,
+    // …its boxes that skip their contents away from the viewport, and the sizes remembered (content_visibility.rs).
+    pub(crate) content_visibility: crate::content_visibility::ContentVisibility,
     // …and what its containers of scroll states are shown in (scroll_state.rs).
     pub(crate) scroll_states: crate::scroll_state::ScrollStates,
     // The nodes holding a scroll offset (`NodeData::scroll`), which every layout clamps to the range its box has then
@@ -1863,6 +1865,11 @@ impl RealmArena {
                 owned.push(n);
             }
             if node.realm != cur {
+                let was = node.realm;
+                if let Some(known) = self.parked.get_mut(&was).and_then(|state| state.content_visibility.give_up(n)) {
+                    self.state.content_visibility.take_over(n, known);
+                    self.state.owe_content_visibility();
+                }
                 self.unlist(n.idx);
                 let list = self.realm_nodes.entry(cur).or_default();
                 let pos = list.len() as u32;
@@ -2491,6 +2498,7 @@ impl RealmArena {
         self.popovers.forget(id);
         self.anchors.forget(id);
         self.scroll_states.forget(id);
+        self.content_visibility.forget(id);
         if !self.open_dialogs.is_empty() {
             self.open_dialogs.remove(&id);
             for list in self.open_dialogs.values_mut() {
@@ -2629,6 +2637,7 @@ impl RealmArena {
         self.directionality.get_mut().1.clear();
         self.sheets.reset();
         self.registered_properties.clear();
+        self.content_visibility.reset();
         *self.css_images.get_mut() = Default::default();
         *self.float_shapes.get_mut() = Default::default();
         self.timed_resources.clear();
@@ -2939,6 +2948,12 @@ impl RealmArena {
             self.generations.bump(GEN_DIRTY);
             self.note_felt();
             self.anchors.moved();
+        }
+        // (…what it holds relevant to the user at once — but what left the top layer, at the next rendering update)
+        if focus_moved || bits & !had & STATE_TOP_LAYER != 0 {
+            self.hold_content();
+        } else if had & !bits & STATE_TOP_LAYER != 0 {
+            self.release_content(id);
         }
         let moved = had ^ bits;
         // (…a move of the focus, the hover or the press alone: where it was written, for the style engine to look at what
@@ -4438,6 +4453,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::element_flags::install(scope, ns);
     crate::foreign_observations::install(scope, ns);
     crate::observations::install(scope, ns);
+    crate::content_visibility::install(scope, ns);
     crate::intersection_observers::install(scope, ns);
     crate::scroll_events::install(scope, ns);
     crate::timers::install(scope, ns, context_id);
@@ -7180,8 +7196,9 @@ fn style_tick_unguarded(
     let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return };
     // (The Web Animations' frame first: it moves their timeline, and the flush composes what it moved — those of an owner
     // gone from the document since the last canceled or let go before it sends their events, by the timeline as it moved.)
-    engine.web_animations_op(|animations| animations.set_timeline_time(now));
+    engine.timeline_to(arena, now);
     engine.cancel_unstyled(arena);
+    engine.stop_skipped(arena);
     engine.web_animations_op(|animations| animations.tick(now));
     // (…the transitions it saw end their owners' still past this flush, which precedes their events: until the next)
     let ended = engine.web_animations.ended_transitions.clone();
@@ -7214,6 +7231,7 @@ fn style_commit_pending(
         let now = realm_clock(scope);
         let d = dom(scope);
         let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return };
+        engine.stop_skipped(arena);
         engine.web_animations_op(|animations| animations.commit_pending(now));
         crate::pickers::flush(engine, arena, now);
         let failures = engine.take_verify_failures();

@@ -1,7 +1,7 @@
 // An observer's observations of its targets, in the order they were made (resize_observers.rs,
-// intersection_observers.rs): each target's one, found by the target and by the number it was made with, added at the
-// end and taken out wherever it is — each in O(log n), however many targets an observer has (a lazy-loading observer
-// of a long list unobserves each one as it comes into view), and visited in order.
+// intersection_observers.rs, and the elements content_visibility.rs looks at): each target's one, found by the target and
+// by the number it was made with, added at the end and taken out wherever it is — each in O(log n), however many targets
+// an observer has (a lazy-loading observer of a long list unobserves each one as it comes into view), and visited in order.
 
 use std::collections::BTreeMap;
 use rustc_hash::FxHashMap;
@@ -39,6 +39,9 @@ impl<T> ObservationList<T> {
     pub(crate) fn remove(&mut self, target: NodeId) -> Option<T> {
         let serial = self.serial_of.remove(&target)?;
         self.by_serial.remove(&serial).map(|(_, o)| o)
+    }
+    pub(crate) fn get(&self, target: NodeId) -> Option<&T> {
+        self.by_serial.get(self.serial_of.get(&target)?).map(|(_, o)| o)
     }
     pub(crate) fn get_mut(&mut self, target: NodeId) -> Option<&mut T> {
         let serial = *self.serial_of.get(&target)?;

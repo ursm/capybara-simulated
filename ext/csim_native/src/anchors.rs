@@ -105,6 +105,8 @@ struct Resolved {
     // Its default anchor box, and the remembered scroll offset of every box it is placed by (§3.3).
     anchor: Option<NodeId>,
     remembered: Vec<(NodeId, [f64; 2])>,
+    // …and every one of them, whether it follows its scrolling or not.
+    targets: Vec<NodeId>,
     // The axes it compensates for the scrolling of its default anchor in.
     compensates: [bool; 2],
     // Its inset-modified containing block, `[left, top, right, bottom]` in the page as it is laid out.
@@ -201,6 +203,11 @@ impl Anchors {
     }
     fn get(&self, id: NodeId) -> Option<Rc<Anchored>> {
         self.boxes.borrow().get(&id).cloned().flatten()
+    }
+    // Each box placed by an anchor, with every one it is.
+    pub(crate) fn targets(&self) -> Vec<(NodeId, NodeId)> {
+        let boxes = self.boxes.borrow();
+        boxes.iter().filter_map(|(&id, anchored)| Some((id, anchored.as_ref()?))).flat_map(|(id, a)| a.resolved.targets.iter().map(move |&anchor| (id, anchor))).collect()
     }
     // Whether its `position-visibility` hides box `id`, and all it holds: "force-hidden", whatever its `visibility` says —
     // which `getComputedStyle` and `innerText` are told nothing of (Chrome and Firefox).
@@ -482,7 +489,7 @@ impl<'a> Finder<'a> {
             _ if its != own => its.zip(own).is_some_and(|(its, own)| its < own),
             _ => !positioned || flat_path(arena, at) < flat_path(arena, of),
         };
-        before && self.skipped_around(anchor).is_none_or(|by| self.is_within(of, by))
+        before && !crate::content_visibility::skipped_apart(arena, anchor, of)
     }
     fn top_layer_around(&self, mut id: NodeId) -> Option<usize> {
         loop {
@@ -491,23 +498,6 @@ impl<'a> Finder<'a> {
             }
             id = geometry::flat_parent(self.arena, id)?;
         }
-    }
-    // The nearest element whose skipped contents `id` is in.
-    fn skipped_around(&self, mut id: NodeId) -> Option<NodeId> {
-        while let Some(around) = geometry::flat_parent(self.arena, id) {
-            if crate::rendered::skips(self.arena, around) {
-                return Some(around);
-            }
-            id = around;
-        }
-        None
-    }
-    fn is_within(&self, mut id: NodeId, around: NodeId) -> bool {
-        while id != around {
-            let Some(up) = geometry::flat_parent(self.arena, id) else { return false };
-            id = up;
-        }
-        true
     }
 }
 
@@ -563,6 +553,8 @@ struct Resolver<'a> {
     remembered: RefCell<Vec<(NodeId, [f64; 2])>>,
     // …and those of the boxes it placed the box by, across and down.
     used: RefCell<[Vec<NodeId>; 2]>,
+    // …and all of them.
+    targets: RefCell<Vec<NodeId>>,
     dangling: Cell<bool>,
 }
 impl Resolver<'_> {
@@ -583,6 +575,7 @@ impl Resolver<'_> {
     // remembered as well).
     fn rect(&self, id: NodeId) -> Option<[f64; 4]> {
         let arena = self.finder.arena;
+        self.targets.borrow_mut().push(id);
         let current = scroll_offset(arena, id, self.of);
         let known = self.remembered.borrow().iter().find(|(of, _)| *of == id).map(|&(_, offset)| offset);
         let remembered = known.unwrap_or_else(|| {
@@ -694,6 +687,7 @@ fn resolve(finder: &Finder<'_>, of: NodeId, styled: &Arc<ComputedValues>, rememb
         anchor,
         remembered: RefCell::new(remembered),
         used: RefCell::default(),
+        targets: RefCell::default(),
         dangling: Cell::new(anchor.is_none() && !area.is_none()),
     };
     let at = anchor.and_then(|id| resolver.rect(id));
@@ -735,8 +729,8 @@ fn resolve(finder: &Finder<'_>, of: NodeId, styled: &Arc<ComputedValues>, rememb
         toward,
     });
     let room = room_of(arena, of, &used, &block, resolver.area);
-    let (remembered, dangling) = (resolver.remembered.into_inner(), resolver.dangling.get());
-    Some(Resolved { used, place, anchor, remembered, compensates, room, dangling })
+    let (remembered, targets, dangling) = (resolver.remembered.into_inner(), resolver.targets.into_inner(), resolver.dangling.get());
+    Some(Resolved { used, place, anchor, remembered, targets, compensates, room, dangling })
 }
 // The edge a box in a `position-area` is aligned towards in an axis with one inset, "and this is an unsafe alignment" (§4.1).
 fn lone_insets(styled: &ComputedValues, resolver: &Resolver<'_>) -> [Option<Toward>; 2] {

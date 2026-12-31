@@ -114,7 +114,7 @@ const UNSAFE_ELEMENTS: [(&str, &str); 8] = [
 ];
 // …the event handler content attributes both browsers remove beside those the engine has handlers of: they fire no event
 // here, and would where the markup is taken on to.
-const OTHER_HANDLERS: [&str; 6] = ["onbegin", "oncontentvisibilityautostatechange", "onend", "onfocusin", "onfocusout", "onrepeat"];
+const OTHER_HANDLERS: [&str; 5] = ["onbegin", "onend", "onfocusin", "onfocusout", "onrepeat"];
 // …the elements that are not replaced with their children, and the attributes that navigate, or animate one that does
 // (…a MathML element's `href` beside, whatever the element).
 const NON_REPLACEABLE: [(&str, &str); 3] = [(HTML, "html"), (SVG, "svg"), (MATHML, "math")];

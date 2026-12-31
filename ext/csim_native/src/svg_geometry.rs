@@ -1394,7 +1394,7 @@ pub(crate) fn with_resource<R>(
 }
 // …of its own document's…
 pub(crate) fn own_resource<'a>(arena: &'a RealmArena, from: NodeId, url: &ComputedUrl, kind: Kind) -> Option<(NodeId, &'a NodeData)> {
-    let id = referenced(arena, from, url_text(url)).filter(|&id| kind.takes(arena, id))?;
+    let id = referenced(arena, from, url_text(url)).filter(|&id| kind.takes(arena, id) && !crate::content_visibility::skipped_apart(arena, id, from))?;
     Some((id, arena.get(id)?))
 }
 // …and of another.
@@ -1426,9 +1426,10 @@ fn url_text(url: &ComputedUrl) -> &str {
     }
 }
 // …by a `reference`: one with a box, whatever SVG 2 says of `display` on it or around it ("available for referencing even when"
-// it is `none`), nor of `display: contents`, but for a `<marker>` (Chrome and Firefox).
+// it is `none`), nor of `display: contents`, but for a `<marker>` (Chrome and Firefox) — and in no contents a box
+// skips that `from` is not in too (Chrome and the WPT; Firefox applies it).
 pub(crate) fn resource(arena: &RealmArena, from: NodeId, reference: &str) -> Option<NodeId> {
-    referenced(arena, from, reference).filter(|&id| available(arena, id))
+    referenced(arena, from, reference).filter(|&id| available(arena, id) && !crate::content_visibility::skipped_apart(arena, id, from))
 }
 fn available(arena: &RealmArena, id: NodeId) -> bool {
     let dissolved = || arena.get(id).is_some_and(|n| &*n.local_name != "marker") && style_in_place(arena, id).is_some_and(|s| boxless(&s));
@@ -3021,7 +3022,7 @@ impl TextPath {
         let (track, units) = match n.plain_attr("path").and_then(|d| Track::of(&segments(d))) {
             Some(own) => (own, None),
             None => {
-                let target = use_target(arena, id, n)?;
+                let target = use_target(arena, id, n).filter(|&target| !crate::content_visibility::skipped_apart(arena, target, id))?;
                 let tn = arena.get(target)?;
                 let own = style(arena, target).map_or(IDENTITY, |s| declared_transform(arena, target, tn, &s, vp));
                 let track = Track::of_shape(arena, target, vp)?;

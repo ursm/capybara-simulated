@@ -261,18 +261,7 @@ fn io_update(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     let mut nodes: Vec<NodeId> = due.iter().flat_map(|(_, ts)| ts.iter().map(|(t, _)| *t)).collect();
     nodes.extend(due.iter().filter_map(|(id, _)| crate::dom::realm(scope, cid).intersection_observers.observing.iter().find(|o| o.id == *id)?.root));
     // (…and those a target's is nested in, which an implicit root is measured through)
-    let arena = &crate::dom::dom(scope).arena;
-    let mut realms: Vec<i32> = Vec::new();
-    for k in 0..nodes.len() {
-        let mut at = arena.get(nodes[k]).map(|n| n.realm);
-        while let Some(realm) = at.filter(|realm| !realms.contains(realm)) {
-            realms.push(realm);
-            let container = arena.live_container(realm);
-            nodes.extend(container);
-            at = container.and_then(|c| arena.get(c)).map(|n| n.realm);
-        }
-    }
-    crate::geometry::lay_out_realms_of(scope, cid, &nodes);
+    crate::geometry::lay_out_documents_around(scope, cid, nodes);
     let kept = Clips::default();
     let mut measured: Vec<(u32, Vec<Measured>)> = Vec::with_capacity(due.len());
     for (id, targets) in due {

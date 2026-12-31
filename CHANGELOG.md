@@ -84,6 +84,12 @@
 - A box with an `aspect-ratio` is no shorter than its padding and borders, which a flex item in a column flexes from, and a table's
   width comes of its `min-height` through its ratio.
 - An inline box of `line-height: 0` with a `vertical-align` of `top` or `bottom` moves with what is in it.
+- **A `content-visibility: auto` section far from the viewport is laid out as a browser does it**: 0 tall, or its
+  `contain-intrinsic-size`, until it comes within one and a half viewports, and as tall as it last was once it has been seen. The focus,
+  the selection, a dialog of it, `scrollIntoView()` and a link to a fragment show it, and `contentvisibilityautostatechange` tells of
+  it. A test finds, reads, clicks and fills in what is in one as before, but where a skipped section clips its contents
+  (`overflow: hidden`), which are not visible until the page has scrolled there, as through Selenium.
+- `contain-intrinsic-size: auto …` remembers the size a box had, for `content-visibility: hidden` too.
 
 ### Styles
 

@@ -198,6 +198,7 @@ impl Styled {
     // …and the images `held` has by their `href`s, beside those that hold themselves (a `data:` URL's).
     pub(crate) fn showing(parsed: &roxmltree::Document<'_>, given: &[(&str, String)], viewport: [f64; 2], held: impl Fn(&str) -> Option<Held>) -> Styled {
         let mut arena = RealmArena::default();
+        arena.content_visibility.show_all();
         arena.style_lock = crate::style::StyleLock::of_images();
         let doc = arena.create(NodeData::of_kind(NodeKind::Document, Vec::new()), None);
         arena.set_realm_document(arena.cur(), doc);

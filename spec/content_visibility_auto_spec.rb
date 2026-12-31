@@ -1,0 +1,478 @@
+# frozen_string_literal: true
+
+require 'capybara/simulated'
+require 'tmpdir'
+require_relative 'support/raster'
+require_relative 'support/session_teardown'
+
+# `content-visibility: auto` (CSS Containment 2 §4) and the last remembered size (CSS Sizing 4 §5.2): content_visibility.rs.
+# The figures are Chrome 159's and Firefox 162's, measured 2026-12-31 in the vendored fonts, alike but where one is named. A
+# box is near the viewport within one and a half viewports of it, as in Chrome; Firefox has half of one.
+RSpec.describe 'content-visibility: auto' do
+  # `#v` far down the page, or as `at` says, with a 100px `#g` in it.
+  def auto(style: '', above: 9000, below: 9000, inner: '<div id="g" style="height:100px">text</div>')
+    <<~HTML
+      <div style="height:#{above}px"></div>
+      <div id="v" style="content-visibility:auto;#{style}">#{inner}</div>
+      <div style="height:#{below}px"></div>
+    HTML
+  end
+
+  def open_page(body)
+    html = <<~HTML
+      <!doctype html><meta charset="utf-8"><body style="margin:0">
+      #{body}
+      <script>
+        const seen = [];
+        document.addEventListener('contentvisibilityautostatechange', (e) => seen.push(e.target.id + (e.skipped ? '-' : '+')), true);
+        const frames = async (n = 3) => { for (; n > 0; n--) await new Promise(requestAnimationFrame); await new Promise((done) => setTimeout(done)); };
+      </script>
+    HTML
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] })
+    session.current_window.resize_to 800, 600
+    session.visit '/'
+    session
+  end
+
+  # What the async function body `script` returns in a page of `body`.
+  def answer(body, script)
+    open_page(body).evaluate_async_script("const done = arguments[0]; (async () => { #{script} })().then(done, (e) => done(String(e)))")
+  end
+
+  describe 'the size of its box' do
+    it 'is that of a box with nothing in it while it is far from the viewport' do
+      expect(answer(auto, 'await frames(); return [v.offsetHeight, document.documentElement.scrollHeight]')).to eq([0, 18_000])
+      expect(answer(auto(style: 'contain-intrinsic-size:auto 40px'), 'await frames(); return v.offsetHeight')).to eq(40)
+      expect(answer(auto(style: 'height:30px'), 'await frames(); return v.offsetHeight')).to eq(30)
+    end
+
+    it 'is its contents\' within one and a half viewports of it' do
+      heights = [1550, 1450, 850].map {|above| answer(auto(above:), 'await frames(); return v.offsetHeight') }
+      expect(heights).to eq([0, 100, 100])
+    end
+
+    it 'is its contents\' in a scroller, or a frame, near what that shows' do
+      in_scroller = ->(gap) { "<div style=\"height:200px;overflow:auto\">#{auto(above: 200 + gap)}</div>" }
+      expect([850, 950].map {|gap| answer(in_scroller.(gap), 'await frames(); return v.offsetHeight') }).to eq([100, 0])
+      in_frame = ->(gap) { "<iframe id=f style=\"height:200px\" srcdoc='#{auto(above: 200 + gap)}'></iframe>" }
+      script   = 'const { document } = f.contentWindow; await frames(); return document.getElementById("v").offsetHeight'
+      expect([850, 950].map {|gap| answer(in_frame.(gap), script) }).to eq([100, 0])
+      far_frame = "<div style=\"height:5000px\"></div>#{in_frame.(0)}"
+      expect(answer(far_frame, script)).to eq(0)
+    end
+
+    # Chrome's margin again, which a document of another origin has none of.
+    it 'is none beside the viewport of a frame of another origin' do
+      told  = '<script>setTimeout(() => parent.postMessage(v.offsetHeight, "*"), 200)</script>'
+      frame = ->(gap) { "<iframe sandbox=allow-scripts style=\"height:200px\" srcdoc='#{auto(above: 200 + gap)}#{told}'></iframe>" }
+      heard = [-50, 50].map {|gap|
+        answer('<div id="host"></div>', "const heard = new Promise((done) => { onmessage = (e) => done(e.data) }); host.innerHTML = #{frame.(gap).to_json.gsub('</', '<\\/')}; return heard")
+      }
+      expect(heard).to eq([100, 0])
+    end
+
+    # Chrome's: of a box with no size, its edge there is enough.
+    it 'is of a box that reaches the margin, not one at its edge' do
+      got = answer("<div style=\"height:1500px\"></div>#{%w[a b].map {|id| "<div id=#{id} style=\"content-visibility:auto;contain-intrinsic-height:#{id == 'a' ? 0 : 50}px\"><div style=\"height:0\">text</div></div>" }.join}", <<~JS)
+        await frames();
+        return [a, b].map((e) => e.firstChild.checkVisibility({ contentVisibilityAuto: true }));
+      JS
+      expect(got).to eq([true, false])
+    end
+
+    it 'is as it was through a transition to `hidden`' do
+      got = answer(auto(above: 0, style: 'transition:content-visibility 1s allow-discrete'), <<~JS)
+        await frames();
+        scrollTo(0, 8000);
+        await frames();
+        seen.length = 0;
+        v.style.contentVisibility = 'hidden';
+        await frames();
+        return [v.offsetHeight, seen];
+      JS
+      expect(got).to eq([100, []])
+    end
+
+    it 'is asked about in every frame, and follows a scroll one frame later' do
+      got = answer(auto, <<~JS)
+        await frames();
+        const at = [];
+        scrollTo(0, 9000);
+        at.push(v.offsetHeight);
+        await new Promise(requestAnimationFrame);
+        at.push(v.offsetHeight);
+        await frames();
+        at.push(v.offsetHeight);
+        return at;
+      JS
+      expect(got).to eq([0, 0, 100])
+    end
+
+    it 'is none before the first frame, which has it before its resize observations' do
+      got = answer('<div id="around"></div>', <<~JS)
+        await frames();
+        around.innerHTML = '<div id="v" style="content-visibility:auto"><div style="height:100px"></div></div>';
+        const at = [v.offsetHeight];
+        new ResizeObserver(([entry]) => at.push(entry.contentRect.height)).observe(v);
+        await frames();
+        return at;
+      JS
+      expect(got).to eq([0, 100])
+    end
+
+    it 'is as it was last seen, whatever becomes of its contents' do
+      got = answer(auto(above: 0), <<~JS)
+        await frames();
+        scrollTo(0, 5000);
+        await frames();
+        g.style.height = '150px';
+        await frames();
+        const at = [v.offsetHeight, scrollY];
+        scrollTo(0, 0);
+        await frames();
+        return [...at, v.offsetHeight];
+      JS
+      expect(got).to eq([100, 5000, 150])
+    end
+
+    it 'is forgotten as the property goes, or out of the document for a frame, and kept through display: none' do
+      away = 'await frames(); scrollTo(0, 5000); await frames();'
+      back = 'await frames(); return v.offsetHeight'
+      expect(answer(auto(above: 0), "#{away} v.style.contentVisibility = 'visible'; v.offsetHeight; v.style.contentVisibility = 'auto'; g.style.height = '10px'; #{back}")).to eq(0)
+      expect(answer(auto(above: 0), "#{away} v.style.display = 'none'; #{back.sub('return', "v.style.display = ''; await frames(); return")}")).to eq(100)
+      moved = ->(wait) { "#{away} const box = v, next = v.nextSibling; box.remove(); #{wait} next.before(box); #{back}" }
+      expect(['', 'await frames();'].map {|wait| answer(auto(above: 0), moved.(wait)) }).to eq([100, 0])
+    end
+
+    it 'is remembered by `contain-intrinsic-size: auto` for a hidden box too' do
+      hidden = ->(size) { "<div id=v style=\"contain-intrinsic-size:#{size}\"><div style=\"height:100px\"></div></div>" }
+      script = "await frames(); v.style.contentVisibility = 'hidden'; return v.offsetHeight"
+      expect(['auto 30px', '30px'].map {|size| answer(hidden.(size), script) }).to eq([100, 30])
+    end
+  end
+
+  describe 'what the user attends to in it' do
+    it 'shows it at once: the focus' do
+      got = answer(auto(inner: '<div style="height:100px"><button id="b">b</button></div>'), <<~JS)
+        await frames();
+        const at = [v.offsetHeight];
+        b.focus({ preventScroll: true });
+        at.push(v.offsetHeight);
+        b.blur();
+        at.push(v.offsetHeight);
+        return at;
+      JS
+      expect(got).to eq([0, 100, 0])
+    end
+
+    it 'shows it at once: the selection, in it or across it' do
+      got = answer("<p id=a>a</p>#{auto}<p id=z>z</p>", <<~JS)
+        await frames();
+        const at = [];
+        const selection = getSelection();
+        for (const [from, to] of [[g, g], [a, z], [a, a]]) {
+          selection.setBaseAndExtent(from, 0, to, 1);
+          at.push(v.offsetHeight);
+        }
+        return at;
+      JS
+      expect(got).to eq([100, 100, 0])
+    end
+
+    it 'shows it at once: the selection, its range moved' do
+      got = answer("<p id=a>a</p>#{auto}", <<~JS)
+        await frames();
+        getSelection().collapse(a, 0);
+        const range = getSelection().getRangeAt(0), at = [];
+        range.setEnd(g, 0);
+        at.push(v.offsetHeight);
+        range.setEnd(a, 0);
+        at.push(v.offsetHeight);
+        return at;
+      JS
+      expect(got).to eq([100, 0])
+    end
+
+    # Both; of the frame itself focused, Firefox's: Chrome shows it.
+    it 'shows it not: the focus in a frame' do
+      got = answer(auto(inner: '<iframe id="f" srcdoc="<input id=i>"></iframe>'), <<~JS)
+        await frames();
+        f.contentDocument.getElementById('i').focus({ preventScroll: true });
+        return [document.activeElement.id, v.offsetHeight];
+      JS
+      expect(got).to eq(['f', 0])
+    end
+
+    it 'shows it at once, a dialog of it in the top layer, until a frame after that closes' do
+      got = answer(auto(inner: '<div style="height:100px"></div><dialog id="d">d</dialog>'), <<~JS)
+        await frames();
+        d.showModal();
+        d.blur();
+        const at = [v.offsetHeight];
+        d.close();
+        at.push(v.offsetHeight);
+        await frames();
+        return [...at, v.offsetHeight];
+      JS
+      expect(got).to eq([100, 100, 0])
+    end
+
+    it 'shows it until a frame after a dialog of it is removed' do
+      got = answer(auto(inner: '<div style="height:100px"></div><dialog id="d">d</dialog>'), <<~JS)
+        await frames();
+        d.showModal();
+        d.remove();
+        const at = [v.offsetHeight];
+        await frames();
+        return [...at, v.offsetHeight];
+      JS
+      expect(got).to eq([100, 0])
+    end
+
+    # Chrome's; Firefox shows it.
+    it 'shows it no more as it is taken out of the page with the focus, and put back' do
+      got = answer(auto(inner: '<div style="height:100px"><button id="b">b</button></div>'), <<~JS)
+        await frames();
+        b.focus({ preventScroll: true });
+        const box = v, next = v.nextSibling, at = [v.offsetHeight];
+        box.remove();
+        next.before(box);
+        return [...at, v.offsetHeight];
+      JS
+      expect(got).to eq([100, 0])
+    end
+
+    it 'shows it as what it has is moved into it, and out' do
+      got = answer("<p id=out><button id=b>b</button></p>#{auto}", <<~JS)
+        await frames();
+        b.focus({ preventScroll: true });
+        const at = [];
+        for (const parent of [v, out, v]) {
+          parent.moveBefore(b, null);
+          at.push(g.checkVisibility({ contentVisibilityAuto: true }));
+        }
+        return at;
+      JS
+      expect(got).to eq([true, false, true])
+    end
+
+    # Chrome's, and css-anchor-position-1 §2.5's; Firefox skips it.
+    it 'shows it while a box shown elsewhere is placed by something in it' do
+      placed = '<div id="p" style="position:absolute;top:0;position-anchor:--a;left:anchor(right)">p</div>'
+      anchor = '<div id="g" style="height:100px;width:80px;anchor-name:--a">text</div>'
+      got    = answer("#{auto(above: 0, inner: anchor)}#{placed}", <<~JS)
+        await frames();
+        scrollTo(0, 8000);
+        await frames();
+        const at = [p.offsetLeft, g.checkVisibility({ contentVisibilityAuto: true })];
+        p.style.display = 'none';
+        await frames();
+        return [...at, g.checkVisibility({ contentVisibilityAuto: true })];
+      JS
+      expect(got).to eq([80, true, false])
+    end
+
+    it 'is shown before the page scrolls to it' do
+      inner = '<div style="height:400px">text</div><p id="t" style="margin:0;height:20px">target</p>'
+      ['t.scrollIntoView()', "location.hash = 't'"].each do |script|
+        got = answer(auto(inner:), "await frames(); #{script}; return [v.offsetHeight, scrollY, t.getBoundingClientRect().top]")
+        expect(got).to eq([420, 9400, 0])
+      end
+    end
+  end
+
+  describe 'contentvisibilityautostatechange' do
+    it 'tells of each change, and what it is first' do
+      got = answer("#{auto(above: 0)}<div id=w style=\"content-visibility:auto\">w</div>", <<~JS)
+        await frames();
+        scrollTo(0, 9000);
+        await frames();
+        return seen;
+      JS
+      expect(got).to eq(%w[v+ w- v- w+])
+    end
+
+    it 'tells once of what it was not told in the document it came from' do
+      got = answer("#{auto(above: 0, below: 0)}<iframe id=f srcdoc=\"\"></iframe>", <<~JS)
+        await frames();
+        const box = v, told = [], inner = f.contentDocument;
+        for (const [name, doc] of [['page', document], ['frame', inner]]) doc.addEventListener('contentvisibilityautostatechange', (e) => told.push([name, e.skipped]), true);
+        inner.body.append(box);
+        await frames(5);
+        box.style.marginTop = '9000px';
+        await frames(5);
+        return told;
+      JS
+      expect(got).to eq([['frame', true]])
+    end
+
+    it 'has nothing left to do for a box that lost its box before what was determined took effect' do
+      session = open_page("<div id=o>#{auto(above: 0)}</div>")
+      session.execute_script('requestAnimationFrame(() => { scrollTo(0, 5000); requestAnimationFrame(() => { o.style.display = "none" }) })')
+      60.times { session.driver.browser.advance_virtual_clock_ms 16 }
+      expect(session.driver.browser.steps_pending?).to be_falsy
+    end
+
+    it 'tells nothing of a box in contents that are hidden, until they are shown' do
+      session = open_page("<details id=o><summary>s</summary>#{auto(above: 0, below: 0)}</details>")
+      30.times { session.driver.browser.advance_virtual_clock_ms 16 }
+      expect(session.evaluate_script('seen')).to eq([])
+      expect(session.driver.browser.steps_pending?).to be_falsy
+      session.execute_script('o.open = true')
+      5.times { session.driver.browser.advance_virtual_clock_ms 16 }
+      expect(session.evaluate_script('seen')).to eq(['v+'])
+    end
+
+    it 'has a handler everywhere, and neither bubbles nor can be canceled' do
+      got = answer(auto, <<~JS)
+        const event = await new Promise((told) => { v.oncontentvisibilityautostatechange = told; scrollTo(0, 9000); });
+        return [event.constructor.name, event.bubbles, event.cancelable, event.skipped, document.oncontentvisibilityautostatechange, window.oncontentvisibilityautostatechange];
+      JS
+      expect(got).to eq(['ContentVisibilityAutoStateChangeEvent', false, false, false, nil, nil])
+    end
+  end
+
+  describe 'what a page reads of contents it skips' do
+    it 'is measured as they would be shown, but has no text, no hit and no visibility' do
+      got = answer("<p>before</p>#{auto(style: 'height:20px')}", <<~JS)
+        await frames();
+        const box = g.getBoundingClientRect();
+        return {
+          height:  box.height,
+          text:    [v.innerText, g.innerText, document.body.innerText.trim()],
+          content: g.textContent,
+          visible: [v, g].map((e) => e.checkVisibility({ contentVisibilityAuto: true })),
+          plain:   g.checkVisibility(),
+          size:    getComputedStyle(v).containIntrinsicSize,
+          typed:   String(v.computedStyleMap().get('contain-intrinsic-width'))
+        };
+      JS
+      expect(got).to eq(
+        'height'  => 100,
+        'text'    => ['', '', 'before'],
+        'content' => 'text',
+        'visible' => [true, false],
+        'plain'   => true,
+        'size'    => 'auto none',
+        'typed'   => 'auto none'
+      )
+    end
+
+    it 'is no resize, and no intersection, until they are shown' do
+      %w[auto hidden].each do |value|
+        got = answer(auto.sub('content-visibility:auto', "content-visibility:#{value}"), <<~JS)
+          await frames();
+          const at = [];
+          new ResizeObserver(([entry]) => at.push(entry.contentRect.height)).observe(g);
+          new IntersectionObserver(([entry]) => at.push(entry.isIntersecting), { rootMargin: '100000px' }).observe(g);
+          await frames();
+          g.style.height = '120px';
+          await frames();
+          v.style.contentVisibility = 'visible';
+          await frames();
+          return at;
+        JS
+        expect(got).to eq([false, 120, true])
+      end
+    end
+
+    it 'stops their CSS animations, which go on from there as they are shown' do
+      inner = '<style>@keyframes grow { from { width: 0 } to { width: 100px } }</style><div id="g" style="height:100px;animation:grow .2s linear forwards">g</div>'
+      got   = answer(auto(inner:), <<~JS)
+        const at = [];
+        for (const type of ['animationstart', 'animationend']) g.addEventListener(type, () => at.push(type));
+        const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+        await wait(500);
+        at.push(getComputedStyle(g).width, g.getAnimations()[0].playState);
+        scrollTo(0, 9000);
+        await wait(500);
+        return [...at, getComputedStyle(g).width];
+      JS
+      expect(got).to eq(['0px', 'running', 'animationstart', 'animationend', '100px'])
+    end
+  end
+
+  describe 'contents that are hidden' do
+    # Chrome's; Firefox lays the dialog out, and neither paints nor hits it.
+    it 'have no box in the top layer' do
+      got = answer('<div style="content-visibility:hidden"><dialog id="d">dialog</dialog></div>', <<~JS)
+        d.showModal();
+        return [d.offsetWidth, d.checkVisibility(), document.elementFromPoint(innerWidth / 2, innerHeight / 2) === d];
+      JS
+      expect(got).to eq([0, false, false])
+    end
+
+    it 'have no caret for a point on their box, which it is before' do
+      got = answer('<div id="v" style="content-visibility:hidden;height:50px">text</div>', <<~JS)
+        const { offsetNode, offset } = document.caretPositionFromPoint(5, 5);
+        return [offsetNode.id, offset];
+      JS
+      expect(got).to eq(['v', 0])
+    end
+
+    it 'leave a fieldset and a multi-column box the size they have with nothing in them' do
+      got = answer(<<~HTML, 'return [f.offsetHeight, e.offsetHeight, m.offsetWidth]')
+        <fieldset id="f" style="content-visibility:hidden"><legend>legend</legend>text</fieldset><fieldset id="e"></fieldset>
+        <div id="m" style="content-visibility:hidden;display:inline-block;columns:60px 2;column-gap:5px">text</div>
+      HTML
+      expect(got[0]).to eq(got[1])
+      expect(got[2]).to eq(125)
+    end
+  end
+
+  describe 'the paint of an SVG' do
+    # Whether each 40px square down the page is blue, red being what it is drawn over.
+    def blue?(squares)
+      session = open_page(squares.map {|square| "<div style=\"height:40px;background:red\">#{square}</div>" }.join)
+      Dir.mktmpdir {|dir|
+        path = File.join(dir, 'shot.png')
+        session.driver.save_screenshot path
+        raster = Raster.read(path)
+        squares.each_index.map {|i| raster[20, i * 40 + 20].first(3) == [0, 0, 255] }
+      }
+    end
+
+    # Chrome's; Firefox draws by it.
+    it 'draws nothing by a gradient in contents that are hidden' do
+      gradient = ->(id) { "<svg width=0 height=0 style=display:block><linearGradient id=#{id}><stop stop-color=blue /></linearGradient></svg>" }
+      square   = ->(id) { "<svg width=40 height=40 style=display:block><rect width=40 height=40 fill=\"url(##{id})\" /></svg>" }
+      hidden   = ->(id) { "<div style=\"content-visibility:hidden;height:0\">#{gradient.(id)}</div>" }
+      expect(blue?(["#{hidden.('a')}#{square.('a')}", "#{gradient.('b')}#{square.('b')}"])).to eq([false, true])
+    end
+
+    it 'has what an image of one says is `auto`, wherever it is' do
+      div = '<div xmlns="http://www.w3.org/1999/xhtml" style="content-visibility:auto"><div style="height:40px;background:blue"></div></div>'
+      svg = %(<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><foreignObject width="40" height="40">#{div}</foreignObject></svg>)
+      expect(blue?(["<img style=display:block src=\"data:image/svg+xml,#{ERB::Util.url_encode(svg)}\">"])).to eq([true])
+    end
+  end
+
+  # What Capybara sees through Selenium on Chrome 159 and Firefox 162: all of it.
+  it 'hides nothing from a test, which finds, reads and uses what is in it' do
+    session = open_page(auto(inner: <<~HTML))
+      <p id="p">far text</p>
+      <a href="#there" id="l">a link</a>
+      <input id="i"><select id="s"><option>one</option><option>two</option></select>
+      <button id="b" onclick="this.textContent = 'pressed'">press</button>
+    HTML
+    expect(session).to have_css('#p', text: 'far text')
+    expect(session).to have_text('far text')
+    expect(session.find('#v').text).to include('far text')
+    session.click_button 'press'
+    expect(session).to have_button('pressed')
+    session.fill_in 'i', with: 'typed'
+    session.select 'two', from: 's'
+    expect(session.evaluate_script('[i.value, s.value]')).to eq(%w[typed two])
+    session.click_link 'a link'
+    expect(session.evaluate_script('location.hash')).to eq('#there')
+  end
+
+  # …and nothing of one that clips what is in it, which is 0 high until it is scrolled to: both.
+  it 'has nothing to see where a skipped box of no height clips it' do
+    session = open_page(auto(style: 'overflow:hidden'))
+    session.driver.browser.advance_virtual_clock_ms(100)
+    expect(session).to have_no_css('#g', wait: 0)
+    session.execute_script('v.scrollIntoView()')
+    expect(session).to have_css('#g')
+  end
+end

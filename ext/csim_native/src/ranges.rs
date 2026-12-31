@@ -31,6 +31,8 @@ pub(crate) struct RangeHandle {
     dead: RefCell<Weak<Dead>>,
     // The boundary containers' objects, start and end. Written on the main thread only.
     containers: [UnsafeCell<v8::TracedReference<v8::Object>>; 2],
+    // The document it is the selection's range of.
+    selected_in: Cell<Option<NodeId>>,
 }
 
 unsafe impl GarbageCollected for RangeHandle {
@@ -196,6 +198,7 @@ fn construct(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         id: Cell::new(None),
         dead: RefCell::new(dead),
         containers: [UnsafeCell::new(v8::TracedReference::empty()), UnsafeCell::new(v8::TracedReference::empty())],
+        selected_in: Cell::new(None),
     };
     let heap = scope.get_cpp_heap().expect("RangeBase is installed only on an isolate with a C++ heap");
     // SAFETY: the handle is moved onto the cppgc heap and its pointer straight into the wrapper, which traces it.
@@ -364,6 +367,17 @@ fn place(scope: &mut v8::PinScope<'_, '_>, ptr: &v8::cppgc::UnsafePtr<RangeHandl
         if which == w || which == BOTH {
             set_point(scope, h, w, node);
         }
+    }
+    if let Some(doc) = h.selected_in.get() {
+        let points = ranges(scope).entries.get(id as usize).and_then(|e| e.as_ref()).map(|e| e.points.map(|b| (b.node, b.offset)));
+        crate::content_visibility::hold_selection(scope, doc, points);
+    }
+}
+// `range` is what is selected in document `doc` (none: in no document any more).
+pub(crate) fn select_in(scope: &mut v8::PinScope<'_, '_>, range: v8::Local<'_, v8::Value>, doc: Option<NodeId>) {
+    if let Some(ptr) = handle_of(scope, range) {
+        // SAFETY: the handle lives while its object does, which the caller holds.
+        unsafe { ptr.as_ref() }.selected_in.set(doc);
     }
 }
 

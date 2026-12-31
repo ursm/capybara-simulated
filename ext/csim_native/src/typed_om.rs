@@ -97,6 +97,7 @@ fn computed(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, name: &str
         text.clear();
         style.computed_or_resolved_value(longhand, unscaled.as_mut(), &mut text).ok()?;
     }
+    let text = crate::style::declared_or_remembered(&style, longhand, text);
     if COMPUTED_TEXT_ALONE.contains(&name) {
         return Some(vec![Value::Opaque(text)]);
     }
@@ -236,7 +237,8 @@ fn reifies(name: &str, value: &Value) -> bool {
 
 // A value as stylo reifies it, where it does, or else by the text it serializes to.
 fn of_value(name: &str, typed: Option<TypedValueList>, text: &str) -> Vec<Value> {
-    if let Some(values) = typed.and_then(objects) {
+    // (…`auto none`, one keyword to stylo, but no `CSSKeywordValue`: both browsers')
+    if let Some(values) = typed.filter(|_| !text.starts_with("auto ")).and_then(objects) {
         if (values.len() == 1 || is_list(name)) && values.iter().all(|value| reifies(name, value)) {
             return values;
         }
