@@ -15,6 +15,7 @@
 // multiplied, are divided by it (`px`), an attribute's are as written, and the zoom is a scale of the map out of it — the
 // outer `<svg>`'s of its content box (`root_map`), an element's own of its parent's user space (`into`).
 
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use style::properties::ComputedValues;
@@ -31,6 +32,7 @@ use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
 use crate::geometry::Frame;
 use crate::sprites::AskedFor;
 use crate::svg_lengths::Lengths;
+use crate::svg_stroke;
 use crate::svg_text_layout::{scaling_text, text_layout};
 
 // An affine map `[a, b, c, d, e, f]`: (x, y) → (a·x + c·y + e, b·x + d·y + f).
@@ -546,7 +548,7 @@ fn transform_box(arena: &RealmArena, id: NodeId, vp: [f64; 2], of: Extent) -> Op
     let measure = || bbox_in(arena, id, vp, of);
     if BOXES.with_borrow(Option::is_none) { with_boxes(Some(Default::default()), measure) } else { measure() }
 }
-type Boxes = rustc_hash::FxHashMap<(NodeId, [u64; 2], [bool; 5]), Option<[f64; 4]>>;
+type Boxes = rustc_hash::FxHashMap<(NodeId, [u64; 2], [bool; 4]), Option<[f64; 4]>>;
 thread_local! {
     static BOXES: std::cell::RefCell<Option<Boxes>> = const { std::cell::RefCell::new(None) };
 }
@@ -794,15 +796,9 @@ impl Outline<'_> {
         match self {
             Outline::Rounded(rect, corners) => Shape::rounded(rect, corners),
             Outline::Ellipse(ellipse) => Shape::Ellipse(ellipse),
-            Outline::Polygon(points) => {
-                let b = union_points(points.iter().copied());
-                Shape::Path(std::rc::Rc::new(vec![(points, true)]), b)
-            }
-            Outline::Path(data) => Shape::of(&segments(&data)),
-            Outline::Data(data) => {
-                let (subpaths, bbox) = data_geometry(data);
-                Shape::Path(subpaths, bbox)
-            }
+            Outline::Polygon(points) => Shape::of(line_segments(&points, true)),
+            Outline::Path(data) => Shape::of(segments(&data)),
+            Outline::Data(data) => Shape::Path(data_geometry(data)),
         }
     }
     fn segments(self) -> Vec<Seg> {
@@ -830,18 +826,41 @@ pub(crate) enum Shape {
     Rect([f64; 4]),
     // A circle, an ellipse: centre and radii.
     Ellipse([f64; 4]),
-    // A line, a polyline, a polygon, a path: its subpaths, each its points (curves flattened) and whether it is closed;
-    // and its exact bounding box.
-    Path(std::rc::Rc<Subpaths>, Option<[f64; 4]>),
+    // A line, a polyline, a polygon, a path.
+    Path(Rc<PathGeometry>),
 }
-type Subpaths = Vec<(Vec<[f64; 2]>, bool)>;
+// A path's segments, its subpaths, and its exact bounding box.
+pub(crate) struct PathGeometry {
+    segs: Vec<Seg>,
+    subpaths: Vec<Subpath>,
+    bbox: Option<[f64; 4]>,
+}
+impl PathGeometry {
+    fn of(segs: Vec<Seg>) -> Rc<Self> {
+        Rc::new(PathGeometry { subpaths: flatten(&segs), bbox: bbox_of(&segs), segs })
+    }
+}
+// A subpath's points, its curves flattened: whether it is closed, and whether it has any curves.
+struct Subpath {
+    points: Vec<[f64; 2]>,
+    closed: bool,
+    curved: bool,
+}
 impl Shape {
     // A box with its corners rounded (`rounded_segments`).
     pub(crate) fn rounded(rect: [f64; 4], corners: [[f64; 2]; 4]) -> Shape {
-        Shape::of(&rounded_segments(rect, corners))
+        Shape::of(rounded_segments(rect, corners))
     }
-    fn of(segs: &[Seg]) -> Shape {
-        Shape::Path(std::rc::Rc::new(flatten(segs)), bbox_of(segs))
+    fn of(segs: Vec<Seg>) -> Shape {
+        Shape::Path(PathGeometry::of(segs))
+    }
+    // Its equivalent path (SVG 2 §10): a rect's from its top left corner, an ellipse's from its rightmost point, each clockwise.
+    fn segments(&self) -> Cow<'_, [Seg]> {
+        match self {
+            Shape::Rect(rect) => rounded_segments(*rect, [[0.0; 2]; 4]).into(),
+            Shape::Ellipse(ellipse) => ellipse_segments(*ellipse).into(),
+            Shape::Path(path) => (&path.segs).into(),
+        }
     }
     // Whether the point is in the shape's AREA, by the winding rule: a shape of no area holds none, as a clip leaves
     // nothing of what it clips to one.
@@ -850,9 +869,9 @@ impl Shape {
             Shape::Rect([rx, ry, w, h]) => x >= *rx && x < rx + w && y >= *ry && y < ry + h,
             Shape::Ellipse([cx, cy, rx, ry]) => *rx > 0.0 && *ry > 0.0 && ((x - cx) / rx).powi(2) + ((y - cy) / ry).powi(2) <= 1.0,
             // (…each subpath closed for its fill, the winding number or its parity)
-            Shape::Path(subpaths, _) => {
+            Shape::Path(path) => {
                 let mut winding = 0i32;
-                for (pts, _) in subpaths.iter() {
+                for Subpath { points: pts, .. } in &path.subpaths {
                     for i in 0..pts.len() {
                         let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
                         if a[1] <= y && b[1] > y && cross(a, b, [x, y]) > 0.0 {
@@ -880,7 +899,7 @@ impl Shape {
                 let at = |i: usize| (i as f64 / n as f64 * std::f64::consts::TAU).sin_cos();
                 vec![(0..n).map(at).map(|(sin, cos)| (cx + rx * cos, cy + ry * sin)).collect()]
             }
-            Shape::Path(ref subpaths, _) => subpaths.iter().map(|(pts, _)| pts.iter().map(|&[x, y]| (x, y)).collect()).collect(),
+            Shape::Path(ref path) => path.subpaths.iter().map(|subpath| subpath.points.iter().map(|&[x, y]| (x, y)).collect()).collect(),
         }
     }
 }
@@ -891,22 +910,20 @@ impl Shape {
 // — or on the attribute's text where the style has none. Emptied whole past `PATH_MEMO_LIMIT` entries.
 const PATH_MEMO_LIMIT: usize = 20_000;
 type PathCommands = style::ArcSlice<style::values::specified::svg_path::PathCommand>;
-type PathGeometry = (std::rc::Rc<Subpaths>, Option<[f64; 4]>);
 #[derive(Default)]
 struct PathMemo {
-    by_commands: rustc_hash::FxHashMap<usize, (PathCommands, PathGeometry)>,
-    by_text: std::collections::HashMap<String, PathGeometry>,
+    by_commands: rustc_hash::FxHashMap<usize, (PathCommands, Rc<PathGeometry>)>,
+    by_text: std::collections::HashMap<String, Rc<PathGeometry>>,
 }
 thread_local! {
     static PATH_MEMO: std::cell::RefCell<PathMemo> = Default::default();
 }
 // (…`found` in it, else made of `data`'s text and `keep`-t)
-fn remembered(found: impl Fn(&PathMemo) -> Option<PathGeometry>, data: impl FnOnce() -> String, keep: impl FnOnce(&mut PathMemo, PathGeometry)) -> PathGeometry {
+fn remembered(found: impl Fn(&PathMemo) -> Option<Rc<PathGeometry>>, data: impl FnOnce() -> String, keep: impl FnOnce(&mut PathMemo, Rc<PathGeometry>)) -> Rc<PathGeometry> {
     if let Some(geometry) = PATH_MEMO.with_borrow(found) {
         return geometry;
     }
-    let segs = segments(&data());
-    let geometry: PathGeometry = (std::rc::Rc::new(flatten(&segs)), bbox_of(&segs));
+    let geometry = PathGeometry::of(segments(&data()));
     PATH_MEMO.with_borrow_mut(|memo| {
         if memo.by_commands.len() + memo.by_text.len() >= PATH_MEMO_LIMIT {
             *memo = PathMemo::default();
@@ -916,7 +933,7 @@ fn remembered(found: impl Fn(&PathMemo) -> Option<PathGeometry>, data: impl FnOn
     geometry
 }
 // …by the computed value's data.
-fn data_geometry(data: &style::values::specified::svg_path::SVGPathData) -> PathGeometry {
+fn data_geometry(data: &style::values::specified::svg_path::SVGPathData) -> Rc<PathGeometry> {
     let at = data.0.as_ptr() as usize;
     remembered(
         |memo| memo.by_commands.get(&at).map(|(_, g)| g.clone()),
@@ -927,7 +944,7 @@ fn data_geometry(data: &style::values::specified::svg_path::SVGPathData) -> Path
     )
 }
 // …and a `<path>`'s: its `d` property's (a presentation attribute or CSS), else its attribute's.
-fn path_geometry(n: &NodeData, s: Option<&ComputedValues>) -> PathGeometry {
+fn path_geometry(n: &NodeData, s: Option<&ComputedValues>) -> Rc<PathGeometry> {
     if let Some(style::values::specified::svg::DProperty::Path(data)) = s.map(|s| &s.get_svg().d) {
         return data_geometry(data);
     }
@@ -995,19 +1012,13 @@ pub(crate) fn shape(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>
             Shape::Ellipse([len(&|g| px(&g.cx, vp[0], zoom), "cx", vp[0]), len(&|g| px(&g.cy, vp[1], zoom), "cy", vp[1]), rx, ry])
         }
         "line" => {
-            let pts = vec![[attr("x1", vp[0]), attr("y1", vp[1])], [attr("x2", vp[0]), attr("y2", vp[1])]];
-            let b = union_points(pts.iter().copied());
-            Shape::Path(std::rc::Rc::new(vec![(pts, false)]), b)
+            Shape::of(line_segments(&[[attr("x1", vp[0]), attr("y1", vp[1])], [attr("x2", vp[0]), attr("y2", vp[1])]], false))
         }
         "polyline" | "polygon" => {
             let pts: Vec<[f64; 2]> = numbers(n.plain_attr("points").unwrap_or("")).chunks_exact(2).map(|p| [p[0], p[1]]).collect();
-            let b = union_points(pts.iter().copied());
-            Shape::Path(std::rc::Rc::new(vec![(pts, &*n.local_name == "polygon")]), b)
+            Shape::of(line_segments(&pts, &*n.local_name == "polygon"))
         }
-        "path" => {
-            let (subpaths, bbox) = path_geometry(n, s);
-            Shape::Path(subpaths, bbox)
-        }
+        "path" => Shape::Path(path_geometry(n, s)),
         _ => return None,
     })
 }
@@ -1067,24 +1078,12 @@ fn line_segments(points: &[[f64; 2]], closed: bool) -> Vec<Seg> {
     let lines = points.iter().enumerate().map(|(i, &p)| if i == 0 { Seg::Move(p) } else { Seg::Line(p) });
     lines.chain((closed && !points.is_empty()).then_some(Seg::Close)).collect()
 }
-// A shape's geometry as its equivalent path (SVG 2 §10: a rect's from its top left corner, an ellipse's from its rightmost
-// point, each clockwise); None for an element of no geometry.
-fn equivalent_segments(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> Option<Vec<Seg>> {
-    let rect = |r: [f64; 4]| rounded_segments(r, [corner_radii(arena, n, s, r, vp).unwrap_or_default(); 4]);
-    Some(match shape(arena, n, s, vp)? {
-        Shape::Rect(r) => rect(r),
-        Shape::Ellipse(ellipse) => ellipse_segments(ellipse),
-        Shape::Path(..) if &*n.local_name == "path" => segments(&path_data(n, s)),
-        Shape::Path(_, Some([x0, y0, x1, y1])) if &*n.local_name == "rect" => rect([x0, y0, x1 - x0, y1 - y0]),
-        Shape::Path(subpaths, _) => subpaths.iter().flat_map(|(points, closed)| line_segments(points, *closed)).collect(),
-    })
-}
-// …as its data, a path's as written.
+// A shape's equivalent path as its data, a path's as written; None for an element of no geometry.
 pub(crate) fn equivalent_path(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> Option<String> {
     if &*n.local_name == "path" {
         return Some(path_data(n, s));
     }
-    Some(segments_text(&equivalent_segments(arena, n, s, vp)?, &IDENTITY))
+    Some(segments_text(&shape(arena, n, s, vp)?.segments(), &IDENTITY))
 }
 // …path data under the map `m`.
 pub(crate) fn mapped_path(data: &str, m: &Affine) -> String {
@@ -1094,7 +1093,20 @@ pub(crate) fn mapped_path(data: &str, m: &Affine) -> String {
 pub(crate) fn path_length(data: &str) -> f64 {
     Track::of(&segments(data)).map_or(0.0, |track| track.length)
 }
-// The data of a path's segments under a map: an arc's as cubics, one for each quarter turn or part of one.
+// An arc as cubics, one for each turn of `most` or part of one: the two control points and the end of each.
+pub(crate) fn arc_cubics(centre: [f64; 2], r: [f64; 2], sc @ [sin, cos]: [f64; 2], theta: f64, delta: f64, most: f64) -> impl Iterator<Item = [[f64; 2]; 3]> {
+    let pieces = (delta.abs() / most - 1e-9).ceil().max(1.0);
+    let step = delta / pieces;
+    // (…its control points along the tangents, 4/3 tan(θ/4) of the radii out)
+    let k = 4.0 / 3.0 * (step / 4.0).tan();
+    let tangent = move |t: f64| [-r[0] * t.sin() * cos - r[1] * t.cos() * sin, -r[0] * t.sin() * sin + r[1] * t.cos() * cos];
+    (0..pieces as usize).map(move |i| {
+        let (a, b) = (theta + step * i as f64, theta + step * (i + 1) as f64);
+        let (pa, pb, ta, tb) = (arc_point(centre, r, sc, a), arc_point(centre, r, sc, b), tangent(a), tangent(b));
+        [[pa[0] + k * ta[0], pa[1] + k * ta[1]], [pb[0] - k * tb[0], pb[1] - k * tb[1]], pb]
+    })
+}
+// The data of a path's segments under a map, an arc's as a cubic for each quarter turn.
 fn segments_text(segs: &[Seg], m: &Affine) -> String {
     use std::fmt::Write;
     let mut out = String::new();
@@ -1111,18 +1123,7 @@ fn segments_text(segs: &[Seg], m: &Affine) -> String {
             Seg::Line(p) => put('L', &[p]),
             Seg::Cubic(c1, c2, p) => put('C', &[c1, c2, p]),
             Seg::Quad(c, p) => put('Q', &[c, p]),
-            Seg::Arc(centre, r, sc @ [sin, cos], theta, delta, _) => {
-                let pieces = (delta.abs() / std::f64::consts::FRAC_PI_2 - 1e-9).ceil().max(1.0);
-                let step = delta / pieces;
-                // (…its control points along the tangents, 4/3 tan(θ/4) of the radii out)
-                let k = 4.0 / 3.0 * (step / 4.0).tan();
-                let tangent = |t: f64| [-r[0] * t.sin() * cos - r[1] * t.cos() * sin, -r[0] * t.sin() * sin + r[1] * t.cos() * cos];
-                for i in 0..pieces as usize {
-                    let (a, b) = (theta + step * i as f64, theta + step * (i + 1) as f64);
-                    let (pa, pb, ta, tb) = (arc_point(centre, r, sc, a), arc_point(centre, r, sc, b), tangent(a), tangent(b));
-                    put('C', &[[pa[0] + k * ta[0], pa[1] + k * ta[1]], [pb[0] - k * tb[0], pb[1] - k * tb[1]], pb]);
-                }
-            }
+            Seg::Arc(centre, r, sc, theta, delta, _) => arc_cubics(centre, r, sc, theta, delta, std::f64::consts::FRAC_PI_2).for_each(|cubic| put('C', &cubic)),
             Seg::Close => put('Z', &[]),
         }
     }
@@ -1132,7 +1133,7 @@ pub(crate) fn shape_bbox(shape: &Shape) -> Option<[f64; 4]> {
     match shape {
         Shape::Rect([x, y, w, h]) => Some([*x, *y, x + w, y + h]),
         Shape::Ellipse([cx, cy, rx, ry]) => Some([cx - rx, cy - ry, cx + rx, cy + ry]),
-        Shape::Path(_, b) => *b,
+        Shape::Path(path) => path.bbox,
     }
 }
 
@@ -1143,19 +1144,22 @@ fn local_bbox(arena: &RealmArena, id: NodeId, vp: [f64; 2]) -> Option<[f64; 4]> 
     bbox_in(arena, id, vp, Extent::DRAWN)
 }
 // What a bounding box is of: each shape's stroke too, where it is stroked (SVGBoundingBoxOptions' `stroke`) — `still`: one
-// that does not scale among them — or all that may take a point (`takes_point`: a stroke that is not painted too); and
-// which user spaces.
+// that does not scale among them — or all that may take a point (`takes_point`: a stroke that is not painted too), `hit` the
+// map from the user space it is taken in to the outer `<svg>`'s content box; and which user spaces.
 #[derive(Clone, Copy)]
 struct Extent {
     stroke: bool,
-    hit: bool,
+    hit: Option<Affine>,
     still: bool,
     zoom: Zoom,
 }
 impl Extent {
-    const DRAWN: Extent = Extent { stroke: false, hit: false, still: true, zoom: Zoom::Drawn };
+    const DRAWN: Extent = Extent { stroke: false, hit: None, still: true, zoom: Zoom::Drawn };
     const STROKED: Extent = Extent { stroke: true, ..Extent::DRAWN };
-    const HIT: Extent = Extent { hit: true, ..Extent::DRAWN };
+    // …in the user space that `m` maps to this one.
+    fn inside(self, m: &Affine) -> Extent {
+        Extent { hit: self.hit.map(|out| then(&out, m)), ..self }
+    }
 }
 fn bbox_in(arena: &RealmArena, id: NodeId, vp: [f64; 2], of: Extent) -> Option<[f64; 4]> {
     let n = arena.get(id).filter(|n| is_svg(n))?;
@@ -1172,8 +1176,8 @@ fn bbox_in(arena: &RealmArena, id: NodeId, vp: [f64; 2], of: Extent) -> Option<[
     if !renders_children(n) {
         let sh = shape(arena, n, s.as_deref(), vp)?;
         let fill = shape_bbox(&sh);
-        if of.hit {
-            return fill.map(|b| grown(b, hit_margin(s.as_deref(), vp)));
+        if let Some(out) = of.hit {
+            return fill.map(|b| grown(b, hit_margin(s.as_deref(), vp, &out)));
         }
         return match (of.stroke, s.as_deref()) {
             (true, Some(s)) if of.still || !still_stroke(s) => union_boxes(fill, stroke_bbox(&sh, s, vp)),
@@ -1184,8 +1188,9 @@ fn bbox_in(arena: &RealmArena, id: NodeId, vp: [f64; 2], of: Extent) -> Option<[
         let (map, vp) = content_space(arena, n, s.as_deref(), (IDENTITY, vp));
         children_bbox(arena, n, vp, &map, of)
     };
-    let key = (id, vp.map(f64::to_bits), [of.stroke, of.hit, of.still, matches!(of.zoom, Zoom::Dom), scaling_text()]);
-    match BOXES.with_borrow(|boxes| boxes.as_ref().map(|boxes| boxes.get(&key).copied())) {
+    let key = (id, vp.map(f64::to_bits), [of.stroke, of.still, matches!(of.zoom, Zoom::Dom), scaling_text()]);
+    // (…what may take a point is of where it is asked from, and kept by whoever asks: `kept_box`)
+    match BOXES.with_borrow(|boxes| boxes.as_ref().filter(|_| of.hit.is_none()).map(|boxes| boxes.get(&key).copied())) {
         None => measure(),
         Some(Some(known)) => known,
         Some(None) => {
@@ -1211,8 +1216,8 @@ fn children_bbox(arena: &RealmArena, n: &NodeData, vp: [f64; 2], map: &Affine, o
         if disabled(arena, cn, cs.as_deref(), vp) {
             continue;
         }
-        let Some(b) = on_deep_stack(|| bbox_in(arena, c, vp, of)) else { continue };
         let m = then(map, &own);
+        let Some(b) = on_deep_stack(|| bbox_in(arena, c, vp, of.inside(&m))) else { continue };
         let corners = [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]].map(|[x, y]| apply(&m, x, y));
         out = union_boxes(out, union_points(corners.into_iter()));
     }
@@ -1471,15 +1476,19 @@ fn instance_bbox(arena: &RealmArena, target: NodeId, tn: &NodeData, &Placed { at
             let [w, h] = [width.unwrap_or(w), height.unwrap_or(h)];
             let m = then(&then(&at, &own), &translation(x, y));
             // (…a point in none of its content past its viewport, which is cheaper told)
-            if of.hit && clips_viewport(ts.as_deref()) {
+            if of.hit.is_some() && clips_viewport(ts.as_deref()) {
                 return Some(([0.0, 0.0, w, h], m));
             }
             let (map, inner) = viewbox_map(tn, w, h);
-            Some((children_bbox(arena, tn, inner, &map, of)?, m))
+            Some((children_bbox(arena, tn, inner, &map, of.inside(&m))?, m))
         }
         _ => {
             let (own, vp) = of.zoom.into(arena, target, tn, ts.as_deref(), vp);
-            Some((bbox_in(arena, target, vp, of)?, then(&at, &own)))
+            if disabled(arena, tn, ts.as_deref(), vp) {
+                return None;
+            }
+            let m = then(&at, &own);
+            Some((bbox_in(arena, target, vp, of.inside(&m))?, m))
         }
     }
 }
@@ -1753,7 +1762,7 @@ fn graphics_at(arena: &RealmArena, mut stack: Vec<(NodeId, Space)>, [px, py]: [f
         if &*n.local_name == "use" {
             // (…most of a sheet's icons nowhere near the point, which their boxes tell: an instance's elements are
             // styled each time it is taken)
-            let elsewhere = || !instance && match (instance_box(arena, id, n, vp), invert(&m)) {
+            let elsewhere = || !instance && match (instance_box(arena, id, n, (m, vp)), invert(&m)) {
                 (Some(b), Some(inv)) => outside(b, apply(&inv, px, py)),
                 _ => true,
             };
@@ -1769,16 +1778,16 @@ fn graphics_at(arena: &RealmArena, mut stack: Vec<(NodeId, Space)>, [px, py]: [f
         }
         let Some(sh) = shape(arena, n, s, vp).filter(|sh| !empty(sh)) else { continue };
         let Some([ux, uy]) = invert(&m).map(|inv| apply(&inv, px, py)) else { continue };
-        if takes_point(s, &sh, ux, uy, vp) && (instance || !arena.is_inert(id)) {
+        if takes_point(n, s, &sh, (&m, vp), [ux, uy]) && (instance || !arena.is_inert(id)) {
             found.push(id);
         }
     }
     found
 }
-// What of the user space of the `<use>` `id`, in no instance itself, its instance may take a point in: None for
+// What of its user space, `space`, the `<use>` `id`, in no instance itself, may take a point in by its instance: None for
 // nothing.
-fn instance_box(arena: &RealmArena, id: NodeId, n: &NodeData, vp: [f64; 2]) -> Option<[f64; 4]> {
-    kept_box(arena, id, || use_bbox(arena, id, n, style(arena, id).as_ref(), vp, Extent::HIT))
+fn instance_box(arena: &RealmArena, id: NodeId, n: &NodeData, (m, vp): Space) -> Option<[f64; 4]> {
+    kept_box(arena, id, || use_bbox(arena, id, n, style(arena, id).as_ref(), vp, Extent { hit: Some(m), ..Extent::DRAWN }))
 }
 // The box `find` gives of the element `id`, in no instance: kept until a box may have moved — but not of a text's whose
 // face is still to be told.
@@ -2035,8 +2044,9 @@ fn areas_taking(s: &ComputedValues) -> (bool, bool) {
     };
     if needs_visible && !visible { (false, false) } else { areas }
 }
-// Whether a shape takes the point (ux, uy) of its user space (`areas_taking`).
-fn takes_point(s: Option<&ComputedValues>, sh: &Shape, ux: f64, uy: f64, vp: [f64; 2]) -> bool {
+// Whether the shape `sh` of the element `n`, whose user space `m` maps to its outer `<svg>`'s content box, takes the point of
+// that user space (`areas_taking`).
+fn takes_point(n: &NodeData, s: Option<&ComputedValues>, sh: &Shape, (m, vp): (&Affine, [f64; 2]), p @ [ux, uy]: [f64; 2]) -> bool {
     let Some(s) = s else { return in_fill(sh, ux, uy, true) };
     let (fill, stroke) = areas_taking(s);
     if !fill && !stroke {
@@ -2045,11 +2055,18 @@ fn takes_point(s: Option<&ComputedValues>, sh: &Shape, ux: f64, uy: f64, vp: [f6
     let svg = s.get_inherited_svg();
     let nonzero = !matches!(svg.fill_rule, style::values::generics::basic_shape::FillRule::Evenodd);
     // (…none outside its bounding box, grown by the stroke it takes: a path's edges are not walked for those)
-    if shape_bbox(sh).is_some_and(|b| outside(grown(b, if stroke { hit_margin(Some(s), vp) } else { HIT_SLACK }), [ux, uy])) {
+    if shape_bbox(sh).is_some_and(|b| outside(grown(b, if stroke { hit_margin(Some(s), vp, m) } else { HIT_SLACK }), p)) {
         return false;
     }
-    let half = half_stroke(s, vp);
-    (fill && in_fill(sh, ux, uy, nonzero)) || (stroke && half > 0.0 && in_stroke(sh, ux, uy, half))
+    (fill && in_fill(sh, ux, uy, nonzero)) || (stroke && in_stroke(n, Some(s), sh, (m, vp), p))
+}
+// Whether the point of the user space of the element `n` of the shape `sh` is in its stroke, painted or not — `m` the map from
+// there to where the width of a stroke that does not scale is its width, its outer `<svg>`'s content box (SVG 2 §8.12).
+fn in_stroke(n: &NodeData, s: Option<&ComputedValues>, sh: &Shape, (m, vp): (&Affine, [f64; 2]), p @ [x, y]: [f64; 2]) -> bool {
+    let segs = sh.segments();
+    let unit = || svg_stroke::dash_unit(n, || Track::of(&segs).map_or(0.0, |track| track.length));
+    let (m, p) = if s.is_some_and(still_stroke) { (m, apply(m, x, y)) } else { (&IDENTITY, p) };
+    svg_stroke::covers(&segs, m, s, vp, unit, p)
 }
 // …and the element whose character of the `<text>` `id` has the point in its cell and takes it, the topmost: its fill
 // and its stroke are the whole cell (SVG 2 §13.7).
@@ -2065,9 +2082,17 @@ fn text_at(arena: &RealmArena, id: NodeId, p: [f64; 2], vp: [f64; 2]) -> Option<
     });
     text_layout(arena, id, None, vp)?.iter().rev().find(|f| !f.hidden && f.holds(p) && takes(f.owner)).map(|f| f.owner)
 }
-// How far past its geometry's box a shape of the style `s` may take a point: half its stroke, and what a float rounds.
-fn hit_margin(s: Option<&ComputedValues>, vp: [f64; 2]) -> f64 {
-    s.map_or(0.0, |s| half_stroke(s, vp).max(0.0)) + HIT_SLACK
+// How far past its geometry's box a shape of the style `s` may take a point: as far as its stroke reaches — one that does not
+// scale, where `m` leads: in this user space no further than where that makes the least of a length — and what a float rounds.
+fn hit_margin(s: Option<&ComputedValues>, vp: [f64; 2], m: &Affine) -> f64 {
+    let reach = s.map_or(0.0, |_| svg_stroke::reach(s, vp));
+    HIT_SLACK + if s.is_some_and(still_stroke) { reach / least_scale(m).max(f64::MIN_POSITIVE) } else { reach }
+}
+// The least a map makes of a length of 1, whichever way it goes: its smaller singular value.
+fn least_scale(&[a, b, c, d, ..]: &Affine) -> f64 {
+    let (sum, apart) = (a * a + b * b + c * c + d * d, (a * a + b * b - c * c - d * d).hypot(2.0 * (a * c + b * d)));
+    let most = ((sum + apart) / 2.0).sqrt();
+    if most > 0.0 { (a * d - b * c).abs() / most } else { 0.0 }
 }
 const HIT_SLACK: f64 = 1e-6;
 fn grown([x0, y0, x1, y1]: [f64; 4], by: f64) -> [f64; 4] {
@@ -2092,34 +2117,30 @@ fn in_fill(sh: &Shape, x: f64, y: f64, nonzero: bool) -> bool {
     match sh {
         Shape::Rect([rx, ry, w, h]) => x >= *rx && x <= rx + w && y >= *ry && y <= ry + h,
         Shape::Ellipse(_) => sh.holds([x, y], nonzero),
-        Shape::Path(..) => in_stroke(sh, x, y, 1e-6) || sh.holds([x, y], nonzero),
+        Shape::Path(path) => path.subpaths.iter().any(|subpath| on_edge(subpath, [x, y])) || sh.holds([x, y], nonzero),
     }
+}
+// Whether the point is on one of the sides a subpath is filled between, the one back to its first point included. Lines there and
+// back along one line, which have nothing between them, have their points alone of it (Chrome and Firefox: a curve all of itself),
+// and a subpath that goes nowhere none.
+fn on_edge(Subpath { points, curved, .. }: &Subpath, p: [f64; 2]) -> bool {
+    let sides = || (0..points.len()).map(|i| [points[i], points[(i + 1) % points.len()]]);
+    let on = |[a, b]: [[f64; 2]; 2]| distance_to_segment(p, a, b) <= 1e-6;
+    sides().any(on) && match points.iter().find(|&&b| b != points[0]) {
+        Some(&b) => *curved || !in_line(points, b) || points.iter().any(|&at| on([at, at])),
+        None => false,
+    }
+}
+// …whether they are all on the line from the first to `b`.
+fn in_line(points: &[[f64; 2]], b: [f64; 2]) -> bool {
+    let a = points[0];
+    let length = (b[0] - a[0]).hypot(b[1] - a[1]);
+    points.iter().all(|&p| cross(a, b, p).abs() <= 1e-6 * length)
 }
 fn cross(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> f64 {
     (b[0] - a[0]) * (p[1] - a[1]) - (p[0] - a[0]) * (b[1] - a[1])
 }
-fn in_stroke(sh: &Shape, x: f64, y: f64, half: f64) -> bool {
-    match sh {
-        Shape::Rect([rx, ry, w, h]) => {
-            let outside = x < rx - half || x > rx + w + half || y < ry - half || y > ry + h + half;
-            let inside = x > rx + half && x < rx + w - half && y > ry + half && y < ry + h - half;
-            !outside && !inside
-        }
-        Shape::Ellipse([cx, cy, rx, ry]) => {
-            if *rx <= 0.0 || *ry <= 0.0 {
-                return false;
-            }
-            let r = ((x - cx) / rx).hypot((y - cy) / ry);
-            (r - 1.0).abs() * rx.min(*ry) <= half
-        }
-        Shape::Path(subpaths, _) => subpaths.iter().any(|(pts, closed)| {
-            let n = pts.len();
-            let edges = if *closed { n } else { n.saturating_sub(1) };
-            (0..edges).any(|i| distance_to_segment([x, y], pts[i], pts[(i + 1) % n]) <= half)
-        }),
-    }
-}
-fn distance_to_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+pub(crate) fn distance_to_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
     let len2 = dx * dx + dy * dy;
     let t = if len2 == 0.0 { 0.0 } else { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0.0, 1.0) };
@@ -2202,7 +2223,7 @@ impl Scanner<'_> {
 
 // A path's segments in absolute coordinates, each from the end of the one before.
 #[derive(Clone, Copy, PartialEq)]
-enum Seg {
+pub(crate) enum Seg {
     Move([f64; 2]),
     Line([f64; 2]),
     Cubic([f64; 2], [f64; 2], [f64; 2]),
@@ -2211,13 +2232,13 @@ enum Seg {
     Arc([f64; 2], [f64; 2], [f64; 2], f64, f64, [f64; 2]),
     Close,
 }
-// The segments of path data, as far as it parses (an error ends the path where it stands).
+// The segments of path data, as far as it parses (an error ends the path where it stands: one that begins with no `M` has none).
 fn segments(d: &str) -> Vec<Seg> {
     let mut scan = Scanner { s: d.as_bytes(), i: 0 };
     let mut out = Vec::new();
     let (mut cur, mut start) = ([0.0, 0.0], [0.0, 0.0]);
     let mut last_ctrl: Option<(u8, [f64; 2])> = None;
-    let Some(mut cmd) = scan.command() else { return out };
+    let Some(mut cmd) = scan.command().filter(|cmd| matches!(cmd, b'M' | b'm')) else { return out };
     loop {
         let rel = cmd.is_ascii_lowercase();
         let off = |p: [f64; 2], cur: [f64; 2]| if rel { [p[0] + cur[0], p[1] + cur[1]] } else { p };
@@ -2339,17 +2360,18 @@ fn arc_point(centre: [f64; 2], r: [f64; 2], [s, c]: [f64; 2], t: f64) -> [f64; 2
 }
 
 // A path's bounding box: its points and its curves' extremes — a cubic's and a quadratic's at their derivative's roots,
-// an arc's at its ellipse's axis points within the sweep.
+// an arc's at its ellipse's axis points within the sweep. A `M` that nothing is drawn from is no part of it, but where nothing
+// is drawn at all, by a `Z` alone or not: then the last one is (Chrome and Firefox).
 fn bbox_of(segs: &[Seg]) -> Option<[f64; 4]> {
     let mut pts: Vec<[f64; 2]> = Vec::new();
     let mut cur = [0.0, 0.0];
     let mut start = cur;
     for seg in segs {
+        if !matches!(seg, Seg::Move(_)) {
+            pts.push(cur);
+        }
         match *seg {
-            Seg::Move(p) => {
-                start = p;
-                pts.push(p);
-            }
+            Seg::Move(p) => start = p,
             Seg::Line(p) => pts.push(p),
             Seg::Cubic(c1, c2, p) => {
                 cubic_extremes(&mut pts, cur, c1, c2, p);
@@ -2376,6 +2398,9 @@ fn bbox_of(segs: &[Seg]) -> Option<[f64; 4]> {
             Seg::Close => {}
         }
         cur = end_of(seg).unwrap_or(start);
+    }
+    if !segs.is_empty() && segs.iter().all(|seg| matches!(seg, Seg::Move(_) | Seg::Close)) {
+        pts.push(cur);
     }
     union_points(pts.into_iter())
 }
@@ -2414,25 +2439,28 @@ fn curve_at(seg: &Seg, from: [f64; 2], t: f64) -> ([f64; 2], [f64; 2]) {
 }
 // …and its subpaths as polylines, each curve in `STEPS` steps, an arc in as many as keep to it.
 const STEPS: usize = 16;
-fn flatten(segs: &[Seg]) -> Subpaths {
-    let mut out: Subpaths = Vec::new();
+fn flatten(segs: &[Seg]) -> Vec<Subpath> {
+    let started = |at| Subpath { points: vec![at], closed: false, curved: false };
+    let mut out: Vec<Subpath> = Vec::new();
     let mut cur = [0.0, 0.0];
     for seg in segs {
-        if !matches!(seg, Seg::Move(_) | Seg::Close) && out.last().is_none_or(|(_, closed)| *closed) {
-            out.push((vec![cur], false));
+        if !matches!(seg, Seg::Move(_) | Seg::Close) && out.last().is_none_or(|last| last.closed) {
+            out.push(started(cur));
         }
         match *seg {
-            Seg::Move(p) => out.push((vec![p], false)),
+            Seg::Move(p) => out.push(started(p)),
             Seg::Close => {
                 if let Some(last) = out.last_mut() {
-                    last.1 = true;
-                    cur = last.0[0];
+                    last.closed = true;
+                    cur = last.points[0];
                 }
             }
             _ => {
                 let steps = curve_steps(seg, STEPS);
                 let points = (1..=steps).map(|i| curve_at(seg, cur, i as f64 / steps as f64).0);
-                out.last_mut().unwrap().0.extend(points);
+                let last = out.last_mut().unwrap();
+                last.points.extend(points);
+                last.curved |= steps > 1;
             }
         }
         cur = end_of(seg).unwrap_or(cur);
@@ -2507,15 +2535,24 @@ mod tests {
 
     #[test]
     fn path_hits() {
-        let square = Shape::Path(std::rc::Rc::new(flatten(&segments("M0 0 H10 V10 H0 Z"))), None);
+        let square = Shape::of(segments("M0 0 H10 V10 H0 Z"));
         assert!(in_fill(&square, 5.0, 5.0, true));
         assert!(!in_fill(&square, 15.0, 5.0, true));
-        assert!(in_stroke(&square, 10.2, 5.0, 0.5));
-        assert!(!in_stroke(&square, 5.0, 5.0, 0.5));
-        // (a stroke-only zig-zag: on its line, not in its hull)
-        let zig = Shape::Path(std::rc::Rc::new(flatten(&segments("M4 6h16M4 12h16"))), None);
-        assert!(in_stroke(&zig, 10.0, 6.4, 1.0));
-        assert!(!in_stroke(&zig, 10.0, 9.0, 1.0));
+        // (…a line's points alone, a flat curve's all: Chrome 159, Firefox 162)
+        let on = |d: &str| [0.0, 5.0, 10.0].map(|x| in_fill(&Shape::of(segments(d)), x, 0.0, true));
+        assert_eq!(on("M0 0H10"), [true, false, true]);
+        assert_eq!(on("M0 0H10H5"), [true, true, true]);
+        assert_eq!(on("M0 0C0 0 10 0 10 0"), [true, true, true]);
+        assert_eq!(on("M0 0H0z"), [false; 3]);
+        assert_eq!(on("L10 0V10"), [false; 3]);
+    }
+
+    #[test]
+    fn hit_margins() {
+        assert_eq!(least_scale(&[2.0, 0.0, 0.0, 0.5, 7.0, 9.0]), 0.5);
+        assert!((least_scale(&[3.0, 3.0, -1.0, 1.0, 0.0, 0.0]) - 2f64.sqrt()).abs() < 1e-12);
+        assert_eq!(least_scale(&[1.0, 1.0, 1.0, 1.0, 0.0, 0.0]), 0.0);
+        assert_eq!(least_scale(&[0.0; 6]), 0.0);
     }
 
     #[test]
@@ -2543,7 +2580,7 @@ mod tests {
         let segs = rounded(&n, [0.0, 0.0, 100.0, 50.0]).unwrap();
         let length = Track::of(&segs).unwrap().length;
         assert!((length - (220.0 + std::f64::consts::TAU * 10.0)).abs() < 1e-3, "{length}");
-        let rect = Shape::Path(std::rc::Rc::new(flatten(&segs)), None);
+        let rect = Shape::of(segs);
         assert!(!in_fill(&rect, 1.0, 1.0, true));
         assert!(in_fill(&rect, 5.0, 25.0, true));
         // (radii at most half a side: an `rx` of 80 on a 100-wide rect is 50; none on a rect of no width)
@@ -2591,7 +2628,7 @@ fn stroke_bbox(sh: &Shape, s: &ComputedValues, vp: [f64; 2]) -> Option<[f64; 4]>
     let subpaths = match sh {
         Shape::Rect([x, y, w, h]) => return Some([x - half, y - half, x + w + half, y + h + half]),
         Shape::Ellipse([cx, cy, rx, ry]) => return Some([cx - rx - half, cy - ry - half, cx + rx + half, cy + ry + half]),
-        Shape::Path(subpaths, _) => subpaths,
+        Shape::Path(path) => &path.subpaths,
     };
     let (cap, join, limit) = (svg.clone_stroke_linecap(), svg.clone_stroke_linejoin(), f64::from(svg.stroke_miterlimit.0));
     let unit = |a: [f64; 2], b: [f64; 2]| -> Option<[f64; 2]> {
@@ -2600,8 +2637,9 @@ fn stroke_bbox(sh: &Shape, s: &ComputedValues, vp: [f64; 2]) -> Option<[f64; 4]>
     };
     let mut pts: Vec<[f64; 2]> = Vec::new();
     let disc = |pts: &mut Vec<[f64; 2]>, p: [f64; 2]| pts.extend([[p[0] - half, p[1] - half], [p[0] + half, p[1] + half]]);
-    for (path, closed) in subpaths.iter() {
-        let path: Vec<[f64; 2]> = path.iter().copied().fold(Vec::new(), |mut v, p| {
+    for Subpath { points, closed, .. } in subpaths {
+        let drawn = *closed || points.len() > 1;
+        let path: Vec<[f64; 2]> = points.iter().copied().fold(Vec::new(), |mut v, p| {
             if v.last() != Some(&p) {
                 v.push(p);
             }
@@ -2617,8 +2655,8 @@ fn stroke_bbox(sh: &Shape, s: &ComputedValues, vp: [f64; 2]) -> Option<[f64; 4]>
             continue;
         }
         if n == 1 {
-            // (…a zero-length subpath: a round cap's disc, a square cap's square, nothing butt)
-            if !matches!(cap, Cap::Butt) {
+            // (…a zero-length subpath: a round cap's disc, a square cap's square, nothing butt — nor for a move alone)
+            if drawn && !matches!(cap, Cap::Butt) {
                 disc(&mut pts, path[0]);
             }
             continue;
@@ -2713,7 +2751,8 @@ fn unplaced(arena: &RealmArena, outer: NodeId) -> Option<Space> {
 // SVGGraphicsElement `getBBox(options)`: `id`'s bounding box in its user space, `[x, y, w, h]` — its geometry's with
 // `fill`, its stroke's with `stroke` (each shape's where it is stroked), both unioned; a `<svg>`'s and a `<symbol>`'s its
 // content's in the user space its `viewBox` establishes. None — an empty box — for an element not rendered (`display: none`, or inside
-// one: the style engine styles nothing there), one with no box of its own (`boxless`), outside a rendered `<svg>`, of neither, or of no geometry.
+// one: the style engine styles nothing there), one with no box of its own (`boxless`), outside a rendered `<svg>`, of neither, of
+// no geometry, or that its geometry disables (svgwg#1018; Firefox, where Chrome's is at its `x` and `y`).
 pub(crate) fn bbox(arena: &RealmArena, id: NodeId, fill: bool, stroke: bool) -> Option<[f64; 4]> {
     if !fill && !stroke {
         return None;
@@ -2725,6 +2764,9 @@ pub(crate) fn bbox(arena: &RealmArena, id: NodeId, fill: bool, stroke: bool) -> 
     let (_, _, vp) = placed(arena, id, Zoom::Dom).filter(|&(_, outer, _)| !undisplayed_in(arena, id, outer))?;
     // (…a `<foreignObject>`'s its box's, which nothing in a `<defs>` or the like makes: Chrome and Firefox)
     let n = arena.get(id).filter(|n| !out_of_place(arena, id) && !(is_foreign_object(n) && never_drawn(arena, id)))?;
+    if disabled(arena, n, style(arena, id).as_deref(), vp) {
+        return None;
+    }
     let bounds = |stroke| {
         let of = Extent { stroke, zoom: Zoom::Dom, ..Extent::DRAWN };
         if matches!(&*n.local_name, "svg" | "symbol") { children_bbox(arena, n, vp, &IDENTITY, of) } else { bbox_in(arena, id, vp, of) }
@@ -2784,15 +2826,16 @@ fn nearest_viewport_map(arena: &RealmArena, id: NodeId, outer: NodeId) -> Option
 
 // SVGGeometryElement `isPointInFill(point)` / `isPointInStroke(point)`: whether (x, y) of `id`'s user space is in its
 // fill area (by its `fill-rule`) or its stroke area (by its `stroke-width`, painted or not), whatever its
-// `pointer-events` and visibility; false for an element of no geometry, or not rendered.
+// `pointer-events` and visibility, rendered or not; false for an element of no geometry, or that its geometry disables, and in
+// the stroke of one in no document (Chrome and Firefox).
 pub(crate) fn point_in(arena: &RealmArena, id: NodeId, x: f64, y: f64, stroke: bool) -> bool {
     let vp = viewport_of(arena, id).unwrap_or_default();
-    let Some(n) = arena.get(id).filter(|n| is_svg(n)) else { return false };
-    let s = style(arena, id);
-    let Some(sh) = shape(arena, n, s.as_deref(), vp) else { return false };
+    let Some(n) = arena.get(id).filter(|n| is_svg(n) && (!stroke || arena.is_connected(id))) else { return false };
+    let s = style_in_place(arena, id);
+    let Some(sh) = shape(arena, n, s.as_deref(), vp).filter(|sh| !empty(sh)) else { return false };
     if stroke {
-        let half = s.as_deref().map_or(0.5, |s| half_stroke(s, vp));
-        half > 0.0 && in_stroke(&sh, x, y, half)
+        let m = placed(arena, id, Zoom::Dom).map_or(IDENTITY, |(m, ..)| m);
+        in_stroke(n, s.as_deref(), &sh, (&m, vp), [x, y])
     } else {
         in_fill(&sh, x, y, !s.is_some_and(|s| matches!(s.get_inherited_svg().fill_rule, style::values::generics::basic_shape::FillRule::Evenodd)))
     }
@@ -2916,7 +2959,7 @@ impl Track {
     // …a shape's, in a viewport of the size `vp`.
     fn of_shape(arena: &RealmArena, id: NodeId, vp: [f64; 2]) -> Option<Rc<Self>> {
         let n = arena.get(id).filter(|n| is_svg(n))?;
-        Self::of(&equivalent_segments(arena, n, style(arena, id).as_deref(), vp)?)
+        Self::of(&shape(arena, n, style(arena, id).as_deref(), vp)?.segments())
     }
     fn mapped(&self, m: &Affine) -> Option<Self> {
         let linear = [m[0], m[1], m[2], m[3], 0.0, 0.0];
@@ -2993,16 +3036,20 @@ impl TextPath {
     }
 }
 
-// SVGGeometryElement `getTotalLength()`: the length of `id`'s path; None for an element of no geometry.
+// SVGGeometryElement `getTotalLength()`: the length of `id`'s path — 0, one its geometry disables — and None for an element of no
+// geometry.
 pub(crate) fn total_length(arena: &RealmArena, id: NodeId) -> Option<f64> {
     let n = arena.get(id).filter(|n| is_svg(n))?;
-    let segs = equivalent_segments(arena, n, style(arena, id).as_deref(), viewport_of(arena, id).unwrap_or_default())?;
-    Some(Track::of(&segs).map_or(0.0, |track| track.length))
+    let (s, vp) = (style(arena, id), viewport_of(arena, id).unwrap_or_default());
+    let sh = shape(arena, n, s.as_deref(), vp)?;
+    Some(Track::of(&sh.segments()).filter(|_| !empty(&sh)).map_or(0.0, |track| track.length))
 }
 // SVGGeometryElement `getPointAtLength(distance)`: the point `distance` along `id`'s path — clamped to it, its start for
-// one of no length; None for an element of no geometry, or a path of no points.
+// one of no length; None for an element of no geometry, or one that disables it, or a path of no points.
 pub(crate) fn point_at_length(arena: &RealmArena, id: NodeId, distance: f64) -> Option<[f64; 2]> {
-    Some(shape_track(arena, id)?.at(distance).0)
+    let vp = viewport_of(arena, id).unwrap_or_default();
+    let sh = shape(arena, arena.get(id).filter(|n| is_svg(n))?, style(arena, id).as_deref(), vp).filter(|sh| !empty(sh))?;
+    Some(Track::of(&sh.segments())?.at(distance).0)
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
@@ -3081,7 +3128,8 @@ fn point_in_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 fn total_length_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::node_handle::node_arg(scope, args.get(0)) else { return rv.set_null() };
     match measured(scope, |arena| total_length(arena, id)) {
-        Some(len) => rv.set_double(len),
+        // (…an IDL `float`)
+        Some(len) => rv.set_double(f64::from(len as f32)),
         None => rv.set_null(),
     }
 }

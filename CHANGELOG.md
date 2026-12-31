@@ -165,6 +165,11 @@
   shown, as one of them grows — whether or not a script asks where it is; and an adjustment of scroll anchoring fires `scrollend`.
   Either, in a closed `<details>` or in another box whose contents are skipped, does as it is shown, or read by a script.
   Nothing moves it before that: its content emptied and filled again meanwhile, it is where it was.
+- **A click lands on an SVG shape's stroke where it is drawn**: its dashes and not the gaps between them, its caps and mitered corners, a
+  `non-scaling-stroke` by its width on the page; `isPointInStroke()` answers the same. A line's fill takes a click at its
+  points alone.
+- An SVG shape with a `pathLength` of 0 has no dashes, one of no size no `getBBox()` nor points along it, and the moves of a path that
+  nothing is drawn from are not in its box. A text of `text-rendering: geometricPrecision` measures the same at any zoom.
 
 ### Navigation
 
