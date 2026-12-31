@@ -13,10 +13,11 @@ use style::values::generics::easing::BeforeFlag;
 use style::servo_arc::Arc;
 
 use crate::animations::{
-    AnimationId, Animations, CompositeOperation, ComputedFrame, ComputedKeyframes, EffectTiming, FillMode, Keyframe,
+    AnimationId, Animations, CompositeOperation, ComputedFrame, ComputedKeyframes, EffectTiming, FillMode, Keyframe, Offset,
     Phase, PlayState, Target,
 };
 use crate::css::CssKind;
+use crate::scroll_timelines::Timeline;
 
 // What a CSS transition is besides an animation and its owner (css.rs): the property it transitions; the style change
 // that started it, among its owner's — what transitions of one element sort by (css-transitions-2 §4.1); the value it
@@ -294,15 +295,15 @@ impl Animations {
         };
         let frame = |keyframe: usize, offset: f64, value: &AnimationValue| ComputedFrame {
             keyframe,
-            offset,
+            offset: Offset::At(offset),
             easing: None,
             composite: CompositeOperation::Replace,
             value: value.clone(),
         };
         let e = self.effects.get_mut(&effect).unwrap();
         e.keyframes = vec![
-            Keyframe { offset: 0.0, easing: None, composite: None, block: block(&from), written: None },
-            Keyframe { offset: 1.0, easing: None, composite: None, block: block(&to), written: None },
+            Keyframe { offset: Offset::At(0.0), easing: None, composite: None, block: block(&from), written: None },
+            Keyframe { offset: Offset::At(1.0), easing: None, composite: None, block: block(&to), written: None },
         ];
         // (Its keyframes are values already: nothing computes them again.)
         e.computed = Some(ComputedKeyframes {
@@ -314,7 +315,7 @@ impl Animations {
         });
         e.given = true;
         self.set_target(effect, Some(owner.clone()));
-        let id = self.new_animation(Some(effect), Some(0.0));
+        let id = self.new_animation(Some(effect), Some(Timeline::Document(0.0)));
         let transition = CssTransition {
             property: change.property.clone(),
             generation,

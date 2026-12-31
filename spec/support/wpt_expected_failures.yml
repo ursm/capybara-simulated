@@ -1271,8 +1271,6 @@ css/css-contain/content-visibility/content-visibility-anchor-positioning-007.htm
 css/css-contain/content-visibility/content-visibility-animation-with-scroll-timeline-in-auto-subtree.html:
 - Animation with scroll-timeline should be affected c-v
 - "[harness] TIMEOUT"
-css/css-contain/content-visibility/content-visibility-animation-with-scroll-timeline-in-hidden-subtree.html:
-- Animation with scroll-timeline should be affected c-v
 css/css-contain/content-visibility/content-visibility-auto-text-fragment.html:
 - Fragment navigation with content-visibility; range across blocks
 - Fragment navigation with content-visibility; single text
@@ -15255,6 +15253,50 @@ sanitizer-api/trustedhtml-unvetted-parser-options.html:
 - 'ShadowRoot.setHTMLUnsafe: TrustedHTML with runScripts true throws'
 - 'ShadowRoot.setHTMLUnsafe: TrustedHTML with the "default" sanitizer preset throws'
 - 'ShadowRoot.setHTMLUnsafe: string with a sanitizer config throws'
+scroll-animations/animation-trigger/parsing/timeline-trigger-name-parsing.html:
+- Property timeline-trigger-name value '  --abc'
+- Property timeline-trigger-name value '--a, none, --b'
+- Property timeline-trigger-name value '--aBc'
+- Property timeline-trigger-name value '--abc'
+- Property timeline-trigger-name value '--bar, --foo'
+- Property timeline-trigger-name value '--foo, --bar'
+- Property timeline-trigger-name value 'none'
+- Property timeline-trigger-name value 'none, none'
+- e.style['timeline-trigger-name'] = "  --abc" should set the property value
+- e.style['timeline-trigger-name'] = "--a, none, --b" should set the property value
+- e.style['timeline-trigger-name'] = "--aBc" should set the property value
+- e.style['timeline-trigger-name'] = "--abc" should set the property value
+- e.style['timeline-trigger-name'] = "--bar, --foo" should set the property value
+- e.style['timeline-trigger-name'] = "--foo, --bar" should set the property value
+- e.style['timeline-trigger-name'] = "inherit" should set the property value
+- e.style['timeline-trigger-name'] = "initial" should set the property value
+- e.style['timeline-trigger-name'] = "none" should set the property value
+- e.style['timeline-trigger-name'] = "none, none" should set the property value
+- e.style['timeline-trigger-name'] = "revert" should set the property value
+- e.style['timeline-trigger-name'] = "unset" should set the property value
+scroll-animations/css/scroll-timeline-on-pseudo-like-part.html:
+- timeline.source does not expose pseudo-like part
+scroll-animations/responsive/repaint-after-finished.html:
+- "== scroll-animations/responsive/repaint-after-finished-ref.html (never ready to
+  capture)"
+scroll-animations/scroll-timelines/pseudo-element-scroll-source.html:
+- "[harness] TIMEOUT"
+- scroll timeline on ::after with named scroller is active and tracks its scroll position
+- scroll timeline on ::after with self scroller is active and tracks its scroll position
+- scroll timeline on ::before with named scroller is active and tracks its scroll
+  position
+- scroll timeline on ::before with self scroller is active and tracks its scroll position
+scroll-animations/scroll-timelines/scroll-timeline-source-single-axis-inactive.html:
+- CSS anonymous ScrollTimeline falls back when no ancestor matches the axis
+scroll-animations/scroll-timelines/scroll-timeline-source-single-axis-outer.html:
+- ScrollTimeline skips non-matching ancestor scroll containers
+scroll-animations/scroll-timelines/scroll-timeline-source-single-axis-progress.html:
+- Timeline progress follows the matched source's scroll offset
+- Timeline progress is measured from the matched source's scroll origin
+scroll-animations/scroll-timelines/scroll-timeline-source-single-axis-viewport-writing-mode.html:
+- ScrollTimeline resolves the viewport fallback axis using the viewport writing mode
+scroll-animations/view-timelines/view-timeline-source-single-axis-outer.html:
+- ViewTimeline skips non-matching ancestor scroll containers
 selection/bidi/modify-extend-by-character.html:
 - 'LTR-RTL context in LTR paragraph: extend left 3 chars'
 - 'LTR-RTL context in LTR paragraph: extend right 3 chars'
@@ -16111,21 +16153,7 @@ web-animations/interfaces/Animatable/getAnimations-pseudoElement-option-on-view-
 - Returns view transition animations with pseudoElement option
 web-animations/interfaces/Animatable/getAnimations.html:
 - Returns animations on functional pseudo-element when it is specified
-web-animations/interfaces/Animation/animation-range-invalid.html:
-- Range with font-relative units via direct typed CSSOM using CSSMathSum with range
-  names
-- Range with font-relative units via direct typed CSSOM without range names
-- Range with font-relative units via typed CSSOM using CSSMathSum with range names
-- Range with font-relative units via typed CSSOM using CSSMathSum without range names
-- Range with font-relative units via typed CSSOM with range names
-- Range with font-relative units via typed CSSOM without range names
-- Range with invalid range name in string
-- Range with invalid range name via dictionary
-- Range with invalid range name with offset
-- range with font-relative units via string
-- range with font-relative units via string in calc
 web-animations/interfaces/Animation/style-change-events.html:
-- All property keys are recognized
 - Animation.commitStyles produces expected style change events
 web-animations/interfaces/AnimationEffect/getComputedTiming.html:
 - getComputedTiming().startTime for a negative delay

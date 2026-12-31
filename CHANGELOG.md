@@ -97,6 +97,14 @@
 
 ### Styles
 
+- **Scroll-driven animations**: `animation-timeline: scroll()` and `view()` have an animation as far on as the page is scrolled, or as
+  the element is through the viewport; they ran by the clock, though `CSS.supports()` said they were known. `animation-timeline: none`
+  holds one at its start.
+- **`ScrollTimeline` and `ViewTimeline`**, as an animation's `timeline` or `animate()`'s, `Animation.timeline` of a CSS animation on
+  one, and the times of an animation on one in percent (`CSSUnitValue`s), as in its events.
+- **`animation-range`**, the timeline ranges (`entry 25%`) in `@keyframes` and in a script's keyframes, `rangeStart` and `rangeEnd`,
+  and the timelines an element names: `scroll-timeline`, `view-timeline` and `timeline-scope`.
+- The `elapsedTime` of an `animationiteration` as an animation goes back is that of the boundary it crosses, one iteration further on.
 - An element taken out of the page and put elsewhere begins its CSS animations again and ends its transitions, as in a browser;
   they went on. `moveBefore()` keeps them.
 - `::backdrop` is the box its own `inset`, `width`, `height`, margins, padding and borders make, drawn and clicked there, transformed

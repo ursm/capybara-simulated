@@ -303,6 +303,10 @@ const TREES = [
                                        // `getAnimations`, plus the timing algorithms all three specs share.
                                        // Every motion library (motion-one, GSAP's WAAPI path, Turbo's view
                                        // transitions) drives animation through this rather than through CSS.
+  'scroll-animations',                 // Scroll-driven animations: `animation-timeline`, `scroll()` and `view()`, the named
+                                       // timelines and `timeline-scope`, `animation-range`, `ScrollTimeline` and
+                                       // `ViewTimeline` — the content a page reveals, the header it shrinks and the
+                                       // progress bar it fills as it is scrolled.
   'css/filter-effects',                // `filter` / `backdrop-filter`: the functions, the `<filter>` primitives, the
                                        // Backdrop Root, what they contain — reftests of the painter, mostly.
   'css/compositing',                   // `mix-blend-mode` / `background-blend-mode` / `isolation`.

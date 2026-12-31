@@ -1577,6 +1577,10 @@ pub(crate) struct RealmState {
     pub(crate) pointed: Option<NodeId>,
     pub(crate) pointed_at: Option<u32>,
     pub(crate) look_asked: bool,
+    // Whether any animation is on a scroll-driven timeline, and the geometry generation a rendering update last looked at those
+    // on (scroll_timelines.rs).
+    pub(crate) follows_scrolls: std::cell::Cell<bool>,
+    pub(crate) timelines_looked: Option<u32>,
     // How many changes may have moved a box from under a pointer that stays, or one there (`note_felt`).
     pub(crate) felt: std::cell::Cell<u32>,
     // …and what the last hit test found, with what it saw (hit_test.rs `topmost`).
@@ -1752,6 +1756,8 @@ pub(crate) struct RealmState {
     pub(crate) last_selected: std::cell::RefCell<rustc_hash::FxHashMap<NodeId, NodeId>>,
     // Its anchors, and the boxes placed by them (anchors.rs).
     pub(crate) anchors: crate::anchors::Anchors,
+    // …its elements that name timelines (scroll_timelines.rs).
+    pub(crate) timeline_names: crate::scroll_timelines::TimelineNames,
     // …its boxes that skip their contents away from the viewport, and the sizes remembered (content_visibility.rs).
     pub(crate) content_visibility: crate::content_visibility::ContentVisibility,
     // …and what its containers of scroll states are shown in (scroll_state.rs).
@@ -2503,6 +2509,7 @@ impl RealmArena {
         }
         self.popovers.forget(id);
         self.anchors.forget(id);
+        self.timeline_names.forget(id);
         self.scroll_states.forget(id);
         self.content_visibility.forget(id);
         if !self.open_dialogs.is_empty() {
@@ -2611,6 +2618,8 @@ impl RealmArena {
         self.pointed = None;
         self.pointed_at = None;
         self.look_asked = false;
+        self.follows_scrolls.set(false);
+        self.timelines_looked = None;
         self.last_hit = None;
         self.tree_order = Default::default();
         self.active = None;
@@ -4460,6 +4469,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::foreign_observations::install(scope, ns);
     crate::observations::install(scope, ns);
     crate::content_visibility::install(scope, ns);
+    crate::scroll_timelines::install(scope, ns);
     crate::intersection_observers::install(scope, ns);
     crate::scroll_events::install(scope, ns);
     crate::timers::install(scope, ns, context_id);
@@ -7198,6 +7208,7 @@ fn style_tick_unguarded(
 ) {
     let now = realm_clock(scope);
     let cid = realm_id(scope);
+    crate::scroll_timelines::update(scope, cid, false);
     let d = dom(scope);
     let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return };
     // (The Web Animations' frame first: it moves their timeline, and the flush composes what it moved — those of an owner
@@ -7235,6 +7246,7 @@ fn style_commit_pending(
     let cid = realm_id(scope);
     style_op(scope, cid, |scope| {
         let now = realm_clock(scope);
+        crate::scroll_timelines::update(scope, cid, true);
         let d = dom(scope);
         let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return };
         engine.find_skipped_animations(arena);
@@ -7258,7 +7270,8 @@ fn style_commit_pending(
 // not: one a reaction in that checkpoint removed is owed it still, as one a style change removed is its cancel event
 // (Chrome) — `pseudo` null for an element's own, the animation's name or the transition's property, its `elapsedTime`
 // (`time`); a playback event's (`finish`, `cancel`, `remove`): target null, its `currentTime` (`time`) and
-// `timelineTime`, null for none. `animation` the engine's id of the animation it is about.
+// `timelineTime`, null for none, and `name` their unit: `ms`, or `percent` on a progress timeline. `animation` the engine's id of
+// the animation it is about.
 fn style_take_animation_events(
     scope: &mut v8::PinScope<'_, '_>,
     _args: v8::FunctionCallbackArguments<'_>,
@@ -7360,6 +7373,7 @@ pub(crate) fn discard_realm(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     crate::pointer::realm_gone(scope, cid);
     retire_context(scope, cid);
     dom(scope).arena.discard_realm(cid);
+    crate::observations::owe_foreign(scope);
     if let Some(engine) = dom(scope).styles.get_mut(&cid) {
         engine.web_animations_op(|model| model.document_inactive());
     }

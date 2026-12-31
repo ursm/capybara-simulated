@@ -63,7 +63,7 @@ TENTATIVE_REASON = 'Unratified `.tentative` spec — auto-classified out-of-scop
 # the driver has the screen alone, and nothing a page's script or a session can ask is answered from a printed page. What
 # they share with the columns of a multi-column container (break rules, boxes of one piece) the rest of that tree holds.
 def print_path?(rel)
-  rel.match?(%r{\Acss/css-(?:anchor-position|break)/.*-print\.\w+\z})
+  rel.match?(%r{\A(?:css/css-(?:anchor-position|break)|scroll-animations)/.*-print\.\w+\z})
 end
 PRINT_REASON = 'Needs a PAGED medium: the test is printed and its pages compared (the `-print` name flag of WPT). The driver ' \
   'renders to the screen alone, with no page boxes, and nothing a script or a session can ask reads a printed page. ' \
@@ -273,7 +273,10 @@ NEITHER_SHIPS = {
     ['`CSSSupportsConditionRule` (css-conditional-5 #the-csssupportscondition-interface)',
      'both lack the interface, and drop an `@supports-condition` rule', '2026-12-31', '2026-12-31'],
   %r{\Asvg/idlharness\.window\.js ShadowAnimation } =>
-    ['`ShadowAnimation` (SVG 2 #InterfaceShadowAnimation)', 'both lack the interface', '2026-12-31', '2026-12-31']
+    ['`ShadowAnimation` (SVG 2 #InterfaceShadowAnimation)', 'both lack the interface', '2026-12-31', '2026-12-31'],
+  %r{\Ascroll-animations/css/timeline-names-ident-function\.html } =>
+    ['the `ident()` function (css-values-5 #ident), here as a timeline\'s name',
+     'both have `CSS.supports("scroll-timeline-name", "ident(\"--a\" 1)")` false', '2026-12-31', '2026-12-31']
 }.transform_values {|what, answers, measured = '2026-12-30', ruled = '2026-12-30'|
   "No engine ships it: #{what} is in neither Chrome 159 nor Firefox 162 (#{answers}; measured #{measured}). Ruled out of scope " \
     "by the user #{ruled} (CLAUDE.md rule 1) until Chrome or Firefox ships it."

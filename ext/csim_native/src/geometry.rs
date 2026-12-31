@@ -407,6 +407,10 @@ pub(crate) fn carries(arena: &RealmArena, id: NodeId) -> bool {
     arena.get(id).is_some_and(|n| laid(arena, n).is_some()) || sticky_box(arena, id).is_some()
 }
 fn stuck(arena: &RealmArena, id: NodeId, carried: [f64; 2]) -> Option<[f64; 2]> {
+    stuck_in(arena, id, carried, scrollport(arena, id)?)
+}
+// …were `port` the scrollport it sticks within.
+fn stuck_in(arena: &RealmArena, id: NodeId, carried: [f64; 2], port: [f64; 4]) -> Option<[f64; 2]> {
     let StickyBox { rect: [bx, by, bw, bh], margins: [mt, mr, mb, ml], legend } = sticky_box(arena, id)?;
     let block = sticky_containing_block(arena, id)?;
     let cb = if legend {
@@ -417,7 +421,6 @@ fn stuck(arena: &RealmArena, id: NodeId, carried: [f64; 2]) -> Option<[f64; 2]> 
     } else {
         containing_rect(arena, block)?
     };
-    let port = scrollport(arena, id)?;
     // (…the sticky boxes it is in having carried it, and its containing block)
     let port = [port[0] - carried[0], port[1] - carried[1], port[2], port[3]];
     let style = box_style(arena, id)?;
@@ -448,6 +451,47 @@ fn stuck(arena: &RealmArena, id: NodeId, carried: [f64; 2]) -> Option<[f64; 2]> 
         dx = dx.clamp((cb[0] - bx + ml).min(0.0), (cb[0] + cb[2] - mr - bx - bw).max(0.0));
     }
     (dx != 0.0 || dy != 0.0).then_some([dx, dy])
+}
+
+// The sticky boxes that carry `id` as scroll container `source` scrolls, the outermost first, itself the last where it is one.
+pub(crate) fn sticky_boxes(arena: &RealmArena, id: NodeId, source: NodeId) -> Vec<NodeId> {
+    let around = std::iter::successors(Some(id), |&at| scrolled_by(arena, at).map(|(p, _)| p)).take_while(|&at| at != source);
+    let mut sticky: Vec<NodeId> = around.filter(|&at| sticky_box(arena, at).is_some() && scroller_around(arena, at).or(arena.layout_root) == Some(source)).collect();
+    sticky.reverse();
+    sticky
+}
+// …how far they would have carried it along `axis` were that scrolled to `to`.
+pub(crate) fn stuck_at(arena: &RealmArena, sticky: &[NodeId], source: NodeId, axis: usize, to: f64) -> f64 {
+    let from = arena.get(source).map_or(0.0, |n| n.scroll[axis]);
+    let mut carried = [0.0; 2];
+    for &of in sticky {
+        let port = scrollport(arena, of).map(|mut port| {
+            port[axis] += to - from;
+            port
+        });
+        let [dx, dy] = port.and_then(|port| stuck_in(arena, of, carried, port)).unwrap_or([0.0; 2]);
+        carried = [carried[0] + dx, carried[1] + dy];
+    }
+    carried[axis]
+}
+// The box of a view timeline's subject on the page as it was laid out, `[x, y, w, h]`: no transform of a box moves it (Scroll
+// Animations 1 §3.1) — but an SVG graphics element, which has its geometry's, where that is drawn.
+pub(crate) fn subject_box(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
+    if crate::svg_geometry::outer_svg(arena, id).is_none() {
+        return own_box(arena, id);
+    }
+    let ([x, y, w, h], [dx, dy]) = (crate::svg_geometry::client_rect(arena, id)?, scroll_shift(arena, id));
+    Some([x + dx, y + dy, w, h])
+}
+// …and the scrollport of `id`, the viewport for the root, with nothing scrolled.
+pub(crate) fn port_laid_out(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
+    if Some(id) == arena.layout_root {
+        let [w, h] = arena.viewport;
+        return Some([0.0, 0.0, w, h]);
+    }
+    let b = laid(arena, arena.get(id)?)?;
+    let e = scrollport_edges(arena, id, b.edges);
+    Some([b.x + e[7], b.y + e[4], b.w - e[5] - e[7], b.h - e[4] - e[6]])
 }
 
 // A sticky box's containing block: its nearest BLOCK CONTAINER — past a box-less ancestor, past the table parts it sits
@@ -666,6 +710,10 @@ pub(crate) fn scroll_range(arena: &RealmArena, id: NodeId) -> Option<[[f64; 2]; 
         if from_start == 1.0 { [0.0, reach] } else { [-reach, 0.0] }
     };
     Some([span(w, port_w, from_left), span(h, port_h, from_top)])
+}
+// …how far that reaches, to no whole pixel.
+pub(crate) fn scroll_reach(arena: &RealmArena, id: NodeId) -> Option<[f64; 2]> {
+    region_and_port(arena, id).map(|([w, h, ..], [port_w, port_h])| [w - port_w, h - port_h])
 }
 // Whether its region reaches past its scrollport in each axis, by however little (`scroll_range` may have it nowhere to go).
 pub(crate) fn overflows_port(arena: &RealmArena, id: NodeId) -> [bool; 2] {

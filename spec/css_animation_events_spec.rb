@@ -119,6 +119,17 @@ RSpec.describe 'CSS animation and transition events' do
     expect(log.last).to eq('animationend:grow:0.6:a:true')
   end
 
+  # …and going back, the end of the one it comes back to (Chrome 159, Firefox 162: `iteration 2`, `iteration 1`).
+  it 'names the boundary an animation goes back across' do
+    s = page('<div id="a" style="animation: grow 1s 3 linear paused"></div>')
+    watch(s)
+    [2500, 500].each do |time|
+      drain s
+      s.execute_script("document.getElementById('a').getAnimations()[0].currentTime = #{time}")
+    end
+    expect(drain(s).grep(/animationiteration/)).to eq(['animationiteration:grow:2:a:true', 'animationiteration:grow:1:a:true'])
+  end
+
   # …and ONE per frame, not one per boundary: a frame that spans several iterations owes a single
   # event, naming the iteration it landed on (Chrome-measured — 19 boundaries over four frames fire
   # four events). Here 40ms iterations against the driver's 100ms step cross one or two at a time.

@@ -5,14 +5,17 @@
 
 use crate::numbers::to_js_string;
 use style::properties::animated_properties::AnimationValue;
+use style::values::specified::animation::TimelineRangeName;
+use style_traits::ToCss;
 
 use crate::animations::{
-    AnimationError, AnimationId, CompositeOperation, EffectId, EffectTiming, FillMode, Keyframe, Phase,
+    AnimationError, AnimationId, CompositeOperation, EffectId, EffectTiming, FillMode, Keyframe, Offset, Phase,
     PlayState, PlaybackDirection, ReplaceState, Signal, Target,
 };
 use crate::css_animations::Overrides;
 use crate::dom::{dom, nid_arg, realm_id, realm_succeeded, register, style_op, RealmArena};
-use crate::style::StyleEngine;
+use crate::scroll_timelines::{AttachmentRange, Timeline};
+use crate::style::{KeyframeText, StyleEngine};
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     register(scope, ns, "animationFrameDue", animation_frame_due);
@@ -22,6 +25,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "animCall", anim_call);
     register(scope, ns, "animState", anim_state);
     register(scope, ns, "animTiming", anim_timing);
+    register(scope, ns, "animTimeline", anim_timeline);
+    register(scope, ns, "animRange", anim_range);
     register(scope, ns, "animOverallProgress", anim_overall_progress);
     register(scope, ns, "animTimingCheck", anim_timing_check);
     register(scope, ns, "animSignals", anim_signals);
@@ -227,9 +232,10 @@ fn timing_arg(engine: &StyleEngine, items: &[Item]) -> Result<EffectTiming, Stri
         iteration_start,
         iterations,
         duration,
+        auto_duration,
         direction,
         easing: engine.easing(&easing),
-        written: Some(Box::new(crate::animations::WrittenTiming { auto_duration, easing })),
+        written_easing: Some(easing.into()),
     })
 }
 
@@ -251,11 +257,8 @@ fn timing_items(t: &EffectTiming) -> [Item; 8] {
         PlaybackDirection::Alternate => "alternate",
         PlaybackDirection::AlternateReverse => "alternate-reverse",
     };
-    let easing = t.written.as_ref().map_or_else(|| style_traits::ToCss::to_css_string(&t.easing), |w| w.easing.clone());
-    let duration = match &t.written {
-        Some(w) if w.auto_duration => Item::Text("auto".into()),
-        _ => Item::Number(t.duration),
-    };
+    let easing = t.written_easing.as_deref().map_or_else(|| style_traits::ToCss::to_css_string(&t.easing), str::to_owned);
+    let duration = if t.auto_duration { Item::Text("auto".into()) } else { Item::Number(t.duration) };
     [
         Item::Number(t.delay),
         Item::Number(t.end_delay),
@@ -288,7 +291,7 @@ fn keyframes_arg(engine: &StyleEngine, arena: &RealmArena, items: &[Item]) -> Re
     Ok(frames
         .into_iter()
         .map(|f| Keyframe {
-            offset: f.computed,
+            offset: f.written.offset.filter(|o| matches!(o, Offset::Named(..))).unwrap_or(Offset::At(f.computed)),
             easing: f.written.easing.as_deref().map(|e| engine.easing(e)),
             composite: composite_arg(f.written.composite.as_deref()),
             block: engine.keyframe_block(&f.written.declared),
@@ -377,6 +380,10 @@ fn anim_effect_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
                     if named { given.get_mut(i).map_or(Item::Nothing, std::mem::take) } else { item }
                 });
                 let timing = match timing_arg(engine, &merged.collect::<Vec<_>>()) {
+                    // (…Chrome and Firefox, where web-animations-2 has each iteration take none of the timeline)
+                    Ok(timing) if timing.iterations.is_infinite() && engine.web_animations.runs_on_progress(id) => {
+                        return rv.set(string_value(scope, "iterations cannot be infinite on a progress timeline"));
+                    },
                     Ok(timing) => timing,
                     Err(message) => return rv.set(string_value(scope, &message)),
                 };
@@ -450,23 +457,35 @@ fn anim_effect_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     });
 }
 
-// __dom.animNew(effect | 0, timeline origin time | null) -> animation id.
+// A timeline as the bindings name it: a document timeline by its origin time, argument `at`, a progress one by its id, the
+// one after it; null and undefined for none.
+fn timeline_arg(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, at: i32) -> Option<Timeline> {
+    let origin = number_arg(scope, args.get(at)).map(Timeline::Document);
+    origin.or_else(|| number_arg(scope, args.get(at + 1)).map(|id| Timeline::Progress(id as crate::scroll_timelines::TimelineId)))
+}
+
+// __dom.animNew(effect | 0, timeline…) -> animation id (`timeline_arg`).
 fn anim_new(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     with_engine_marking(scope, |scope, engine, _arena| {
         let effect = number_arg(scope, args.get(0)).map(|n| n as EffectId).filter(|&e| e != 0);
-        let timeline = number_arg(scope, args.get(1));
+        let timeline = timeline_arg(scope, &args, 1);
         let id = engine.web_animations_op(|model| model.new_animation(effect, timeline));
         rv.set(v8::Integer::new_from_unsigned(scope, id).into());
     });
 }
 
-// __dom.animCall(animation, method, arg) -> undefined, or the name of the error the method throws
+// __dom.animCall(animation, method, arg…) -> undefined, or the name of the error the method throws
 // (`InvalidStateError`, `TypeError`).
 fn anim_call(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     with_engine_marking(scope, |scope, engine, arena| {
         let Some(id) = number_arg(scope, args.get(0)).map(|n| n as AnimationId) else { return };
         let method = string_arg(scope, args.get(1)).unwrap_or_default();
         let arg = number_arg(scope, args.get(2));
+        let timeline = if method == "timeline" { timeline_arg(scope, &args, 2) } else { None };
+        let edge = match method.as_str() {
+            "rangeStart" | "rangeEnd" => engine.range_edge(&string_arg(scope, args.get(2)).unwrap_or_default(), method == "rangeStart"),
+            _ => None,
+        };
         at_time(engine, arena);
         let result = engine.web_animations_op(|model| {
             if !model.animations.contains_key(&id) {
@@ -500,14 +519,22 @@ fn anim_call(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
                     model.set_effect(id, arg.map(|n| n as EffectId).filter(|&e| e != 0));
                     model.script_timed(id);
                     // (A CSS animation playing an effect of the page's is the page's to time and fill.)
-                    if let Some(css) = model.animations.get_mut(&id).unwrap().css.as_mut().and_then(|c| c.animation_mut()) {
-                        css.overridden = Overrides::all();
-                    }
+                    model.override_animation(id, Overrides::all() - Overrides::TIMELINE - Overrides::RANGE_START - Overrides::RANGE_END);
                     Ok(())
                 },
                 "timeline" => {
-                    model.set_timeline(id, arg);
+                    model.set_timeline(id, timeline);
+                    model.override_animation(id, Overrides::TIMELINE);
                     Ok(())
+                },
+                "rangeStart" | "rangeEnd" => match edge {
+                    Some(edge) => {
+                        let (start, was) = (method == "rangeStart", model.animations[&id].range.clone());
+                        model.override_animation(id, if start { Overrides::RANGE_START } else { Overrides::RANGE_END });
+                        model.set_range(id, if start { AttachmentRange { start: edge, ..was } } else { AttachmentRange { end: edge, ..was } });
+                        Ok(())
+                    },
+                    None => Err(AnimationError::Type),
                 },
                 "finishNotification" => {
                     model.finish_notification(id);
@@ -663,7 +690,8 @@ fn string_value<'s>(scope: &mut v8::PinScope<'s, '_>, text: &str) -> v8::Local<'
 }
 
 // __dom.animState(animation) -> [playState, currentTime | null, startTime | null, playbackRate, pending,
-// readyGeneration, readySettled, finishedGeneration, finishedSettled, replaceState, finishNotificationQueued].
+// readyGeneration, readySettled, finishedGeneration, finishedSettled, replaceState, finishNotificationQueued, whether its times
+// are in percent, of a progress timeline].
 fn anim_state(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     with_engine(scope, |scope, engine, arena| {
         let Some(id) = number_arg(scope, args.get(0)).map(|n| n as AnimationId) else { return };
@@ -693,7 +721,42 @@ fn anim_state(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
             v8::Boolean::new(scope, a.finished.settled).into(),
             string_value(scope, replace_state),
             v8::Boolean::new(scope, a.finish_notification_queued).into(),
+            v8::Boolean::new(scope, a.on_progress()).into(),
         ];
+        rv.set(v8::Array::new_with_elements(scope, &items).into());
+    });
+}
+
+// __dom.animTimeline(animation) -> the timeline style has a CSS animation on: a progress timeline's id, -1 for the document's,
+// null for none, a name no timeline has among them; undefined for an animation of a page that is gone.
+fn anim_timeline(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    with_engine(scope, |scope, engine, _arena| {
+        rv.set_null();
+        let id = number_arg(scope, args.get(0)).map_or(0, |n| n as AnimationId);
+        match engine.web_animations.animations.get(&id).and_then(|a| a.timeline) {
+            Some(Timeline::Document(_)) => rv.set_int32(-1),
+            Some(Timeline::Progress(id)) if id != 0 => rv.set_uint32(id),
+            _ => {},
+        }
+    });
+}
+
+// __dom.animRange(animation) -> what of its timeline it runs along, from and to, each the timeline range it is in — `normal`
+// alone, or null for the timeline's own — and the offset there: [range, offset, range, offset]; undefined for one of a page
+// that is gone.
+fn anim_range(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    with_engine(scope, |scope, engine, _arena| {
+        let Some(id) = number_arg(scope, args.get(0)).map(|n| n as AnimationId) else { return };
+        let Some(range) = engine.web_animations.animations.get(&id).map(|a| &a.range) else { return };
+        let mut items: Vec<v8::Local<v8::Value>> = Vec::with_capacity(4);
+        for edge in [&range.start, &range.end] {
+            items.push(match edge.name {
+                TimelineRangeName::Normal => string_value(scope, "normal"),
+                TimelineRangeName::None => v8::null(scope).into(),
+                name => string_value(scope, &name.to_css_string()),
+            });
+            items.push(string_value(scope, &edge.lp.to_css_string()));
+        }
         rv.set(v8::Array::new_with_elements(scope, &items).into());
     });
 }
@@ -710,15 +773,19 @@ fn anim_overall_progress(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
     });
 }
 // __dom.animTiming(effect) -> [localTime | null, progress | null, currentIteration | null, activeDuration, endTime,
-// phase, duration, fill] — what `getComputedTiming()` adds to the timing, and what it resolves of it: the iteration
-// duration (`auto` 0) and the fill mode (`auto` none, a keyframe effect's — §4.6 "fill modes").
+// phase, duration, fill, percent] — what `getComputedTiming()` adds to the timing, and what it resolves of it: the iteration
+// duration (`auto` 0, or on a progress timeline its share of that) and the fill mode (`auto` none, a keyframe effect's — §4.6
+// "fill modes") — and whether its times are in percent, of a progress timeline.
 fn anim_timing(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     with_engine(scope, |scope, engine, arena| {
         let Some(id) = number_arg(scope, args.get(0)).map(|n| n as EffectId) else { return };
         at_time(engine, arena);
         let Some(timing) = engine.web_animations.computed_timing(id) else { return };
-        let Some(given) = engine.web_animations.effects.get(&id).map(|e| &e.timing) else { return };
-        let duration = if given.written.as_ref().is_some_and(|w| w.auto_duration) { 0.0 } else { given.duration };
+        let model = &engine.web_animations;
+        let Some(effect) = model.effects.get(&id) else { return };
+        let given = model.timing_of(effect);
+        let percent = effect.animation.and_then(|a| model.animations.get(&a)).is_some_and(|a| a.on_progress());
+        let duration = given.duration;
         let fill = match given.fill {
             FillMode::None | FillMode::Auto => "none",
             FillMode::Forwards => "forwards",
@@ -740,6 +807,7 @@ fn anim_timing(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
             string_value(scope, phase),
             v8::Number::new(scope, duration).into(),
             string_value(scope, fill),
+            v8::Boolean::new(scope, percent).into(),
         ];
         rv.set(v8::Array::new_with_elements(scope, &items).into());
     });
@@ -879,17 +947,27 @@ fn anim_effect_timing(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     });
 }
 
-// __dom.animKeyframes(effect) -> [count, then per keyframe: offset | null, computed offset, easing, composite | null,
-// declaration count, (property, value)…]: an effect's keyframes as `getKeyframes()` reports them — a script's as it
-// wrote them, a CSS animation's from its `@keyframes` rule.
+// __dom.animKeyframes(effect) -> [count, then per keyframe: the timeline range its offset is in | null, offset — there in percent
+// — | null, computed offset | null, easing, composite | null, declaration count, (property, value)…]: an effect's keyframes as
+// `getKeyframes()` reports them — a script's as it wrote them, a CSS animation's from its `@keyframes` rule.
 fn anim_keyframes(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     with_engine(scope, |scope, engine, arena| {
         let Some(id) = number_arg(scope, args.get(0)).map(|n| n as EffectId) else { return };
         let frames = engine.keyframes_text(arena, id);
         let mut items: Vec<v8::Local<v8::Value>> = vec![v8::Number::new(scope, frames.len() as f64).into()];
-        for (offset, computed, easing, composite, declarations) in frames {
-            items.push(offset.map_or_else(|| v8::null(scope).into(), |o| v8::Number::new(scope, o).into()));
-            items.push(v8::Number::new(scope, computed).into());
+        for KeyframeText { offset, computed, easing, composite, declarations } in frames {
+            let (range, offset) = match offset {
+                Some(Offset::Named(name, share)) => (Some(name), Some((share * 1e12).round() / 1e10)),
+                Some(Offset::At(offset)) => (None, Some(offset)),
+                None => (None, None),
+            };
+            items.push(match range {
+                Some(name) => string_value(scope, &name.to_css_string()),
+                None => v8::null(scope).into(),
+            });
+            for number in [offset, computed] {
+                items.push(number.map_or_else(|| v8::null(scope).into(), |n| v8::Number::new(scope, n).into()));
+            }
             items.push(string_value(scope, &easing));
             items.push(match composite {
                 Some(c) => string_value(scope, &c),
