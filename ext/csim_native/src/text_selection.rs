@@ -138,7 +138,7 @@ impl RealmArena {
     // The user typing `text` into the control `id`: what it inserts replacing its selection (`at`: the caret at its
     // value's end where none was ever set; its start, as a script reads it; or its whole value, as a driver's fill
     // does) — the text entry cursor after it —
-    // but no text a number field's keystroke filter refuses (`number_takes`: "1e+1" takes no second sign, "1" takes a
+    // but no character a number field's keystroke filter refuses (`number_takes`: "1e+1" takes no second sign, "1" takes a
     // `-`, its value then "" and bad input), and of the text no more than `maxlength` has room for where it applies
     // (a textarea, a text-like input): what the value keeps besides the selection is left whole, and a surrogate pair
     // goes in whole or not at all (Chrome: "abcde" at maxlength 5 takes no "X"; a script's longer value takes nothing,
@@ -170,12 +170,13 @@ impl RealmArena {
             }
             text = &text[..room];
         }
-        // (…what is selected going all the same: Chrome's, Firefox taking the text as bad input; both read '')
-        let refused = number && !number_takes(&current[..start], text, &current[end..]);
-        if refused {
-            text = &[];
+        // (…what is selected going whatever of the text is taken: Chrome's, Firefox taking it all as bad input; of a text none of
+        // which is a number's both read '')
+        let taken = if number { number_takes(&current[..start], text, &current[end..]) } else { Vec::new() };
+        if number {
+            text = &taken;
         }
-        if text.is_empty() && start == end && (refused || at == TYPE_AT_CARET) {
+        if text.is_empty() && start == end && (number || at == TYPE_AT_CARET) {
             return (0, Vec::new());
         }
         // (…a driver's fill clears the control first, as a script does, and then types: undone, it leaves it empty)
@@ -506,17 +507,17 @@ fn is_low(u: u16) -> bool {
     (0xDC00..0xE000).contains(&u)
 }
 
-// Whether a number field takes `text` typed between `before` and `after`, each character as Chrome's keystroke filter
-// takes it: a digit; a `.` where the rest holds no `.` and no exponent; an `e` / `E` where it holds no exponent; a sign
+// What a number field takes of `text` typed between `before` and `after`, each character as Chrome's keystroke filter takes
+// it: a digit; a `.` where the rest holds no `.` and no exponent; an `e` / `E` where it holds no exponent; a sign
 // at the start, right after an `e` that no sign follows yet, and anywhere else only while there is no exponent —
-// anything else none, and no part of a text with one (WPT number-invalid-scientific-key-events: `1e+1` takes no sign
-// after its `e`, and a `+` or `-` before its `1`). What it takes need be no number: `1-` is text the field holds, its value "" and suffering from bad
-// input (HTML: the user agent may let the user enter such text). Firefox takes every character; Chrome's is the stricter
-// filter, and every text it takes Firefox does too.
-fn number_takes(before: &[u16], text: &[u16], after: &[u16]) -> bool {
+// anything else none (WPT number-invalid-scientific-key-events: `1e+1` takes no sign after its `e`, and a `+` or `-` before
+// its `1`): `1,234` pasted is 1234. What it takes need be no number: `1-` is text the field holds, its value "" and
+// suffering from bad input (HTML: the user agent may let the user enter such text). Firefox takes every character.
+fn number_takes(before: &[u16], text: &[u16], after: &[u16]) -> Vec<u16> {
     let is_e = |u: u16| matches!(u, 0x45 | 0x65);
+    let start = before.len();
     let mut before = before.to_vec();
-    text.iter().all(|&u| {
+    for &u in text {
         let rest = || before.iter().chain(after);
         let takes = match u {
             0x30..=0x39 => true,
@@ -529,9 +530,11 @@ fn number_takes(before: &[u16], text: &[u16], after: &[u16]) -> bool {
             },
             _ => false,
         };
-        before.push(u);
-        takes
-    })
+        if takes {
+            before.push(u);
+        }
+    }
+    before.split_off(start)
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {

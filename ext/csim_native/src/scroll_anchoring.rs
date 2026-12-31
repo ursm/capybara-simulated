@@ -50,10 +50,11 @@ pub(crate) struct ScrollAnchors {
 }
 // A scroller an adjustment moved in each update of late, where the content above its anchor is laid out by a scroll-driven
 // animation: scrolled back by what the content shrank, it is where the content is tall again. The text has no end to that.
-// Firefox 162 stops anchoring the scroller until it is scrolled, after ten adjustments in a row that come to nothing;
+// Firefox 162 stops anchoring the scroller, a script's scroll or none, after ten adjustments in a row that come to nothing;
 // Chrome 159 goes on for ever, but makes two of them in a frame, so what it shows stands still where the page was scrolled.
 // Ten here too, and back at `base` — one of the offsets it goes through, taken anew at each power of two (Brent's cycle
-// detection) — but only where a progress timeline follows the scroller: what a script moves to and fro is anchored for as
+// detection) — and until it is scrolled, by a script too: anchored again from there, as in Chrome — but only where a progress
+// timeline follows the scroller, whatever its animations change: what a script moves to and fro in any other is anchored for as
 // long as it goes on, as in Chrome.
 struct Round {
     base: f64,

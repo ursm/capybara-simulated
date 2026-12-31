@@ -36,6 +36,11 @@ RSpec.describe 'typing into a text control' do
     expect(s.evaluate_script('[n.value, log]')).to eq(['', ['']])
     s.send_keys '5'
     expect(s.evaluate_script('[n.value, log]')).to eq(['5', ['', '5']])
+    # (…and of a text the characters it has no use of: Chrome's again)
+    taken = ['1,234', '42 ', '$5', '1.5.2'].map {|text|
+      s.evaluate_script("(n.select(), document.execCommand('insertText', false, '#{text}'), n.value)")
+    }
+    expect(taken).to eq(%w[1234 42 5 1.52])
   end
 
   # The editing keys: Backspace / Delete remove the selection or the character before / after the caret, a surrogate

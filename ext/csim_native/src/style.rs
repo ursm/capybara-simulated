@@ -3762,7 +3762,8 @@ impl StyleEngine {
         // (…one of a view transition's tree by its name, and a `::highlight()`: the rest their rules are kept by)
         let selects = |selected: &PseudoElement| selected.selects(pseudo);
         let named = pseudo.pt_name_and_classes().is_some() || matches!(pseudo, PseudoElement::Highlight(_));
-        // (…and no rule is of the `::picker(select)` of an element that has none, a list box one: Chrome)
+        // (…and no rule is of the `::picker(select)` of an element that has none, a list box one: Chrome, whose
+        // `<select multiple size=1>` is a drop-down with one all the same, where HTML has it a list box)
         let pickerless = *pseudo == PseudoElement::Picker && !element.arena().is_drop_down(element.id);
         let matching: Option<&dyn Fn(&PseudoElement) -> bool> = match (named, pickerless) {
             (_, true) => Some(&|_| false),

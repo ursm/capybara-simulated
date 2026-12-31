@@ -47,7 +47,8 @@
 ### Layout
 
 - A `<video>` that has not loaded and has only a ratio, by its `aspect-ratio` or by its `width` and `height` attributes under
-  `width: auto; height: auto`, is as wide as the room there is; and a floated `<svg>` with a `viewBox` alone, which was 0 wide, too.
+  `width: auto; height: auto`, is as wide as the room there is, and so are an `<svg>` with an `aspect-ratio` alone, which was
+  300 wide, and a floated one with a `viewBox` alone, which was 0 wide.
 - **The lines beside a float go round its `shape-outside`** — a basic shape, `path()` and `shape()` too, `margin-box` and the
   other boxes with their rounded corners, a gradient or an image by its transparency (`shape-image-threshold`) — with its
   `shape-margin`; they went round its box. The image is asked for with CORS, and the page's `load` waits for it.
@@ -246,7 +247,10 @@
   text's end. Into a `<textarea>` it is typed at the start, or where the caret was.
 - **An access key works**: `send_keys([:alt, :shift, 'k'])` focuses and clicks the element with `accesskey="k"`, and picks an option.
 - The arrow keys go by the lines of a vertical text (`writing-mode`): up and down along them, left and right from one to another.
-- What is selected in a number field goes as a character no number has is typed over it (`send_keys 'x'`), as in Chrome.
+- A selection that ends with a block that has a height and no text, an image's or an `<hr>`'s, ends in a line feed, as a string.
+- A line joined to a `<style>` or a `<script>` that is shown puts no `<span>` in it.
+- What is selected in a number field goes as a character no number has is typed over it (`send_keys 'x'`), and a text pasted there
+  leaves out what is no number's (`1,234` is 1234), as in Chrome.
 - A page's selection is empty once its range has been moved into another document, and stays so when it is moved back.
 
 ### Navigation
@@ -310,7 +314,6 @@
 
 ### Network
 
-- `<link rel=preload>` of `as=json` and `as=text` is fetched, and has its `load`.
 - **A wait is as long as it was given while a WebSocket, an `EventSource` or a long poll is open**, a worker's too: `has_css?`,
   `find` and the rest gave up after 0.1 to 3 s where the page was silent meanwhile, and a broadcast that came later was missed.
   One that is to fail takes its whole time on such a page, as in a browser; a page with nothing open still answers at once. So
