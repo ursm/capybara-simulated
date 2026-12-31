@@ -20,11 +20,12 @@ use style::values::animated::{Animate, Procedure};
 use style::values::computed::easing::ComputedTimingFunction;
 use style::values::computed::ContentVisibility;
 use style::values::generics::easing::{BeforeFlag, TimingKeyword};
+use style::values::specified::animation::TimelineRangeName;
 use style::Atom;
 
 use crate::css::{Css, CssEvent, CssKind};
 use crate::dom::NodeId;
-use crate::scroll_timelines::{ProgressTimelines, Timeline, TimelineId};
+use crate::scroll_timelines::{AttachmentRange, ProgressTimelines, Timeline, TimelineId};
 
 pub(crate) type AnimationId = u32;
 pub(crate) type EffectId = u32;
@@ -122,11 +123,11 @@ impl EffectTiming {
 
     // The timing in percent of a progress timeline (web-animations-2, "convert a time-based animation to a proportional
     // animation"), its delays and iterations sharing `interval` of it as they share their time — an `auto` duration what
-    // its iterations share of it alone, "as it is not possible to mix time and proportions". (…none where they take no time or
-    // one without end, which has no shares)
+    // its iterations share of it alone, "as it is not possible to mix time and proportions", and so an endless one (Chrome and
+    // Firefox). (…none where they take no time, or are without end)
     fn along_progress(&self, interval: f64) -> EffectTiming {
         let share = |part: f64, whole: f64| if whole > 0.0 && whole.is_finite() { part / whole * interval } else { 0.0 };
-        let [delay, duration, end_delay] = if self.auto_duration {
+        let [delay, duration, end_delay] = if self.auto_duration || self.duration.is_infinite() {
             [0.0, share(1.0, self.iterations), 0.0]
         } else {
             [self.delay, self.duration, self.end_delay].map(|part| share(part, self.end_time()))
@@ -142,7 +143,7 @@ impl EffectTiming {
     // …with §4.6.6's ENDPOINT-INCLUSIVE active interval flag: a local time on the boundary the animation is playing
     // towards is in the active interval, not past it — what `commitStyles()` asks (§6.4, "commit computed styles"), so a
     // finished animation's last frame is what it writes, whichever way it played and whatever its fill — and what a progress
-    // timeline at either end of its scroll range has (web-animations-2 "at timeline boundary").
+    // timeline at 0% or 100% has (web-animations-2 "at timeline boundary").
     pub(crate) fn computed_at(&self, local_time: Option<f64>, playback_rate: f64, endpoint_inclusive: bool) -> ComputedTiming {
         let active_duration = self.active_duration();
         let end_time = self.end_time();
@@ -182,7 +183,8 @@ impl EffectTiming {
         out.active_time = Some(active_time);
 
         // §4.9.1: the overall progress.
-        let overall = if self.duration == 0.0 {
+        // (…all its iterations as it ends, however a division would round them)
+        let overall = if self.duration == 0.0 || active_time == active_duration {
             if out.phase == Phase::Before { 0.0 } else { self.iterations }
         } else {
             active_time / self.duration
@@ -290,11 +292,19 @@ impl<T: Copy + PartialEq> ByTarget<T> {
     }
 }
 
+// Where a keyframe sits: at a share of its effect's iteration, or at one of a named timeline range (scroll-animations-1 §4.2),
+// a share of that which its animation's timeline has it at (`Animations::offset_of`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Offset {
+    At(f64),
+    Named(TimelineRangeName, f64),
+}
+
 // A keyframe as the page gave it (§5.3.3): where it sits (its computed offset), the easing to the next one and how
 // its values composite (None: the effect's), and its declarations as parsed — shorthands expanded to longhands.
 #[derive(Clone, Debug)]
 pub(crate) struct Keyframe {
-    pub(crate) offset: f64,
+    pub(crate) offset: Offset,
     pub(crate) easing: Option<ComputedTimingFunction>,
     pub(crate) composite: Option<CompositeOperation>,
     pub(crate) block: Arc<Locked<PropertyDeclarationBlock>>,
@@ -308,7 +318,7 @@ pub(crate) struct Keyframe {
 pub(crate) struct ComputedFrame {
     // Which of the effect's keyframes it is of.
     pub(crate) keyframe: usize,
-    pub(crate) offset: f64,
+    pub(crate) offset: Offset,
     pub(crate) easing: Option<ComputedTimingFunction>,
     pub(crate) composite: CompositeOperation,
     pub(crate) value: AnimationValue,
@@ -454,6 +464,8 @@ pub(crate) struct PlaybackEvent {
     pub(crate) kind: &'static str,
     pub(crate) current_time: Option<f64>,
     pub(crate) timeline_time: Option<f64>,
+    // Whether they are in percent, of a progress timeline.
+    pub(crate) percent: bool,
     pub(crate) scheduled: f64,
     pub(crate) class: u8,
     pub(crate) cancelled: Option<crate::css::CssPlace>,
@@ -472,6 +484,8 @@ pub(crate) struct Animation {
     pub(crate) effect: Option<EffectId>,
     // Its timeline, None without one.
     pub(crate) timeline: Option<Timeline>,
+    // What of a progress timeline it runs along.
+    pub(crate) range: AttachmentRange,
     pub(crate) start_time: Option<f64>,
     // Whether its start time is where its progress timeline's start puts it, as a play has it, no script having set one
     // (web-animations-2 "auto-align start time").
@@ -553,6 +567,11 @@ pub(crate) struct Animations {
     // css-contain-2 §4 has them "not advance in their timeline". One made in them is pending until then (Firefox and the text;
     // Chrome has one a script has read run), and starts as `Animation::due` says.
     pub(crate) skipped: rustc_hash::FxHashSet<AnimationId>,
+    // …and those among them whose progress timeline has moved since, which shows once they are shown (Chrome 159 and Firefox 162,
+    // 2026-12-31).
+    left_behind: rustc_hash::FxHashSet<AnimationId>,
+    // The animations given another range to run along since the last update.
+    ranged: Vec<AnimationId>,
     // The CSS animations each target owns, which style asks about every restyle.
     pub(crate) css_by_owner: ByTarget<AnimationId>,
     // Style change events that started transitions, counted: a transition's place among its owner's.
@@ -933,10 +952,32 @@ impl Animations {
         let implicit_easing = effect.implicit_easing.as_ref();
         for (id, frames, base) in &computed.properties {
             let below = underlying.get(id).or(base.as_ref());
-            if let Some(value) = compose_property(frames, below, progress, timing.phase, accumulate, implicit_easing) {
+            // (…a keyframe of a range the timeline has not ignored)
+            let mut frames: Vec<(f64, &ComputedFrame)> =
+                frames.iter().filter_map(|f| Some((self.offset_of(a, f.offset, false).filter(|o| !o.is_nan())?, f))).collect();
+            if frames.iter().any(|(_, f)| matches!(f.offset, Offset::Named(..))) {
+                frames.sort_by(|(x, _), (y, _)| x.total_cmp(y));
+            }
+            if let Some(value) = compose_property(&frames, below, progress, timing.phase, accumulate, implicit_easing) {
                 underlying.insert(id.clone(), value);
             }
         }
+    }
+
+    // Where a keyframe of animation `a`'s effect sits: None at a range the timeline has not — or has not now, but where it `was`
+    // last — and not a number where the attachment range it is a share of has no length.
+    pub(crate) fn offset_of(&self, a: &Animation, offset: Offset, was: bool) -> Option<f64> {
+        match (offset, a.timeline) {
+            (Offset::At(offset), _) => Some(offset),
+            (Offset::Named(name, share), Some(Timeline::Progress(id))) => self.progress.share(id, &a.range, name, share, was),
+            _ => None,
+        }
+    }
+
+    // The subject of the view progress timeline animation `a` is on.
+    pub(crate) fn subject_of(&self, a: &Animation) -> Option<&Target> {
+        let Some(Timeline::Progress(id)) = a.timeline else { return None };
+        self.progress.follows(id)?.subject()
     }
 
     // What animation `id` alone shows of `property` now — a running transition's current value (css-transitions-1 §3).
@@ -957,6 +998,7 @@ impl Animations {
             Animation {
                 effect: None,
                 timeline,
+                range: AttachmentRange::default(),
                 start_time: None,
                 auto_align: false,
                 hold_time: None,
@@ -1009,6 +1051,10 @@ impl Animations {
         } else if let Some(come) = come.filter(|_| was_on_progress) {
             let end = self.effect_end(id);
             let _ = self.set_current_time(id, Some(come * end));
+        } else if was_on_progress && self.animations[&id].pending.is_some() {
+            // (…one whose timeline had not started from its own start: Chrome and Firefox, where the text says nothing)
+            let start = if self.effective_playback_rate(id) >= 0.0 { 0.0 } else { self.effect_end(id) };
+            self.animations.get_mut(&id).unwrap().hold_time = Some(start).filter(|start| start.is_finite());
         }
         let a = self.animations.get_mut(&id).unwrap();
         if a.start_time.is_some() {
@@ -1055,25 +1101,58 @@ impl Animations {
             Timeline::Progress(id) => self.progress.time(id),
         }
     }
-    // …whether that is a progress timeline's at an end of what it can be (web-animations-2 "at timeline boundary").
+    // …whether that is the least or the most of a progress timeline's (web-animations-2 "at timeline boundary": "the maximum
+    // timeline time … matches the timeline duration", 100% — Firefox), or where its scroll container can go no farther ("a
+    // view-timeline where the subject is aligned with the start or end of the source scroll container" — both), while the
+    // animation is within its effect: not one whose range ended before (Chrome and Firefox).
     pub(crate) fn at_boundary(&self, a: &Animation) -> bool {
-        matches!(a.timeline, Some(Timeline::Progress(id)) if self.progress.at_boundary(id))
+        let Some(Timeline::Progress(id)) = a.timeline else { return false };
+        (matches!(self.timeline_time_of(a), Some(0.0 | 100.0)) || self.progress.at_scroll_end(id))
+            && self.current_time_of(a, None).is_some_and(|time| (0.0..=self.end_of(a)).contains(&time))
+    }
+    // Whether the animation of `effect` is on a progress timeline.
+    pub(crate) fn runs_on_progress(&self, effect: EffectId) -> bool {
+        self.effects.get(&effect).and_then(|e| self.animations.get(&e.animation?)).is_some_and(Animation::on_progress)
     }
     // `effect`'s timing as its animation runs it: in percent on a progress timeline.
     pub(crate) fn timing_of<'a>(&self, effect: &'a Effect) -> Cow<'a, EffectTiming> {
         match effect.animation.and_then(|id| self.animations.get(&id)).filter(|a| a.on_progress()) {
-            Some(_) => Cow::Owned(effect.timing.along_progress(100.0)),
+            Some(a) => {
+                let [start, end] = self.attachment_of(a);
+                Cow::Owned(effect.timing.along_progress((end - start).max(0.0)))
+            },
             None => Cow::Borrowed(&effect.timing),
         }
+    }
+    // What of its progress timeline an animation runs along, in percent: all of an inactive one.
+    fn attachment_of(&self, a: &Animation) -> [f64; 2] {
+        match a.timeline {
+            Some(Timeline::Progress(id)) => self.progress.attachment(id, &a.range).unwrap_or([0.0, 100.0]),
+            _ => [0.0, 100.0],
+        }
+    }
+    // Animation `id` is to run along `range` of its timeline: its effect as long as that at once, and started where that does
+    // from the next update on where it has started already (Chrome and Firefox).
+    pub(crate) fn set_range(&mut self, id: AnimationId, range: AttachmentRange) {
+        let Some(a) = self.animations.get_mut(&id).filter(|a| a.range != range) else { return };
+        a.range = range;
+        if a.on_progress() && a.start_time.or(a.hold_time).is_some() {
+            self.ranged.push(id);
+            self.touch(id);
+        }
+    }
+    // Whether an update is owed to look at a progress timeline for the first time, or to start an animation where another range
+    // does.
+    pub(crate) fn owes_a_look(&self) -> bool {
+        self.progress.unseen() || !self.ranged.is_empty()
     }
 
     // §4.5.4: the end of the animation's effect, 0 without one.
     pub(crate) fn effect_end(&self, id: AnimationId) -> f64 {
-        self.animations
-            .get(&id)
-            .and_then(|a| a.effect)
-            .and_then(|e| self.effects.get(&e))
-            .map_or(0.0, |e| self.timing_of(e).end_time())
+        self.animations.get(&id).map_or(0.0, |a| self.end_of(a))
+    }
+    fn end_of(&self, a: &Animation) -> f64 {
+        a.effect.and_then(|e| self.effects.get(&e)).map_or(0.0, |e| self.timing_of(e).end_time())
     }
 
     // web-animations-2 §4.4.18 "overall progress": its current time over its effect's end, clamped to [0, 1] — 0 or 1 by
@@ -1103,7 +1182,13 @@ impl Animations {
             return hold_time;
         }
         let timeline = self.timeline_time_of(a)?;
-        Some((timeline - a.start_time?) * a.playback_rate)
+        let time = (timeline - a.start_time?) * a.playback_rate;
+        if !a.on_progress() {
+            return Some(time);
+        }
+        // (…at an end of its effect where only the shares of the timeline as they are rounded have it a hair off)
+        let end = self.end_of(a);
+        Some([0.0, end].into_iter().find(|edge| (time - edge).abs() < 1e-9).unwrap_or(time))
     }
 
     // §4.4.15: the playback rate a pending change will leave, else the current one.
@@ -1372,13 +1457,20 @@ impl Animations {
         played
     }
 
-    // `animation.playbackRate = rate` (§4.4.15.1): at once, the current time kept.
+    // `animation.playbackRate = rate` (§4.4.15.1): at once, the current time kept — or, on a progress timeline, the start time,
+    // which goes to the other end of the effect as the animation turns round.
     pub(crate) fn set_playback_rate(&mut self, id: AnimationId, rate: f64) {
-        let previous = self.current_time(id);
+        let (previous, end) = (self.current_time(id), self.effect_end(id));
         let a = self.animations.get_mut(&id).unwrap();
+        let turns = (a.playback_rate < 0.0) != (rate < 0.0);
         a.pending_playback_rate = None;
         a.playback_rate = rate;
-        if previous.is_some() {
+        if a.on_progress() {
+            if turns {
+                a.start_time = a.start_time.map(|start| end - start);
+            }
+            self.touch(id);
+        } else if previous.is_some() {
             let _ = self.set_current_time(id, previous);
         }
     }
@@ -1525,6 +1617,9 @@ impl Animations {
             }
             // (…a pending task left to the update's commit, after its animation frame callbacks — `commit_pending`)
             if pending.is_none() && !self.skipped.contains(&id) {
+                if self.runs_on(&self.animations[&id]) {
+                    self.touch(id);
+                }
                 self.update_finished_state(id, false, false);
             }
         }
@@ -1611,33 +1706,58 @@ impl Animations {
         }
     }
 
-    // The progress timelines `timelines` have another time: each animation on one starts where that does now, and is as far on
-    // as it is.
+    // The progress timelines `timelines` have another time, and animations another range: each animation on one starts where that
+    // does now, and is as far on as it is.
     pub(crate) fn progress_moved(&mut self, timelines: &[TimelineId]) {
+        let ranged = std::mem::take(&mut self.ranged);
         let on = |a: &Animation| matches!(a.timeline, Some(Timeline::Progress(id)) if timelines.binary_search(&id).is_ok());
-        let mut moved: Vec<(u64, AnimationId)> = self.animations.iter().filter(|(_, a)| on(a)).map(|(&id, a)| (a.sequence, id)).collect();
+        let moves = |id: &AnimationId, a: &Animation| on(a) || a.on_progress() && ranged.contains(id);
+        let mut moved: Vec<(u64, AnimationId)> = self.animations.iter().filter(|(id, a)| moves(id, a)).map(|(&id, a)| (a.sequence, id)).collect();
         moved.sort_unstable();
         for (_, id) in moved {
-            self.align_start(id);
-            if self.animations[&id].pending.is_none() && !self.skipped.contains(&id) {
-                self.update_finished_state(id, false, false);
+            if self.skipped.contains(&id) {
+                self.left_behind.insert(id);
+            } else {
+                self.realign(id);
             }
-            self.touch(id);
         }
     }
+    // The CSS animations and transitions of what the page skips are `skipped` now.
+    pub(crate) fn set_skipped(&mut self, skipped: rustc_hash::FxHashSet<AnimationId>) {
+        self.skipped = skipped;
+        let shown: Vec<AnimationId> = self.left_behind.difference(&self.skipped).copied().collect();
+        self.left_behind.retain(|id| self.skipped.contains(id));
+        for id in shown {
+            if self.animations.get(&id).is_some_and(Animation::on_progress) {
+                self.realign(id);
+            }
+        }
+    }
+    // What animation `id` runs along moved, or how far on that is.
+    fn realign(&mut self, id: AnimationId) {
+        self.align_start(id);
+        if self.animations[&id].pending.is_none() && !self.skipped.contains(&id) {
+            self.update_finished_state(id, false, false);
+        }
+        self.touch(id);
+    }
     // web-animations-2 "calculate an auto-aligned start time": an animation that starts where its progress timeline does —
-    // or, playing backwards, ends — given that start, while the timeline is active, but for a paused one that is held.
+    // or, playing backwards, ends — or its attachment range of it, given that start, while the timeline is active, but for a
+    // paused one that is held.
     fn align_start(&mut self, id: AnimationId) {
         let a = &self.animations[&id];
         let paused = a.hold_time.is_some() && self.play_state(id) == PlayState::Paused;
         if !a.auto_align || !a.on_progress() || paused || self.timeline_time_of(a).is_none() || self.play_state(id) == PlayState::Idle {
             return;
         }
-        let start = if self.effective_playback_rate(id) >= 0.0 { 0.0 } else { 100.0 };
+        let [start, end] = self.attachment_of(a);
+        let start = if self.effective_playback_rate(id) >= 0.0 { start } else { end };
         self.apply_pending_playback_rate(id);
         let a = self.animations.get_mut(&id).unwrap();
         a.start_time = Some(start);
         a.hold_time = None;
+        // (…no time gone by, which its finished state would hold it at)
+        a.previous_current_time = None;
     }
 
     // §4.4.10, the pending play task at `ready_time`.
@@ -1684,13 +1804,22 @@ impl Animations {
         self.update_finished_state(id, false, false);
     }
 
+    // Whether `a`, held at an end of its effect on a progress timeline, has been given a playback rate that puts it short of that:
+    // the next rendering update's to see (Chrome and Firefox).
+    fn runs_on(&self, a: &Animation) -> bool {
+        a.on_progress()
+            && a.pending.is_none()
+            && a.start_time.is_some()
+            && a.hold_time.is_some_and(|hold| self.current_time_of(a, None).is_some_and(|time| (time - hold) * a.playback_rate < 0.0))
+    }
+
     // How long (ms) until an animation next needs a frame: at once for one waiting on one (a pending task), and at
     // the end a running one reaches next (its effect's end going forwards, zero going backwards) — the moment its
     // finished state moves — or, of a CSS animation or transition, where its active interval begins or ends on the way, its
     // start and end events there, or, `iterations`, the iteration it is in: what the page's event loop is to reach rather
     // than fast-forward past. None: nothing runs — nor what a progress timeline has where it stands, which no clock moves.
     pub(crate) fn next_frame_delay(&self, iterations: bool) -> Option<f64> {
-        if self.owes_a_frame() || self.progress.unseen() {
+        if self.owes_a_frame() || self.owes_a_look() {
             return Some(0.0);
         }
         let mut best: Option<f64> = None;
@@ -1699,7 +1828,7 @@ impl Animations {
                 None
             } else if self.skipped.contains(&id) {
                 (a.pending.is_some() && a.due == Due::Read).then_some(0.0)
-            } else if a.pending.is_some() || a.hold_time.is_none() && self.play_state(id) == PlayState::Finished {
+            } else if a.pending.is_some() || a.hold_time.is_none() && self.play_state(id) == PlayState::Finished || self.runs_on(a) {
                 // (…one that ended in skipped contents now shown, its finished state yet to follow)
                 Some(0.0)
             } else if self.play_state(id) == PlayState::Running && a.playback_rate != 0.0 && !a.on_progress() {
@@ -1895,8 +2024,9 @@ impl Animations {
             None => 2,
         };
         let scheduled = at.map_or(f64::NEG_INFINITY, |at| a.scheduled(at));
+        let percent = a.on_progress();
         let cancelled = a.css.as_ref().filter(|_| kind == "cancel").and_then(Css::place);
-        self.playback_events.push(PlaybackEvent { animation: id, kind, current_time, timeline_time, scheduled, class, cancelled });
+        self.playback_events.push(PlaybackEvent { animation: id, kind, current_time, timeline_time, percent, scheduled, class, cancelled });
         if self.queued.insert(id) {
             self.signals.push(Signal::EventQueued { animation: id });
         }
@@ -1938,36 +2068,31 @@ fn pseudo_rank(transition: &FxHashMap<PseudoElement, usize>, pseudo: &Option<Pse
     }
 }
 
-// One property's value at `progress` through an effect's iteration (§5.4.4): between the two keyframes about it — a
-// neutral one standing in at 0 and 1 where the page gave none, whose value is the underlying one (and whose easing
-// out of 0 is `implicit_easing`) — each composited with `underlying` as it says, and `accumulate` iterations of the
-// last keyframe's value added on (an iteration composite of accumulate); None where a value it needs is missing.
+// One property's value at `progress` through an effect's iteration (§5.4.4): between the two of its keyframes `frames`, each at
+// its offset, about it — a neutral one standing in at 0 and 1 where the page gave none there or beyond, whose value is the
+// underlying one (and whose easing out of 0 is `implicit_easing`) — each composited with `underlying` as it says, and
+// `accumulate` iterations of the last keyframe's value added on (an iteration composite of accumulate); None where a value it
+// needs is missing.
 fn compose_property(
-    frames: &[ComputedFrame],
+    frames: &[(f64, &ComputedFrame)],
     underlying: Option<&AnimationValue>,
     progress: f64,
     phase: Phase,
     accumulate: f64,
     implicit_easing: Option<&ComputedTimingFunction>,
 ) -> Option<AnimationValue> {
+    // (…none of a property all of whose keyframes are of ranges the timeline has not)
+    let (first, last) = (frames.first()?.0, frames.last()?.0);
     // (A neutral keyframe is the underlying value composited `add`: the underlying value.)
-    let at = |offset: f64| frames.iter().filter(move |f| f.offset == offset);
-    let first_is_neutral = at(0.0).next().is_none();
-    let last_is_neutral = at(1.0).next().is_none();
-    let mut keys: Vec<Option<&ComputedFrame>> = Vec::with_capacity(frames.len() + 2);
-    if first_is_neutral {
-        keys.push(None);
+    let mut keys: Vec<(f64, Option<&ComputedFrame>)> = Vec::with_capacity(frames.len() + 2);
+    if first > 0.0 {
+        keys.push((0.0, None));
     }
-    keys.extend(frames.iter().map(Some));
-    if last_is_neutral {
-        keys.push(None);
+    keys.extend(frames.iter().map(|&(offset, frame)| (offset, Some(frame))));
+    if last < 1.0 {
+        keys.push((1.0, None));
     }
-    let offset_of = |k: &Option<&ComputedFrame>, i: usize| match k {
-        Some(f) => f.offset,
-        None if i == 0 => 0.0,
-        None => 1.0,
-    };
-    let value_of = |k: &Option<&ComputedFrame>| -> Option<AnimationValue> {
+    let value_of = |(_, k): &(f64, Option<&ComputedFrame>)| -> Option<AnimationValue> {
         let Some(frame) = k else { return underlying.cloned() };
         let mut value = match (frame.composite, underlying) {
             (CompositeOperation::Replace, _) | (_, None) => frame.value.clone(),
@@ -1980,7 +2105,7 @@ fn compose_property(
         // to this one: `last × count + value`.)
         if accumulate > 0.0 {
             let last = match keys.last() {
-                Some(Some(frame)) => Some(&frame.value),
+                Some((_, Some(frame))) => Some(&frame.value),
                 _ => underlying,
             };
             let count = accumulate.min(u32::MAX as f64) as u64;
@@ -1990,30 +2115,23 @@ fn compose_property(
         }
         Some(value)
     };
-    let zeros = (0..keys.len()).filter(|&i| offset_of(&keys[i], i) == 0.0).count();
-    let ones = (0..keys.len()).filter(|&i| offset_of(&keys[i], i) == 1.0).count();
-    if progress < 0.0 && zeros > 1 {
+    let count = |offset: f64| keys.iter().filter(|(o, _)| *o == offset).count();
+    if progress < 0.0 && count(0.0) > 1 {
         return value_of(&keys[0]);
     }
-    if progress >= 1.0 && ones > 1 {
+    if progress >= 1.0 && count(1.0) > 1 {
         return value_of(keys.last()?);
     }
-    let start = (0..keys.len())
-        .rev()
-        .find(|&i| {
-            let o = offset_of(&keys[i], i);
-            o <= progress && o < 1.0
-        })
-        .or_else(|| (0..keys.len()).rev().find(|&i| offset_of(&keys[i], i) == 0.0))?;
+    let start = keys.iter().rposition(|&(o, _)| o <= progress && o < 1.0).or_else(|| keys.iter().rposition(|&(o, _)| o <= 0.0))?;
     let end = start + 1;
     if end >= keys.len() {
         return value_of(&keys[start]);
     }
     let (from, to) = (value_of(&keys[start])?, value_of(&keys[end])?);
-    let (start_offset, end_offset) = (offset_of(&keys[start], start), offset_of(&keys[end], end));
+    let (start_offset, end_offset) = (keys[start].0, keys[end].0);
     let distance = if end_offset > start_offset { (progress - start_offset) / (end_offset - start_offset) } else { 0.0 };
     let before_flag = if phase == Phase::Before { BeforeFlag::Set } else { BeforeFlag::Unset };
-    let easing = match keys[start] {
+    let easing = match keys[start].1 {
         Some(frame) => frame.easing.as_ref(),
         None => implicit_easing,
     };
@@ -2158,7 +2276,7 @@ mod tests {
         assert!(signals.contains(&Signal::FinishedResolved { animation: id, generation: 0 }));
         assert_eq!(
             model.take_playback_events(),
-            [PlaybackEvent { animation: id, kind: "finish", current_time: Some(1000.0), timeline_time: Some(1500.0), scheduled: 1000.0, class: 2, cancelled: None }]
+            [PlaybackEvent { animation: id, kind: "finish", current_time: Some(1000.0), timeline_time: Some(1500.0), percent: false, scheduled: 1000.0, class: 2, cancelled: None }]
         );
         // …and playing it again rewinds it, with a new finished promise.
         model.play(id, true).unwrap();

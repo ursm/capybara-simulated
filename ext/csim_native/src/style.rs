@@ -89,7 +89,7 @@ use crate::css_animations::{CssAnimationStyle, StyledTimeline};
 use crate::css_transitions::TransitionChange;
 use crate::dom::{NodeId, NodeKind, RealmArena, CHECKMARK, DETAILS_CONTENT, PICKER, PICKER_ICON};
 use crate::scroll_stirs::Restyled;
-use crate::scroll_timelines::{Follows, Scroller};
+use crate::scroll_timelines::{AttachmentRange, Follows, Scroller};
 use crate::walk::PSEUDOS;
 
 
@@ -285,8 +285,8 @@ pub(crate) struct StyleEngine {
     // (…the faces of the realm it styles, which its font metrics read)
     faces: crate::walk::SharedFaces,
     pub(crate) lock: SharedRwLock,
-    stylist: Stylist,
-    url: UrlExtraData,
+    pub(crate) stylist: Stylist,
+    pub(crate) url: UrlExtraData,
     quirks: QuirksMode,
     // An HTML document (else an XML one, where no type selector or attribute name folds ASCII case).
     html_document: bool,
@@ -2620,6 +2620,15 @@ impl StyleEngine {
         let style = effect.target.as_ref().and_then(|target| self.effect_target_style(arena, target));
         let writing_mode = style.as_ref().map_or_else(WritingMode::empty, |style| style.writing_mode);
         let guard = self.lock.read();
+        let animation = effect.animation.and_then(|id| self.web_animations.animations.get(&id));
+        // (…a keyframe of a timeline range nowhere from when the subject of the timeline is not rendered on)
+        let subject = animation.and_then(|a| self.web_animations.subject_of(a));
+        let gone = subject.is_some_and(|subject| !is_rendered(arena, &self.lazy_styles, subject));
+        let place = |offset: waapi::Offset, was: bool| match (offset, animation) {
+            (waapi::Offset::At(offset), _) => Some(offset),
+            (_, Some(a)) if was || !gone => self.web_animations.offset_of(a, offset, was),
+            _ => None,
+        };
         let mut frames: Vec<KeyframeText> = effect
             .keyframes
             .iter()
@@ -2630,7 +2639,7 @@ impl StyleEngine {
                     let easing = w.easing.clone().unwrap_or_else(|| "linear".to_owned());
                     let value = |name: &str, value: &str| crate::cssom_decl::serialized(name, value).unwrap_or_else(|| value.to_owned());
                     let declared = w.declared.iter().map(|(name, written)| (name.clone(), value(name, written))).collect();
-                    return (w.offset, k.offset, easing, w.composite.clone(), declared);
+                    return KeyframeText { offset: w.offset, computed: place(k.offset, false), easing, composite: w.composite.clone(), declarations: declared };
                 }
                 let easing = k.easing.as_ref().map_or_else(|| "linear".to_owned(), style_traits::ToCss::to_css_string);
                 let composite = k.composite.map(|c| {
@@ -2649,46 +2658,61 @@ impl StyleEngine {
                     let value = effect.computed.as_ref().filter(|_| referring && style.is_some()).and_then(|computed| computed.value_of(index, declaration.id()));
                     declarations.push((name, declaration_text(value.map(AnimationValue::uncompute).as_ref().unwrap_or(&declaration))));
                 }
-                (Some(k.offset), k.offset, easing, composite, declarations)
+                KeyframeText { offset: Some(k.offset), computed: place(k.offset, false), easing, composite, declarations }
             })
             .collect();
         if let (Some(easing), Some(target)) = (&effect.implicit_easing, &effect.target) {
             let base = style.as_ref().map(|style| self.base_style(arena, target, style));
-            self.fill_keyframes(effect, base.as_deref(), writing_mode, &style_traits::ToCss::to_css_string(easing), &mut frames);
+            self.fill_keyframes(effect, base.as_deref(), writing_mode, &style_traits::ToCss::to_css_string(easing), |offset| place(offset, true), &mut frames);
         }
         frames
     }
-    // …a CSS animation's having at 0 and at 1 every property it animates: the target's own computed value — `base` its style;
-    // none of one with no style, the keyframe there all the same (Chrome) — in the keyframe there of the animation's easing that
-    // composites as the effect does, or one made for it (css-animations-2 §4.2).
-    fn fill_keyframes(&self, effect: &waapi::Effect, base: Option<&ComputedValues>, writing_mode: WritingMode, easing: &str, frames: &mut Vec<KeyframeText>) {
+    // …a CSS animation's having at 0 or before it, and at 1 or after it, every property it animates: the target's own computed
+    // value — `base` its style; none of one with no style, the keyframe there all the same (Chrome) — in the keyframe there of
+    // the animation's easing that composites as the effect does, or one made for it (css-animations-2 §4.2). (…of the keyframes
+    // of a timeline range, those `place` has a place for, now or once)
+    #[allow(clippy::too_many_arguments)]
+    fn fill_keyframes(
+        &self,
+        effect: &waapi::Effect,
+        base: Option<&ComputedValues>,
+        writing_mode: WritingMode,
+        easing: &str,
+        place: impl Fn(waapi::Offset) -> Option<f64>,
+        frames: &mut Vec<KeyframeText>,
+    ) {
         let guard = self.lock.read();
-        let mut animated: Vec<OwnedPropertyDeclarationId> = Vec::new();
+        // (…each with how far its keyframes reach)
+        let mut animated: Vec<(OwnedPropertyDeclarationId, [f64; 2])> = Vec::new();
         for keyframe in &effect.keyframes {
+            let Some(offset) = place(keyframe.offset) else { continue };
             for declaration in keyframe_declarations(keyframe.block.read_with(&guard), writing_mode) {
                 let id = declaration.id().to_owned();
-                if !animated.contains(&id) {
-                    animated.push(id);
+                match animated.iter_mut().find(|(animated, _)| *animated == id) {
+                    Some((_, [from, to])) => (*from, *to) = (from.min(offset), to.max(offset)),
+                    None => animated.push((id, [offset; 2])),
                 }
             }
         }
         for end in [0.0, 1.0] {
-            let missing: Vec<&OwnedPropertyDeclarationId> = animated
-                .iter()
-                .filter(|id| !frames.iter().any(|f| f.1 == end && f.4.iter().any(|(declared, _)| **declared == *id.as_borrowed().name())))
-                .collect();
+            let missing: Vec<&OwnedPropertyDeclarationId> =
+                animated.iter().filter(|(_, [from, to])| if end == 0.0 { *from > 0.0 } else { *to < 1.0 }).map(|(id, _)| id).collect();
             if missing.is_empty() {
                 continue;
             }
             let value = |id: &&OwnedPropertyDeclarationId| Some(declaration_text(&AnimationValue::from_computed_values(id.as_borrowed(), base?)?.uncompute()));
             let missing: Vec<(String, String)> = missing.iter().filter_map(|id| Some((id.as_borrowed().name().to_string(), value(id)?))).collect();
-            let takes = |f: &&mut KeyframeText| f.1 == end && f.2 == easing && f.3.as_deref().is_none_or(|c| c == "replace");
+            let here = Some(waapi::Offset::At(end));
+            let takes = |f: &&mut KeyframeText| f.offset == here && f.easing == easing && f.composite.as_deref().is_none_or(|c| c == "replace");
             if let Some(frame) = frames.iter_mut().find(takes) {
-                frame.4.extend(missing);
+                frame.declarations.extend(missing);
                 continue;
             }
-            let at = frames.iter().position(|f| f.1 > end).unwrap_or(frames.len());
-            frames.insert(at, (Some(end), end, easing.to_owned(), Some("replace".to_owned()), missing));
+            // (…those of timeline ranges after all others)
+            let after = |f: &KeyframeText| !matches!(f.offset, Some(waapi::Offset::At(at)) if at <= end);
+            let at = frames.iter().position(after).unwrap_or(frames.len());
+            let made = KeyframeText { offset: here, computed: Some(end), easing: easing.to_owned(), composite: Some("replace".to_owned()), declarations: missing };
+            frames.insert(at, made);
         }
     }
 
@@ -2716,7 +2740,7 @@ impl StyleEngine {
     // The CSS animations and transitions of what the page skips now (`Animations::skipped`).
     pub(crate) fn find_skipped_animations(&mut self, arena: &RealmArena) {
         if !arena.content_visibility.may_skip() {
-            self.web_animations.skipped.clear();
+            self.web_animations.set_skipped(Default::default());
             return;
         }
         let model = &self.web_animations;
@@ -2725,7 +2749,7 @@ impl StyleEngine {
             owner.is_some_and(|owner| owner.pseudo.is_some() && crate::rendered::skips(arena, owner.node) || crate::content_visibility::in_skipped_contents(arena, owner.node))
         };
         let skipped = model.css_by_owner.iter().filter(skipped).collect();
-        self.web_animations.skipped = skipped;
+        self.web_animations.set_skipped(skipped);
     }
 
     // A script read the style of `id`: with it, on a page that may skip it, those of the CSS animations of what it is in.
@@ -3026,8 +3050,8 @@ impl StyleEngine {
                     if let CustomDeclarationValue::Unparsed(value) = &custom.value {
                         variable.values.push(value);
                     }
-                    *from |= replaces && keyframe.offset == 0.0;
-                    *to |= replaces && keyframe.offset == 1.0;
+                    *from |= replaces && keyframe.offset == waapi::Offset::At(0.0);
+                    *to |= replaces && keyframe.offset == waapi::Offset::At(1.0);
                 }
             }
             for (name, (variable, from, to)) in of_effect {
@@ -3351,6 +3375,7 @@ impl StyleEngine {
             self.start_css_animations(arena);
         }
         self.cancel_unstyled(arena);
+        crate::scroll_timelines::rename(self, arena);
         crate::scroll_timelines::note(&self.web_animations, arena);
         self.web_animations.forget_completed_transitions(|owner| is_rendered(arena, &self.lazy_styles, owner));
     }
@@ -3446,7 +3471,7 @@ impl StyleEngine {
                     // (…or the one a view transition's group starts from, which is in no sheet)
                     let dynamic = if rule.is_none() { Some(arena.in_view_transition(target.node)?.group_keyframe(name)?) } else { None };
                     let dynamic = dynamic.map(|css| waapi::Keyframe {
-                        offset: 0.0,
+                        offset: waapi::Offset::At(0.0),
                         easing: Some(easing.clone()),
                         composite: None,
                         block: self.dynamic_rules(&css),
@@ -3454,13 +3479,14 @@ impl StyleEngine {
                     });
                     let keyframes = rule
                         .iter()
-                        .flat_map(|rule| &rule.steps)
+                        // (…those of timeline ranges after the others, as they are written: css-animations-2 §4.2)
+                        .flat_map(|rule| rule.steps.iter().chain(&rule.steps_with_range_name))
                         .filter_map(|step| {
                             let KeyframesStepValue::Declarations { block } = &step.value else { return None };
                             let declared_easing = step.get_animation_timing_function(&guard);
                             let declared_composite = step.get_animation_composition(&guard);
                             Some(waapi::Keyframe {
-                                offset: step.start_offset.percentage.0 as f64,
+                                offset: step_offset(&step.start_offset),
                                 easing: Some(declared_easing.map_or(easing.clone(), |e| e.to_computed_value_without_context())),
                                 composite: declared_composite.map(composite_of),
                                 block: block.clone(),
@@ -3497,6 +3523,7 @@ impl StyleEngine {
                         composite,
                         paused: ui.animation_play_state_mod(i) == AnimationPlayState::Paused,
                         timeline: styled_timeline(&ui.animation_timeline_mod(i), target),
+                        range: AttachmentRange { start: ui.animation_range_start_mod(i).0.clone(), end: ui.animation_range_end_mod(i).0.clone() },
                     })
                 })
                 .collect()
@@ -3510,7 +3537,7 @@ impl StyleEngine {
     // draft has it come with its first block and goes by the computed composite alone (Chrome 159 and Firefox 162,
     // 2026-12-28). One block alone keeps what a later one sets (the draft, and Chrome; Firefox takes it out).
     fn grouped_keyframes(&self, frames: Vec<waapi::Keyframe>, writing_mode: WritingMode, guard: &SharedRwLockReadGuard) -> Vec<waapi::Keyframe> {
-        if frames.windows(2).all(|pair| pair[0].offset != pair[1].offset) {
+        if (1..frames.len()).all(|i| frames[..i].iter().all(|before| before.offset != frames[i].offset)) {
             return frames;
         }
         // (…from the last on, each with the declarations it takes from the blocks before it once there is one)
@@ -3524,15 +3551,16 @@ impl StyleEngine {
             declared
         };
         for frame in frames.into_iter().rev() {
-            let here = grouped.iter().rposition(|(f, _)| f.offset != frame.offset).map_or(0, |last| last + 1);
-            let Some(group) = (here..grouped.len()).find(|&i| grouped[i].0.easing == frame.easing && grouped[i].0.composite == frame.composite) else {
+            // (…those of one timeline range's offset, which nothing sorted, wherever they are)
+            let here = |(other, _): &(waapi::Keyframe, Option<Vec<PropertyDeclaration>>)| other.offset == frame.offset;
+            let Some(group) = grouped.iter().position(|group| here(group) && group.0.easing == frame.easing && group.0.composite == frame.composite) else {
                 grouped.push((frame, None));
                 continue;
             };
-            for (later, declared) in &mut grouped[here..] {
+            for (later, declared) in grouped.iter_mut().filter(|group| here(group)) {
                 declared.get_or_insert_with(|| declarations(later));
             }
-            let set = |d: &PropertyDeclaration| grouped[here..].iter().any(|(_, declared)| declared.iter().flatten().any(|other| other.id() == d.id()));
+            let set = |d: &PropertyDeclaration| grouped.iter().filter(|group| here(group)).any(|(_, declared)| declared.iter().flatten().any(|other| other.id() == d.id()));
             let taken: Vec<PropertyDeclaration> = declarations(&frame).into_iter().filter(|d| !set(d)).collect();
             grouped[group].1.get_or_insert_default().extend(taken);
         }
@@ -3604,7 +3632,7 @@ impl StyleEngine {
                 kind: e.kind,
                 node: None,
                 pseudo: None,
-                name: String::new(),
+                name: if e.percent { "percent" } else { "ms" }.to_owned(),
                 time: e.current_time,
                 timeline_time: e.timeline_time,
                 animation: e.animation,
@@ -3977,6 +4005,10 @@ impl StyleEngine {
             let (guards, element) = (StylesheetGuards::same(&guard), StyleNode::new(arena, node));
             self.stylist.lazily_compute_pseudo_element_style(&guards, element, pseudo, RuleInclusion::All, originating, true, None)
         })
+    }
+    // The style of an element or a pseudo-element (`target_style`).
+    pub(crate) fn style_of(&self, arena: &RealmArena, target: &waapi::Target) -> Option<Arc<ComputedValues>> {
+        target_style(arena, &self.lazy_styles, target)
     }
     // The shadow root of the tree a name declared at cascade level `level` for element `id` is of (CSS Shadow 1 §4.2), None for
     // the document's.
@@ -4496,6 +4528,7 @@ pub(crate) struct AnimationEvent {
     // (…the element a CSS event is fired at, its owner — none for a playback event, which goes to its animation)
     pub(crate) node: Option<NodeId>,
     pub(crate) pseudo: Option<String>,
+    // (…a CSS event's animation's or property's, the unit of a playback event's times)
     pub(crate) name: String,
     // (…a CSS event's `elapsedTime`, a playback event's `currentTime` and `timelineTime`)
     pub(crate) time: Option<f64>,
@@ -4819,7 +4852,19 @@ pub(crate) fn pseudo_named(name: &str) -> PseudoElement {
 
 // A keyframe as `getKeyframes()` reports it: its offset as it was given, its computed one, its easing, its composite (None:
 // the effect's) and its declarations.
-pub(crate) type KeyframeText = (Option<f64>, f64, String, Option<String>, Vec<(String, String)>);
+pub(crate) struct KeyframeText {
+    pub(crate) offset: Option<waapi::Offset>,
+    // (…None for one of a timeline range its timeline has not)
+    pub(crate) computed: Option<f64>,
+    pub(crate) easing: String,
+    pub(crate) composite: Option<String>,
+    pub(crate) declarations: Vec<(String, String)>,
+}
+// Where a `@keyframes` rule's selector has a keyframe.
+fn step_offset(selector: &style::stylesheets::keyframes_rule::KeyframeSelector) -> waapi::Offset {
+    let percentage = selector.percentage.0;
+    if selector.range_name.is_none() { waapi::Offset::At(f64::from(percentage)) } else { waapi::Offset::Named(selector.range_name, crate::keyframes::share_of(percentage)) }
+}
 // The declarations of a keyframe rule's that animate (css-animations-1 §3): no important one, nor one of a property that is not
 // animatable — its `animation-timing-function` and `animation-composition` too, which are its easing and composite — a logical
 // one's of the property it is in `writing_mode` (Chrome and Firefox).
@@ -4837,12 +4882,12 @@ fn styled_timeline(value: &AnimationTimeline, target: &waapi::Target) -> StyledT
     match value {
         AnimationTimeline::Auto => StyledTimeline::Auto,
         AnimationTimeline::Timeline(name) if name.value.is_none() => StyledTimeline::None,
-        AnimationTimeline::Timeline(_) => StyledTimeline::Unknown,
+        AnimationTimeline::Timeline(name) => StyledTimeline::Named(name.clone()),
         AnimationTimeline::Scroll(scroll) => {
             let scroller = match scroll.scroller {
                 ScrollerKeyword::Nearest => Scroller::Nearest(target.clone()),
                 ScrollerKeyword::Root => Scroller::Root,
-                ScrollerKeyword::SelfElement => Scroller::Itself(target.pseudo.is_none().then_some(target.node)),
+                ScrollerKeyword::SelfElement => Scroller::Itself(Some(target.clone())),
             };
             StyledTimeline::Follows(Follows::Scroll { scroller, axis: scroll.axis })
         },
@@ -5473,6 +5518,7 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
             engine.containers.styled(el.arena(), el.id, before[0].as_deref(), after[0].as_deref());
             let had_styled = (el.arena().anchors.has_styled(), el.arena().snap_styled.get());
             el.arena().anchors.note_styled(el.id, after.iter().flatten());
+            el.arena().timeline_names.note_styled(el.id, engine.stylist.device().default_computed_values().get_ui(), after.iter().flatten());
             if !had_styled.1 && after[0].as_deref().is_some_and(|style| crate::scroll_snap::snaps(style, root)) {
                 el.arena().snap_styled.set(true);
             }
@@ -5877,6 +5923,7 @@ impl<'a> selectors::Element for StyleNode<'a> {
     fn opaque(&self) -> OpaqueElement {
         OpaqueElement::from_non_null_ptr(NonNull::new(opaque_bits(self.id) as *mut ()).unwrap())
     }
+    #[inline]
     fn parent_element(&self) -> Option<Self> {
         self.arena().parent_of(self.id).filter(|&p| self.arena().is_element(p) && !self.tops_instance()).map(|p| self.at(p))
     }

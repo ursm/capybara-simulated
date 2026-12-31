@@ -13,7 +13,7 @@ use style::values::generics::easing::BeforeFlag;
 use style::servo_arc::Arc;
 
 use crate::animations::{
-    AnimationId, Animations, CompositeOperation, ComputedFrame, ComputedKeyframes, EffectTiming, FillMode, Keyframe,
+    AnimationId, Animations, CompositeOperation, ComputedFrame, ComputedKeyframes, EffectTiming, FillMode, Keyframe, Offset,
     Phase, PlayState, Target,
 };
 use crate::css::CssKind;
@@ -295,15 +295,15 @@ impl Animations {
         };
         let frame = |keyframe: usize, offset: f64, value: &AnimationValue| ComputedFrame {
             keyframe,
-            offset,
+            offset: Offset::At(offset),
             easing: None,
             composite: CompositeOperation::Replace,
             value: value.clone(),
         };
         let e = self.effects.get_mut(&effect).unwrap();
         e.keyframes = vec![
-            Keyframe { offset: 0.0, easing: None, composite: None, block: block(&from), written: None },
-            Keyframe { offset: 1.0, easing: None, composite: None, block: block(&to), written: None },
+            Keyframe { offset: Offset::At(0.0), easing: None, composite: None, block: block(&from), written: None },
+            Keyframe { offset: Offset::At(1.0), easing: None, composite: None, block: block(&to), written: None },
         ];
         // (Its keyframes are values already: nothing computes them again.)
         e.computed = Some(ComputedKeyframes {

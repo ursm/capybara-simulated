@@ -14,6 +14,8 @@ pub(crate) const RESIZE: u8 = 1;
 pub(crate) const INTERSECTION: u8 = 2;
 // …or, no observer, that its boxes are near the viewport through the documents it is nested in (content_visibility.rs).
 pub(crate) const CONTENT_VISIBILITY: u8 = 4;
+// …or that one of its progress timelines follows it (scroll_timelines.rs).
+pub(crate) const TIMELINES: u8 = 8;
 
 #[derive(Default)]
 pub(crate) struct ForeignObservations {
@@ -71,9 +73,9 @@ impl RealmArena {
         fo.asked.extend(&ask);
         ask
     }
-    // …and those that do by where it is in the viewport.
+    // …and those that do by where it is in the viewport, or scrolled to.
     pub(crate) fn foreign_viewport_observers(&self) -> Vec<i32> {
-        self.foreign_observations.realms.iter().filter(|&&(_, kinds)| kinds & (INTERSECTION | CONTENT_VISIBILITY) != 0).map(|&(r, _)| r).collect()
+        self.foreign_observations.realms.iter().filter(|&&(_, kinds)| kinds & (INTERSECTION | CONTENT_VISIBILITY | TIMELINES) != 0).map(|&(r, _)| r).collect()
     }
     // …realm `cid`'s update ran: a change after it asks it again.
     pub(crate) fn foreign_observations_ran(&mut self, cid: i32) {

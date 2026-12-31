@@ -201006,11 +201006,15 @@ scroll-animations/animation-trigger/animation-trigger-addAnimation-css-animation
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 scroll-animations/animation-trigger/animation-trigger-addAnimation.tentative.html:
-- name: "[harness] ERROR"
+- name: Animation attached to tripped (default) trigger plays.
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: "[harness] no subtests"
+- name: Animation attached to tripped trigger is played immediately.
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: Animation attached to untripped trigger is paused initially.
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -201061,11 +201065,7 @@ scroll-animations/animation-trigger/animation-trigger-cancel.tentative.html:
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 scroll-animations/animation-trigger/animation-trigger-disarmed-by-apis.tentative.html:
-- name: "[harness] ERROR"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: "[harness] no subtests"
+- name: cancel disables animation trigger
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -201105,20 +201105,12 @@ scroll-animations/animation-trigger/animation-trigger-late-attached-timeline.ten
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 scroll-animations/animation-trigger/animation-trigger-multiple-animations.tentative.html:
-- name: "[harness] ERROR"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: "[harness] no subtests"
+- name: Single trigger controls multiple animations
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 scroll-animations/animation-trigger/animation-trigger-multiple-triggers.tentative.html:
-- name: "[harness] ERROR"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: "[harness] no subtests"
+- name: Multiple triggers on same animation throws.
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -204690,119 +204682,6 @@ scroll-animations/animation-trigger/trigger-scope-unscoped-tree-order.tentative.
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-scroll-animations/css/animation-duration-auto.tentative.html:
-- name: A value of auto can be specified for animation-duration
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-scroll-animations/css/animation-timeline-ignored.tentative.html:
-- name: Changing animation-timeline changes the timeline (sanity check)
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: animation-timeline ignored after setting timeline with JS (ScrollTimeline
-    from CSS)
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: animation-timeline ignored after setting timeline with JS (ScrollTimeline
-    from JS)
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: animation-timeline ignored after setting timeline with JS (document timeline)
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: animation-timeline ignored after setting timeline with JS (null)
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-scroll-animations/css/animation-timeline-named-scroll-progress-timeline.tentative.html:
-- name: Change in scroll-timeline-name to match animation timeline updates animation.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Change in scroll-timeline-name to no longer match animation timeline updates
-    animation.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Timeline lookup updates candidate when closer match available.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Timeline lookup updates candidate when match becomes available.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: scroll-timeline-axis is block
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: scroll-timeline-axis is inline
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: scroll-timeline-axis is mutated
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: scroll-timeline-axis is x
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: scroll-timeline-axis is y
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: scroll-timeline-name is referenceable in animation-timeline on that element's
-    descendants
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: scroll-timeline-name is referenceable in animation-timeline on the declaring
-    element itself
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-scroll-animations/css/animation-timeline-view-functional-notation.tentative.html:
-- name: 'animation-timeline: view()'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'animation-timeline: view(), view(inline)'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'animation-timeline: view(50px)'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'animation-timeline: view(auto 50px)'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'animation-timeline: view(inline)'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'animation-timeline: view(inline) changes to view(inline 50px)'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'animation-timeline: view(x 50px)'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'animation-timeline: view(x)'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'animation-timeline: view(y)'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 scroll-animations/css/printing/animation-timeline-none-with-progress-print.tentative.html:
 - name: "== scroll-animations/css/printing/scroll-timeline-specified-scroller-ref.html
     (both renderings blank)"
@@ -204814,67 +204693,13 @@ scroll-animations/css/printing/scroll-timeline-default-print.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-scroll-animations/css/scroll-timeline-dynamic.tentative.html:
-- name: Change to timeline attachment while paused [immediate]
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Change to timeline attachment while paused [scroll]
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Changing computed value of animation-timeline changes effective timeline [immediate]
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Changing computed value of animation-timeline changes effective timeline [scroll]
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Changing to/from unresolved timeline [immediate]
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Changing to/from unresolved timeline [scroll]
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Reverse animation direction [immediate]
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Reverse animation direction [scroll]
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Switching between document and scroll timelines [immediate]
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Switching between document and scroll timelines [scroll]
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Switching pending animation from document to scroll timelines [immediate]
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Switching pending animation from document to scroll timelines [scroll]
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Switching timelines and pausing at the same time [immediate]
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Switching timelines and pausing at the same time [scroll]
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: "[harness] TIMEOUT"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
+scroll-animations/css/printing/scroll-timeline-specified-scroller-print.html:
+- name: "== scroll-animations/css/printing/scroll-timeline-specified-scroller-ref.html
+    (both renderings blank)"
+  reason: 'Needs a PAGED medium: the test is printed and its pages compared (the `-print`
+    name flag of WPT). The driver renders to the screen alone, with no page boxes,
+    and nothing a script or a session can ask reads a printed page. Fragmentation
+    itself is in scope, over the columns of a multi-column container.'
 scroll-animations/css/scroll-timeline-multi-pass.tentative.html:
 - name: Multiple style/layout passes occur when necessary
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -204885,27 +204710,86 @@ scroll-animations/css/scroll-timeline-with-percent-delay.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-scroll-animations/css/timeline-offset-in-keyframe-change-timeline.tentative.html:
-- name: getKeyframes with timeline-offsets
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-scroll-animations/css/timeline-range-name-offset-in-keyframes.tentative.html:
-- name: Timeline offset in Animation Keyframes
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-scroll-animations/css/view-timeline-animation-range-update.tentative.html:
-- name: Ensure that animation is updated on a style change
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
+scroll-animations/css/timeline-names-ident-function.html:
+- name: Property animation-timeline value '--tl, scroll(), ident("--myident" calc(42
+    * sign(1em - 1px)))'
+  reason: 'No engine ships it: the `ident()` function (css-values-5 #ident), here
+    as a timeline''s name is in neither Chrome 159 nor Firefox 162 (both have `CSS.supports("scroll-timeline-name",
+    "ident(\"--a\" 1)")` false; measured 2026-12-31). Ruled out of scope by the user
+    2026-12-31 (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: Property animation-timeline value 'ident("--myident" calc(42 * sign(1em -
+    1px)))'
+  reason: 'No engine ships it: the `ident()` function (css-values-5 #ident), here
+    as a timeline''s name is in neither Chrome 159 nor Firefox 162 (both have `CSS.supports("scroll-timeline-name",
+    "ident(\"--a\" 1)")` false; measured 2026-12-31). Ruled out of scope by the user
+    2026-12-31 (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: Property animation-timeline value 'ident("--myident" calc(42 * sign(1em -
+    1px))), ident("--myident" calc(42 * sign(1em - 1px)))'
+  reason: 'No engine ships it: the `ident()` function (css-values-5 #ident), here
+    as a timeline''s name is in neither Chrome 159 nor Firefox 162 (both have `CSS.supports("scroll-timeline-name",
+    "ident(\"--a\" 1)")` false; measured 2026-12-31). Ruled out of scope by the user
+    2026-12-31 (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: Property scroll-timeline-name value '--tl, ident("--myident" calc(42 * sign(1em
+    - 1px)))'
+  reason: 'No engine ships it: the `ident()` function (css-values-5 #ident), here
+    as a timeline''s name is in neither Chrome 159 nor Firefox 162 (both have `CSS.supports("scroll-timeline-name",
+    "ident(\"--a\" 1)")` false; measured 2026-12-31). Ruled out of scope by the user
+    2026-12-31 (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: Property scroll-timeline-name value 'ident("--myident" calc(42 * sign(1em
+    - 1px)))'
+  reason: 'No engine ships it: the `ident()` function (css-values-5 #ident), here
+    as a timeline''s name is in neither Chrome 159 nor Firefox 162 (both have `CSS.supports("scroll-timeline-name",
+    "ident(\"--a\" 1)")` false; measured 2026-12-31). Ruled out of scope by the user
+    2026-12-31 (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: Property scroll-timeline-name value 'ident("--myident" calc(42 * sign(1em
+    - 1px))), ident("--myident" calc(42 * sign(1em - 1px)))'
+  reason: 'No engine ships it: the `ident()` function (css-values-5 #ident), here
+    as a timeline''s name is in neither Chrome 159 nor Firefox 162 (both have `CSS.supports("scroll-timeline-name",
+    "ident(\"--a\" 1)")` false; measured 2026-12-31). Ruled out of scope by the user
+    2026-12-31 (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: Property timeline-scope value '--tl, ident("--myident" calc(42 * sign(1em
+    - 1px)))'
+  reason: 'No engine ships it: the `ident()` function (css-values-5 #ident), here
+    as a timeline''s name is in neither Chrome 159 nor Firefox 162 (both have `CSS.supports("scroll-timeline-name",
+    "ident(\"--a\" 1)")` false; measured 2026-12-31). Ruled out of scope by the user
+    2026-12-31 (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: Property timeline-scope value 'ident("--myident" calc(42 * sign(1em - 1px)))'
+  reason: 'No engine ships it: the `ident()` function (css-values-5 #ident), here
+    as a timeline''s name is in neither Chrome 159 nor Firefox 162 (both have `CSS.supports("scroll-timeline-name",
+    "ident(\"--a\" 1)")` false; measured 2026-12-31). Ruled out of scope by the user
+    2026-12-31 (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: Property timeline-scope value 'ident("--myident" calc(42 * sign(1em - 1px))),
+    ident("--myident" calc(42 * sign(1em - 1px)))'
+  reason: 'No engine ships it: the `ident()` function (css-values-5 #ident), here
+    as a timeline''s name is in neither Chrome 159 nor Firefox 162 (both have `CSS.supports("scroll-timeline-name",
+    "ident(\"--a\" 1)")` false; measured 2026-12-31). Ruled out of scope by the user
+    2026-12-31 (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: Property view-timeline-name value '--tl, ident("--myident" calc(42 * sign(1em
+    - 1px)))'
+  reason: 'No engine ships it: the `ident()` function (css-values-5 #ident), here
+    as a timeline''s name is in neither Chrome 159 nor Firefox 162 (both have `CSS.supports("scroll-timeline-name",
+    "ident(\"--a\" 1)")` false; measured 2026-12-31). Ruled out of scope by the user
+    2026-12-31 (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: Property view-timeline-name value 'ident("--myident" calc(42 * sign(1em -
+    1px)))'
+  reason: 'No engine ships it: the `ident()` function (css-values-5 #ident), here
+    as a timeline''s name is in neither Chrome 159 nor Firefox 162 (both have `CSS.supports("scroll-timeline-name",
+    "ident(\"--a\" 1)")` false; measured 2026-12-31). Ruled out of scope by the user
+    2026-12-31 (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: Property view-timeline-name value 'ident("--myident" calc(42 * sign(1em -
+    1px))), ident("--myident" calc(42 * sign(1em - 1px)))'
+  reason: 'No engine ships it: the `ident()` function (css-values-5 #ident), here
+    as a timeline''s name is in neither Chrome 159 nor Firefox 162 (both have `CSS.supports("scroll-timeline-name",
+    "ident(\"--a\" 1)")` false; measured 2026-12-31). Ruled out of scope by the user
+    2026-12-31 (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+scroll-animations/css/timeline-offset-keyframes-with-scroll-timeline.html:
+- name: Keyframes with timeline-offsets reported using a scroll timeline
+  reason: 'The test contradicts the draft: it has a scroll progress timeline map the keyframes of a view''s ranges onto itself,
+    where scroll-animations-1 (#named-range-keyframes) says "If the timeline does not have a corresponding named timeline range,
+    then any keyframes attached to points on that named timeline range are ignored." Firefox 162 ignores them, and fails it;
+    Chrome 159 passes (measured 2026-12-31). Engines apart, the text decides (CLAUDE.md rule 1).'
 scroll-animations/css/view-timeline-with-delay-and-range.tentative.html:
 - name: ViewTimeline with animation delays and range
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: "[harness] TIMEOUT"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -204914,388 +204798,8 @@ scroll-animations/scroll-timelines/effect-updateTiming.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-scroll-animations/scroll-timelines/intrinsic-iteration-duration.tentative.html:
-- name: Computed duration in percent even when specified in ms
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Intrinsic iteration duration accounts for animation range.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Intrinsic iteration duration accounts for number of iterations
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Intrinsic iteration duration fills timeline.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Time-based duration normalized to fill animation range.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Time-based duration normalized to preserve proportional delays.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-scroll-animations/scroll-timelines/play-state-unresolved-timeline.tentative.html:
-- name: Moving back and forth between scroll timeline and the unresolved timeline
-    preserves the paused state
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Moving back and forth between scroll timeline and the unresolved timeline
-    preserves the playing state
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Scroll timeline becoming unresolved preserves the paused state
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Scroll timeline becoming unresolved preserves the playing state
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: "[harness] TIMEOUT"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-scroll-animations/scroll-timelines/progress-based-effect-delay.tentative.html:
-- name: "== scroll-animations/scroll-timelines/progress-based-effect-delay-ref.html
-    (never ready to capture)"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-scroll-animations/scroll-timelines/scroll-animation-effect-fill-modes.tentative.html:
-- name: 'Applied effect value after effect end with fill: backwards'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'Applied effect value after effect end with fill: none'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'Applied effect value after timeline end with fill: auto'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'Applied effect value after timeline end with fill: both'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'Applied effect value after timeline end with fill: forwards'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'Applied effect value at effect end with fill: backwards'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'Applied effect value at effect end with fill: none'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'Applied effect value at midpoint with fill: backwards'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'Applied effect value at midpoint with fill: none'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'Applied effect value at start delay with fill: backwards'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'Applied effect value at start delay with fill: none'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'Applied effect value at timeline end with fill: auto'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'Applied effect value at timeline end with fill: both'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'Applied effect value at timeline end with fill: forwards'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'Applied effect value at timeline start with fill: auto'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'Applied effect value at timeline start with fill: both'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'Applied effect value at timeline start with fill: forwards'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'Applied effect value before start delay with fill: backwards'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'Applied effect value before start delay with fill: none'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'Applied effect value before timeline start with fill: auto'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'Applied effect value before timeline start with fill: both'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'Applied effect value before timeline start with fill: forwards'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'Applied effect value in timeline range with fill: auto'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'Applied effect value in timeline range with fill: both'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'Applied effect value in timeline range with fill: forwards'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Scroll based animation effect fill mode should return 'auto' for getTiming()
-    and should return 'none' for getComputedTiming().
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 scroll-animations/scroll-timelines/scroll-animation-effect-phases.tentative.html:
-- name: Animation effect is still applied after pausing and making timeline inactive.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Current times and effect phase after effect end time when delay = 0 and endDelay
-    = 500 |
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Current times and effect phase after effect end time when delay = 250 and
-    endDelay = 250 |
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Current times and effect phase at effect end time when delay = 0 and endDelay
-    = 0 |
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Current times and effect phase at effect end time when delay = 0 and endDelay
-    = 500 |
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Current times and effect phase at effect end time when delay = 250 and endDelay
-    = 250 |
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Current times and effect phase at effect end time when delay = 500 and endDelay
-    = 0 |
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Current times and effect phase at start delay when delay = 250 and endDelay
-    = 250 |
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Current times and effect phase at start delay when delay = 500 and endDelay
-    = 0 |
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Current times and effect phase at start when delay = 0 and endDelay = 0 |
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Current times and effect phase at timeline boundary when delay = 0 and endDelay
-    = 500 |
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Current times and effect phase at timeline boundary when delay = 250 and endDelay
-    = 250 |
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Current times and effect phase at timeline end when delay = -125 and endDelay
-    = -125 |
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Current times and effect phase at timeline start when delay = -125 and endDelay
-    = -125 |
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Current times and effect phase at timeline start when delay = 0 and endDelay
-    = 500 |
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Current times and effect phase at timeline start when delay = 250 and endDelay
-    = 250 |
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Current times and effect phase at timeline start when delay = 500 and endDelay
-    = 0 |
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Current times and effect phase before start delay when delay = 250 and endDelay
-    = 250 |
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Current times and effect phase before start delay when delay = 500 and endDelay
-    = 0 |
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Current times and effect phase in active range when delay = -125 and endDelay
-    = -125 |
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Current times and effect phase in active range when delay = 0 and endDelay
-    = 0 |
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Current times and effect phase in active range when delay = 0 and endDelay
-    = 500 |
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Current times and effect phase in active range when delay = 250 and endDelay
-    = 250 |
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Current times and effect phase in active range when delay = 500 and endDelay
-    = 0 |
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Make scroller inactive, then set current time to an in range time
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Make timeline inactive, force style update then pause the animation. No crashing
-    indicates test success.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Pause in before phase, scroll timeline into active phase, animation should
-    remain in the before phase
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Pause in before phase, set animation current time to be in active range, animation
-    should become active. Scrolling should have no effect.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: Playback rate affects whether active phase boundary is inclusive.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Verify that (play -> pause -> play) doesn't change phase/progress.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-scroll-animations/scroll-timelines/setting-timeline.tentative.html:
-- name: Changing from a scroll-timeline to a view-timeline updates start time.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Setting a scroll timeline on a pause-pending animation fixes the currentTime
-    of the animation based on the scroll position once resumed
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Setting a scroll timeline on a paused animation fixes the currentTime of the
-    animation based on the scroll position when resumed
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Setting a scroll timeline on a play-pending animation synchronizes currentTime
-    of the animation with the scroll position.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Setting a scroll timeline on a reversed paused animation fixes the currentTime
-    of the animation based on the scroll position when resumed
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Setting a scroll timeline on a reversed play-pending animation synchronizes
-    the currentTime of the animation with the scroll position.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Setting a scroll timeline on a running animation synchronizes the currentTime
-    of the animation with the scroll position.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Switching from a document timeline to a scroll timeline and updating currentTime
-    preserves the progress while paused.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Switching from a document timeline to a scroll timeline on an infinite duration
-    animation.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Switching from a document timeline to a scroll timeline updates currentTime
-    when unpaused via CSS.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Switching from a null timeline to a scroll timeline on an animation with a
-    resolved start time preserved the play state
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Switching from one scroll timeline to another updates currentTime
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Transition from a scroll timeline to a document timeline on a reversed paused
-    animation maintains correct currentTime
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Transitioning from a scroll timeline to a document timeline on a pause-pending
-    animation preserves currentTime
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Transitioning from a scroll timeline to a document timeline on a running animation
-    preserves currentTime
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Transitioning from a scroll timeline to a null timeline on a running animation
-    preserves current progress.
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -205305,10 +204809,6 @@ scroll-animations/view-timelines/block-view-timeline-current-time-vertical-rl.te
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 scroll-animations/view-timelines/block-view-timeline-current-time.tentative.html:
-- name: View timeline  does not clamp end scroll offset at max scroll
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: View timeline does not clamp starting scroll offset at 0
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
@@ -205324,10 +204824,6 @@ scroll-animations/view-timelines/block-view-timeline-nested-subject.tentative.ht
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 scroll-animations/view-timelines/inline-view-timeline-current-time.tentative.html:
-- name: View timeline does not clamp end scroll offset at max scroll
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: View timeline does not clamp starting scroll offset at 0
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
@@ -205346,72 +204842,13 @@ scroll-animations/view-timelines/range-boundary.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-scroll-animations/view-timelines/sticky/view-timeline-sticky-nested.tentative.html:
-- name: 'View timeline with a sticky subject inside a sticky ancestor: contain.'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'View timeline with a sticky subject inside a sticky ancestor: cover.'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'View timeline with a sticky subject inside a sticky ancestor: entry-crossing.'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'View timeline with a sticky subject inside a sticky ancestor: entry.'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'View timeline with a sticky subject inside a sticky ancestor: exit-crossing.'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'View timeline with a sticky subject inside a sticky ancestor: exit.'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-scroll-animations/view-timelines/sticky/view-timeline-sticky-zero-size-subject.tentative.html:
-- name: View timeline ranges are not inverted for a zero-size subject inside a sticky
-    element.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-scroll-animations/view-timelines/view-timeline-abspos-containing-block-outside-scroller.tentative.html:
-- name: View timeline ranges for an absolutely positioned subject whose containing
-    block is outside the nearest DOM scroll container.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: ViewTimeline source follows the containing block chain for absolutely positioned
-    subjects.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 scroll-animations/view-timelines/view-timeline-get-current-time-range-name.tentative.html:
 - name: View timeline current time for named range
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-scroll-animations/view-timelines/view-timeline-source.tentative.html:
-- name: Default source for a View timeline is the nearest scroll ancestor to the subject
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: View timeline ignores explicitly set source
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: View timeline source is null when display:none
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 scroll-animations/view-timelines/zero-intrinsic-iteration-duration.tentative.html:
 - name: Intrinsic iteration duration is non-negative
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: "[harness] TIMEOUT"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -208261,43 +207698,6 @@ web-animations/animation-trigger/event-trigger-once.tentative.html:
     path/suffix. CLAUDE.md rule 1.
 web-animations/animation-trigger/event-trigger-repeat.tentative.html:
 - name: Basic event-based animation-trigger with 'repeat' behavior
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-web-animations/interfaces/Animation/scroll-timeline-overallProgress.tentative.html:
-- name: animation.overallProgress reflects the overall progress of a scroll that uses
-    a view-timeline.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: animation.overallProgress reflects the overall progress of a scroll with multiple
-    iterations.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: animation.overallProgress reflects the progress of a scroll animation as a
-    number between 0 and 1
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: overallProgress of a view-timeline is bounded between 0 and 1.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-web-animations/interfaces/KeyframeEffect/keyframe-offset-string-number.tentative.html:
-- name: A keyframe sequence accepts the string offset '50%'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: A keyframe sequence accepts the string offset 'calc(50%)'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: A keyframe sequence accepts the string offset 'clamp(0, 0.5, 1)'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: A keyframe sequence accepts the string offset 'min(0.5, 0.75)'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.

@@ -5,10 +5,10 @@
 // read by its bindings with no call before they ask the engine anything (generations.js `observationsAskable`).
 //
 // Owed by whatever can move what they observe: an `observe()` (its first notification is owed whatever the geometry),
-// a scroll (`INTERSECTION`, `POST_LAYOUT`, `CONTENT_VISIBILITY`, `TIMELINES`), a DOM mutation or a viewport change (all) — each here and
-// in the realms whose observers observe a node of this one's, or through it (foreign_observations.rs); and by an
-// intersection observer's delay running out. The update runs a kind's only where it is owed or the layout moved since it
-// last did (`due`).
+// a scroll (`INTERSECTION`, `POST_LAYOUT`, `CONTENT_VISIBILITY`, `TIMELINES`), a DOM mutation or a viewport change (all) — each
+// here and in the realms whose observers observe a node of this one's, or through it (foreign_observations.rs); and by an
+// intersection observer's delay running out. The update runs a kind's only where it is owed or the layout moved since it last did
+// (`due`).
 //
 // (…and of kinds of their own, the `<object>`s and `<embed>`s that wait to be rendered, plugins.rs, what the update says of
 // the layout until the next — the boxes anchors place, anchors.rs, the scroll states containers are asked for, scroll_state.rs,
@@ -119,8 +119,12 @@ pub(crate) fn owe(scope: &mut v8::PinScope<'_, '_>, cid: i32, kinds: u32) {
 // or through its viewport.
 pub(crate) fn scrolled(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     owe(scope, cid, INTERSECTION | POST_LAYOUT | CONTENT_VISIBILITY | TIMELINES);
+    owe_foreign(scope);
+}
+// …what each realm observes of another's by the viewport.
+pub(crate) fn owe_foreign(scope: &mut v8::PinScope<'_, '_>) {
     for realm in crate::dom::dom(scope).arena.foreign_viewport_observers() {
-        owe(scope, realm, INTERSECTION | CONTENT_VISIBILITY);
+        owe(scope, realm, INTERSECTION | CONTENT_VISIBILITY | TIMELINES);
     }
 }
 

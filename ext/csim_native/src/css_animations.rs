@@ -8,10 +8,11 @@ use bitflags::bitflags;
 use style::servo_arc::Arc;
 use style::shared_lock::SharedRwLockReadGuard;
 use style::values::computed::easing::ComputedTimingFunction;
+use style::values::specified::animation::TimelineName;
 
 use crate::animations::{AnimationId, Animations, CompositeOperation, EffectTiming, Keyframe, PlayState, Target};
 use crate::css::CssKind;
-use crate::scroll_timelines::{Follows, Timeline};
+use crate::scroll_timelines::{AttachmentRange, Defined, Follows, RangeEdge, Timeline};
 
 bitflags! {
     // What of a CSS animation a script has set, and its style therefore no longer sets (css-animations-2 §4.1; Gecko's
@@ -27,23 +28,27 @@ bitflags! {
         const COMPOSITION = 1 << 6;
         const PLAY_STATE = 1 << 7;
         const TIMELINE = 1 << 8;
+        const RANGE_START = 1 << 9;
+        const RANGE_END = 1 << 10;
     }
 }
 
 // What a CSS animation is besides an animation and its owner (css.rs): the `@keyframes` name it runs and its place in
-// its owner's `animation-name`; what of it a script has set; and whether `animation-play-state` paused it, as the
-// style last said.
+// its owner's `animation-name`; what of it a script has set; whether `animation-play-state` paused it, and which timeline's name
+// `animation-timeline` has it on, as the style last said.
 #[derive(Clone, Debug)]
 pub(crate) struct CssAnimation {
     pub(crate) name: String,
     pub(crate) position: usize,
     pub(crate) overridden: Overrides,
     style_paused: bool,
+    timeline_name: Option<TimelineName>,
 }
 
 // What an element's style says of one of its CSS animations (css-animations-1 §3): the name, its effect's timing,
 // keyframes (from the `@keyframes` rule, each keyframe's easing the one it declares or `animation-timing-function`) and
-// composite, the easing out of a keyframe standing in at 0, whether `animation-play-state` pauses it, and its timeline.
+// composite, the easing out of a keyframe standing in at 0, whether `animation-play-state` pauses it, its timeline, and what of
+// that it runs along.
 pub(crate) struct CssAnimationStyle {
     pub(crate) name: String,
     pub(crate) timing: EffectTiming,
@@ -52,15 +57,27 @@ pub(crate) struct CssAnimationStyle {
     pub(crate) composite: CompositeOperation,
     pub(crate) paused: bool,
     pub(crate) timeline: StyledTimeline,
+    pub(crate) range: AttachmentRange,
 }
 // …which `animation-timeline` has it on (css-animations-2 §4.9): the document's, none, or a scroll-driven one.
 pub(crate) enum StyledTimeline {
     Auto,
     None,
     Follows(Follows),
-    // …of a name no timeline has: one that is never active, which is not to have none (csswg-drafts#9256).
-    Unknown,
+    // …the one of a name, which is looked up once the document is styled (`renamed`).
+    Named(TimelineName),
 }
+impl StyledTimeline {
+    fn name(&self) -> Option<TimelineName> {
+        match self {
+            StyledTimeline::Named(name) => Some(name.clone()),
+            _ => None,
+        }
+    }
+}
+// No timeline of the document's: one a name that no element defines is of, never active, which is not to have none
+// (csswg-drafts#9256).
+const UNKNOWN: Timeline = Timeline::Progress(0);
 
 impl Animations {
     // The CSS animations `owner`'s style made and still lists, in `animation-name` order.
@@ -119,10 +136,12 @@ impl Animations {
         e.composite = style.composite;
         e.implicit_easing = Some(style.implicit_easing);
         self.set_target(effect, Some(owner.clone()));
-        let timeline = self.styled_timeline(style.timeline, None);
+        let timeline_name = style.timeline.name();
+        let timeline = self.styled_timeline(style.timeline, Some(UNKNOWN));
         let id = self.new_animation(Some(effect), timeline);
+        self.set_range(id, style.range);
         let animation =
-            CssAnimation { name: style.name, position, overridden: Overrides::empty(), style_paused: style.paused };
+            CssAnimation { name: style.name, position, overridden: Overrides::empty(), style_paused: style.paused, timeline_name };
         self.own(id, owner, CssKind::Animation(animation));
         let _ = if style.paused { self.pause(id) } else { self.play(id, true) };
         id
@@ -134,11 +153,28 @@ impl Animations {
         match styled {
             StyledTimeline::Auto => Some(Timeline::Document(0.0)),
             StyledTimeline::None => None,
-            StyledTimeline::Unknown => Some(Timeline::Progress(0)),
+            StyledTimeline::Named(_) => was.filter(|was| matches!(was, Timeline::Progress(_))).or(Some(UNKNOWN)),
             StyledTimeline::Follows(follows) => Some(match was {
                 Some(Timeline::Progress(id)) if self.progress.follows(id) == Some(&follows) => Timeline::Progress(id),
                 _ => Timeline::Progress(self.progress.add(follows)),
             }),
+        }
+    }
+
+    // The CSS animations on a timeline by its name, each with its owner and that.
+    pub(crate) fn on_named_timelines(&self) -> Vec<(AnimationId, Target, TimelineName)> {
+        let named = |id: AnimationId| {
+            let css = self.css_animation(id).filter(|css| !css.overridden.contains(Overrides::TIMELINE))?;
+            Some((id, self.animations[&id].css.as_ref()?.owner.clone()?, css.timeline_name.clone()?))
+        };
+        self.css_by_owner.iter().filter_map(named).collect()
+    }
+    // …animation `id`'s name is of the timeline `found`, or of none.
+    pub(crate) fn renamed(&mut self, id: AnimationId, found: Option<(Defined, Follows)>) {
+        let timeline = Some(found.map_or(UNKNOWN, |(defined, follows)| Timeline::Progress(self.progress.named(defined, follows))));
+        if self.animations[&id].timeline != timeline {
+            self.set_timeline(id, timeline);
+            self.touch(id);
         }
     }
 
@@ -150,6 +186,7 @@ impl Animations {
         css.position = position;
         let overridden = css.overridden;
         let was_style_paused = std::mem::replace(&mut css.style_paused, style.paused);
+        css.timeline_name = style.timeline.name();
         let mut keyframes_changed = false;
         if let Some(e) = self.animations[&id].effect.and_then(|e| self.effects.get_mut(&e)) {
             let (to, from) = (&mut e.timing, &style.timing);
@@ -195,8 +232,15 @@ impl Animations {
                 self.set_timeline(id, timeline);
             }
         }
+        let was = &self.animations[&id].range;
+        let kept = |what, was: &RangeEdge, is| if overridden.contains(what) { was.clone() } else { is };
+        let range = AttachmentRange {
+            start: kept(Overrides::RANGE_START, &was.start, style.range.start),
+            end: kept(Overrides::RANGE_END, &was.end, style.range.end),
+        };
         self.update_finished_state(id, false, false);
         self.touch(id);
+        self.set_range(id, range);
         if overridden.contains(Overrides::PLAY_STATE) || self.play_state(id) == PlayState::Idle {
             return;
         }
@@ -225,7 +269,13 @@ impl Animations {
 
     // A script set `what` of the CSS animation playing `effect`: its style no longer does.
     pub(crate) fn override_css(&mut self, effect: crate::animations::EffectId, what: Overrides) {
-        if let Some(css) = self.effects.get(&effect).and_then(|e| e.animation).and_then(|a| self.css_animation_mut(a)) {
+        if let Some(animation) = self.effects.get(&effect).and_then(|e| e.animation) {
+            self.override_animation(animation, what);
+        }
+    }
+    // …of animation `id`, where it is one.
+    pub(crate) fn override_animation(&mut self, id: AnimationId, what: Overrides) {
+        if let Some(css) = self.css_animation_mut(id) {
             css.overridden |= what;
         }
     }

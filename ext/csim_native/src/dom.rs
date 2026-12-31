@@ -1756,6 +1756,8 @@ pub(crate) struct RealmState {
     pub(crate) last_selected: std::cell::RefCell<rustc_hash::FxHashMap<NodeId, NodeId>>,
     // Its anchors, and the boxes placed by them (anchors.rs).
     pub(crate) anchors: crate::anchors::Anchors,
+    // …its elements that name timelines (scroll_timelines.rs).
+    pub(crate) timeline_names: crate::scroll_timelines::TimelineNames,
     // …its boxes that skip their contents away from the viewport, and the sizes remembered (content_visibility.rs).
     pub(crate) content_visibility: crate::content_visibility::ContentVisibility,
     // …and what its containers of scroll states are shown in (scroll_state.rs).
@@ -2507,6 +2509,7 @@ impl RealmArena {
         }
         self.popovers.forget(id);
         self.anchors.forget(id);
+        self.timeline_names.forget(id);
         self.scroll_states.forget(id);
         self.content_visibility.forget(id);
         if !self.open_dialogs.is_empty() {
@@ -7267,7 +7270,8 @@ fn style_commit_pending(
 // not: one a reaction in that checkpoint removed is owed it still, as one a style change removed is its cancel event
 // (Chrome) — `pseudo` null for an element's own, the animation's name or the transition's property, its `elapsedTime`
 // (`time`); a playback event's (`finish`, `cancel`, `remove`): target null, its `currentTime` (`time`) and
-// `timelineTime`, null for none. `animation` the engine's id of the animation it is about.
+// `timelineTime`, null for none, and `name` their unit: `ms`, or `percent` on a progress timeline. `animation` the engine's id of
+// the animation it is about.
 fn style_take_animation_events(
     scope: &mut v8::PinScope<'_, '_>,
     _args: v8::FunctionCallbackArguments<'_>,
@@ -7369,6 +7373,7 @@ pub(crate) fn discard_realm(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     crate::pointer::realm_gone(scope, cid);
     retire_context(scope, cid);
     dom(scope).arena.discard_realm(cid);
+    crate::observations::owe_foreign(scope);
     if let Some(engine) = dom(scope).styles.get_mut(&cid) {
         engine.web_animations_op(|model| model.document_inactive());
     }

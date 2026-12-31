@@ -79,8 +79,8 @@ pub(crate) struct CssPlace {
 }
 
 // An event a CSS animation or transition owes (css-animations-2 §4.2, css-transitions-2 §6.1): its type and
-// `elapsedTime` (`queue_css_events`); the place the animation or transition had when it was queued; and when it was due on the timeline (ms) — which, then the composite order, is the order a rendering
-// update dispatches them in.
+// `elapsedTime` (`queue_css_events`); the place the animation or transition had when it was queued; and when it was due on the
+// timeline (ms) — which, then the composite order, is the order a rendering update dispatches them in.
 #[derive(Clone, Debug)]
 pub(crate) struct CssEvent {
     pub(crate) animation: AnimationId,
@@ -180,8 +180,8 @@ impl Animations {
             (Some(start), rate) if rate != 0.0 && !kind.ends_with("cancel") => start + (timing.delay + elapsed) / rate,
             _ => timeline,
         };
-        // (…in seconds, or, along a progress timeline, in percent: what Firefox 162 reports, of a time the draft has in milliseconds
-        // alone; Chrome 159 has a 100% be 6.4ms)
+        // (…in seconds, or, along a progress timeline, in percent: what Firefox 162 reports, of a time the draft has in
+        // milliseconds alone; Chrome 159 has a 100% be 6.4ms)
         let unit = if a.on_progress() { 1.0 } else { 1000.0 };
         let queued: Vec<CssEvent> = events
             .iter()

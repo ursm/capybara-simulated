@@ -25,7 +25,7 @@ const RUST_OUT = join(ROOT, 'ext', 'csim_native', 'src', 'reflect_keywords.rs');
 
 // The interfaces generated, by spec — each one's interface object the realm's global's property of its name as its binding
 // is made (`exposeInterface`) — but, `asAsked`, as the module it names is first asked for it (`LAZY_INTERFACES`:
-// svg-values.js, typed-om.js, sanitizer.js, highlights.js, text-tracks.js), and, `objectAsAsked`, one whose interface object alone is made
+// svg-values.js, typed-om.js, sanitizer.js, highlights.js, scroll-timelines.js, text-tracks.js), and, `objectAsAsked`, one whose interface object alone is made
 // so (style-proxy.js).
 // `install`: an interface whose objects a hand-written class makes, its members
 // generated onto that class's prototype (`install<Name>(iface, impl)`) — the class, its constructor and the objects it
@@ -394,6 +394,8 @@ const INTERFACES = [
   ['trusted-types', 'TrustedScriptURL', { classOnly: true, asAsked: 'trustedTypes' }],
   ['trusted-types', 'TrustedTypePolicyFactory', { shell: true, platform: 0, asAsked: 'trustedTypes' }],
   ['trusted-types', 'TrustedTypePolicy', { shell: true, platform: 2, asAsked: 'trustedTypes', slots: ['name'] }],
+  ['scroll-animations', 'ScrollTimeline', { shell: true, platform: 1, asAsked: 'scrollTimelines' }],
+  ['scroll-animations', 'ViewTimeline', { shell: true, platform: 2, asAsked: 'scrollTimelines', slots: ['subject'] }],
   ['css-highlight-api', 'Highlight', { shell: true, asAsked: 'highlights' }],
   ['css-highlight-api', 'HighlightRegistry', { shell: true, platform: 0, asAsked: 'highlights' }],
   ['html', 'TextTrackList', { shell: true, platform: 1, asAsked: 'textTracks' }],
@@ -741,7 +743,7 @@ const INTERFACES = [
   }],
   ['web-animations', 'KeyframeEffect', { made: true, slots: ['target'] }],
   ['web-animations', 'Animation', {
-    slots: ['id', 'effect', 'timeline'],
+    slots: ['id', 'effect'],
     shell: true,
     omitMembers: { trigger: 'Animation Triggers are not implemented (an unratified draft only Chrome ships)' }
   }],
@@ -1049,6 +1051,12 @@ const EDITORS_DRAFT_ADDITIONS = {
       attribute CSSOMString variant;
       attribute CSSOMString sizeAdjust;
     };`,
+  // https://drafts.csswg.org/web-animations-2/#the-animation-interface
+  'web-animations-2-ed': `
+    partial interface Animation {
+      attribute (TimelineRangeOffset or CSSNumericValue or CSSKeywordValue or DOMString) rangeStart;
+      attribute (TimelineRangeOffset or CSSNumericValue or CSSKeywordValue or DOMString) rangeEnd;
+    };`,
   // https://html.spec.whatwg.org/multipage/scripting.html#htmlscriptelement: over HTMLElement's and Node's
   'html-script-ed': `
     partial interface HTMLScriptElement {
@@ -1146,6 +1154,11 @@ const REDEFINITIONS = {
     partial interface HTMLScriptElement {
       [CEReactions] attribute (TrustedScriptURL or USVString) src;
       [CEReactions] attribute (TrustedScript or DOMString) text;
+    };`,
+  // (…a list's `auto` written as a string, which the draft's IDL leaves out and Chrome and Firefox take)
+  'scroll-animations-engines': `
+    partial dictionary ViewTimelineOptions {
+      (DOMString or sequence<(CSSNumericValue or CSSKeywordish)>) inset = "auto";
     };`,
   // (…what `insertHTML` inserts a TrustedHTML too in Chrome and Firefox, which HTML's IDL has not come to say)
   'exec-command-engines': `

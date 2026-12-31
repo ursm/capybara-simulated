@@ -376,7 +376,7 @@ fn scope_root(engine: &StyleEngine, arena: &RealmArena, id: NodeId, level: Casca
 
 // Where a box is in flat tree order: which child each element on the way down to it is, a `::before` ahead of all of them and
 // an `::after` behind.
-fn flat_path(arena: &RealmArena, mut id: NodeId) -> Vec<usize> {
+pub(crate) fn flat_path(arena: &RealmArena, mut id: NodeId) -> Vec<usize> {
     let mut path = Vec::new();
     while let (Some(node), Some(parent)) = (arena.get(id), geometry::flat_parent(arena, id)) {
         let children = arena.get(parent).map_or(&[][..], |p| geometry::flat_children(arena, p));

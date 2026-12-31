@@ -331,14 +331,22 @@ impl RealmArena {
         viewport_box(self, cid).and_then(|root| self.get(root)).map_or([0.0; 2], |root| root.scroll)
     }
 }
+// The node the scroll offset of `id` is kept on (`scroll_holder`), as its own realm has it.
+pub(crate) fn kept_on(scope: &mut v8::PinScope<'_, '_>, id: NodeId) -> Option<NodeId> {
+    let realm = crate::dom::dom(scope).arena.get(id)?.realm;
+    kept_in(scope, realm, id)
+}
+fn kept_in(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> Option<NodeId> {
+    let quirks = quirks_of(scope, id);
+    with_engine_in(scope, cid, |engine, arena, now| scroll_holder(engine, arena, id, quirks, now)).unwrap_or(Some(id))
+}
 // __dom.scrollOffset(nid, axis) -> the element's `scrollLeft` (`axis` 0) or `scrollTop` (1): the offset of the box it is
 // kept on (`scroll_holder`, `settled_offset`), 0 where a browser keeps none.
 fn scroll_offset_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_double(0.0) };
     let axis = axis_arg(scope, &args, 1);
     let cid = crate::dom::realm_id(scope);
-    let quirks = quirks_of(scope, id);
-    let kept = with_engine_in(scope, cid, |engine, arena, now| scroll_holder(engine, arena, id, quirks, now)).unwrap_or(Some(id));
+    let kept = kept_in(scope, cid, id);
     rv.set_double(kept.map_or(0.0, |kept| settled_offset(scope, cid, kept, axis)));
 }
 // __dom.viewportScroll(axis) -> the viewport's own offset, whatever element is the scrolling element: `window.scrollX` /
