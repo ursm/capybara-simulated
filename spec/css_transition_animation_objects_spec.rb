@@ -151,4 +151,32 @@ RSpec.describe 'the CSSTransition of a transition' do
       end
     end
   end
+
+  # A timing function past 0 or 1 takes a value out of its property's range, which nothing shows: retargeted there, a transition
+  # starts from the value shown — and there is none to where that is already.
+  {
+    ['opacity', '.2', '.9', 'cubic-bezier(.5, 3, .5, 1)']                => {'.5' => %w[1 0.5], '1' => nil},
+    ['width', '20px', '100px', 'cubic-bezier(.5, -2, .5, 1)']            => {'50px' => %w[0px 50px], '0px' => nil},
+    ['border-left-width', '20px', '100px', 'cubic-bezier(.5, 3, .5, 1)'] => {'50px' => %w[134px 50px]}
+  }.each do |(property, from, to, easing), outcomes|
+    outcomes.each do |next_value, values|
+      it "starts #{values ? "from #{values[0]}" : 'nowhere'} as an overshooting `#{property}` is changed to #{next_value}" do
+        got = page.evaluate_script(<<~JS)
+          (() => {
+            const running = () => a.getAnimations().find((t) => t.transitionProperty === '#{property}');
+            const change = (value) => { a.style.setProperty('#{property}', value); return running(); };
+            a.style.cssText = 'display: block; border: 1px solid; transition: none';
+            change('#{from}');
+            a.style.transition = '#{property} 1s #{easing}';
+            const transition = change('#{to}');
+            transition.pause();
+            transition.currentTime = 300;
+            const next = change('#{next_value}');
+            return next ? next.effect.getKeyframes().map((frame) => frame[#{property.gsub(/-(.)/) { $1.upcase }.inspect}]) : null;
+          })()
+        JS
+        expect(got).to eq(values)
+      end
+    end
+  end
 end

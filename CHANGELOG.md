@@ -120,6 +120,8 @@
 - A transition that takes the place of a canceled one has its `transitionrun` and `transitionstart` after the `cancel`, however soon
   it is over itself.
 - `updatePlaybackRate()` on a running animation of a frame that is gone leaves it `pending`, with the rate it had.
+- A transition changed while its timing function has it past its property's range starts from the value shown: an `opacity` of 1, not
+  of 1.6.
 - `document.timeline.currentTime` begins at 0 on the blank page of a session that was reset.
 - **`:has()` with a sibling in its argument is matched again** as an element that argument tells by its tag, a class or an attribute
   alone is inserted or removed: `:has(div + .a)` was not, for the `<div>`.
