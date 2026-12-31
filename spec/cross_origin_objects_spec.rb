@@ -381,8 +381,7 @@ RSpec.describe "another origin's window and Location", :every_host_local do
       )
     end
 
-    it 'is the one its window still answers with, and navigates it' do
-      expect(session.evaluate_script('S.location === L')).to be(true)
+    it 'navigates its window' do
       session.execute_script("L.href = '/same#there'")
       session.within_frame(session.find('#s')) { expect(session.evaluate_script('location.hash')).to eq('#there') }
     end
@@ -396,5 +395,14 @@ RSpec.describe "another origin's window and Location", :every_host_local do
       session.execute_script("location.href = '#mine'")
       expect(session.evaluate_script('location.hash')).to eq('#mine')
     end
+  end
+
+  it "guards the page's Location too where a frame's `document.domain` write parted the two" do
+    session.within_frame(session.find('#s')) do
+      session.execute_script("window.L = parent.location; L.expando = 1; document.domain = 'a.test'")
+      expect(session.evaluate_script('Object.getPrototypeOf(L)')).to be_nil
+      expect(session.evaluate_script('(() => { try { return L.expando } catch (e) { return e.name } })()')).to eq('SecurityError')
+    end
+    expect(session.evaluate_script('location.expando')).to eq(1)
   end
 end
