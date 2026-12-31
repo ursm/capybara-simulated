@@ -90,6 +90,8 @@
   it. A test finds, reads, clicks and fills in what is in one as before, but where a skipped section clips its contents
   (`overflow: hidden`), which are not visible until the page has scrolled there, as through Selenium.
 - `contain-intrinsic-size: auto …` remembers the size a box had, for `content-visibility: hidden` too.
+- **What `content-visibility` skips is laid out when something asks where it is, not before**: a page of 1,000 `auto` cards takes less
+  time than one of plain cards. Until then nothing in a skipped box makes it scroll, is snapped to or has its font fetched.
 - `innerText` is the text of a `<script>` or a `<style>` that is shown, and none of what is written in a `<textarea>` or an image; and an
   image, a canvas or a control shown as a block is on a line of its own there.
 - What reaches out of a `contain: layout` box no longer makes the box round it scroll.

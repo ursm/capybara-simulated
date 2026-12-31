@@ -221,7 +221,7 @@ fn unit_px(scope: &mut v8::PinScope<'_, '_>, element: v8::Local<'_, v8::Value>, 
     let id = crate::node_handle::node_arg(scope, element)?;
     let cid = realm_id(scope);
     if unit == "%" {
-        crate::walk_ops::lay_out_realm(scope, cid).ok()?;
+        crate::walk_ops::lay_out_around(scope, cid, id).ok()?;
         return crate::svg_geometry::percent_in(realm(scope, cid), id, axis);
     }
     if unit.starts_with('r') {

@@ -1946,6 +1946,7 @@ pub(crate) const TRAIT_NO_MARGINS: u8 = 2;
 pub(crate) const TRAIT_SKIPS: u8 = 4;
 pub(crate) const TRAIT_ORDERS: u8 = 8;
 pub(crate) const TRAIT_SNAPS: u8 = 16;
+pub(crate) const TRAIT_LEFT_OUT: u8 = 32;
 pub(crate) const CLIP_X: u8 = 1;
 pub(crate) const CLIP_Y: u8 = 2;
 pub(crate) const CLIP_SCROLLS: u8 = 4;

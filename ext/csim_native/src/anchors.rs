@@ -209,6 +209,10 @@ impl Anchors {
         let boxes = self.boxes.borrow();
         boxes.iter().filter_map(|(&id, anchored)| Some((id, anchored.as_ref()?))).flat_map(|(id, a)| a.resolved.targets.iter().map(move |&anchor| (id, anchor))).collect()
     }
+    // Every box placed so.
+    pub(crate) fn placed(&self) -> Vec<NodeId> {
+        self.boxes.borrow().keys().copied().collect()
+    }
     // Whether its `position-visibility` hides box `id`, and all it holds: "force-hidden", whatever its `visibility` says —
     // which `getComputedStyle` and `innerText` are told nothing of (Chrome and Firefox).
     pub(crate) fn hides(&self, id: NodeId) -> bool {
@@ -1121,7 +1125,7 @@ pub(crate) fn show(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     }
     anchors.updating.set(true);
     anchors.moved();
-    let laid_out = crate::walk_ops::lay_out_realm(scope, cid).is_ok();
+    let laid_out = crate::walk_ops::lay_out_shown(scope, cid).is_ok();
     let arena = crate::dom::realm(scope, cid);
     arena.anchors.updating.set(false);
     if laid_out {

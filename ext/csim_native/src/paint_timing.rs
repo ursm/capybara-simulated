@@ -138,7 +138,7 @@ fn look(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> u8 {
     if crate::dom::realm(scope, cid).paint_timing.first_rendered.is_none() {
         return 0;
     }
-    if !crate::rendered::frames_rendered(scope, cid, false) || crate::walk_ops::lay_out_realm(scope, cid).is_err() || !frame_in_sight(scope, cid) {
+    if !crate::rendered::frames_rendered(scope, cid, false) || crate::walk_ops::lay_out_shown(scope, cid).is_err() || !frame_in_sight(scope, cid) {
         return 0;
     }
     let told = crate::dom::realm(scope, cid).paint_timing.told;
@@ -154,7 +154,7 @@ fn frame_in_sight(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
     let mut frame = Some(container);
     while let Some(at) = frame {
         let Some(outer) = crate::dom::dom(scope).arena.get(at).map(|n| n.realm) else { return false };
-        if crate::walk_ops::lay_out_realm(scope, outer).is_err() {
+        if crate::walk_ops::lay_out_shown(scope, outer).is_err() {
             return false;
         }
         let arena = crate::dom::realm(scope, outer);

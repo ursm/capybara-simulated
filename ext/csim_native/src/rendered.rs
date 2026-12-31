@@ -1535,7 +1535,7 @@ fn first_line_in(engine: &StyleEngine, arena: &RealmArena, id: NodeId) -> Option
 pub(crate) fn place_firsts(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> bool {
     let apart = with_engine_in(scope, cid, |engine, arena, now| engine.sets_firsts_apart(arena, id, now)) == Some(true);
     if apart {
-        let _ = crate::walk_ops::lay_out_realm(scope, cid);
+        let _ = crate::walk_ops::lay_out_shown(scope, cid);
         let pass = crate::dom::realm(scope, cid).layout_pass;
         if crate::dom::realm(scope, cid).first_line_ends.0 != pass {
             let ends = crate::text_geometry::with_text(scope, cid, |arena, g| arena.first_line_ends(g)).unwrap_or_default();
@@ -2138,7 +2138,7 @@ fn kept_text(scope: &mut v8::PinScope<'_, '_>, id: NodeId, inner: bool) -> Optio
         match held(arena) {
             Some((None, text)) => return Some(text),
             Some((pass, _)) => {
-                let _ = crate::walk_ops::lay_out_realm(scope, cid);
+                let _ = crate::walk_ops::lay_out_shown(scope, cid);
                 let arena = crate::dom::realm(scope, cid);
                 if let Some((_, text)) = held(arena).filter(|_| pass == Some(arena.layout_pass)) {
                     return Some(text);

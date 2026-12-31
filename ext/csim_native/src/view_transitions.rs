@@ -310,7 +310,7 @@ fn document_element(arena: &RealmArena, cid: i32) -> Option<NodeId> {
 // The elements of realm `cid`'s document a capture takes now, laid out as it stands.
 fn capture(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Vec<Found> {
     let viewport = crate::viewport::of(scope, cid);
-    if crate::walk_ops::lay_out_realm(scope, cid).is_err() {
+    if crate::walk_ops::lay_out_shown(scope, cid).is_err() {
         return Vec::new();
     }
     crate::hit_test::painting_in(scope, cid, |p| found(p, viewport)).unwrap_or_default()
@@ -412,7 +412,7 @@ fn inbound(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArgument
     rv.set_null();
     let cid = realm_id(scope);
     let Some(Inbound { captured, size }) = crate::session_history::navigation_api::take_transition(realm(scope, cid), cid) else { return };
-    if realm(scope, cid).view_transition.is_some() || crate::walk_ops::lay_out_realm(scope, cid).is_err() {
+    if realm(scope, cid).view_transition.is_some() || crate::walk_ops::lay_out_shown(scope, cid).is_err() {
         return;
     }
     let (arena, engine) = arena_and_engine(scope, cid);
@@ -553,7 +553,7 @@ fn frame(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<
     if !animates {
         return rv.set_int32(FRAME_DONE);
     }
-    if crate::viewport::of(scope, cid) != size || crate::walk_ops::lay_out_realm(scope, cid).is_err() {
+    if crate::viewport::of(scope, cid) != size || crate::walk_ops::lay_out_shown(scope, cid).is_err() {
         return rv.set_int32(FRAME_FAILED);
     }
     let arena = &*realm(scope, cid);

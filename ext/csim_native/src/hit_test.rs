@@ -1476,7 +1476,7 @@ fn click_obstructor_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
 // not rendered (`visibility` included), has no box, a box that clips it clips it away whole, the point is outside the
 // viewport (no element is there at all: a half-scrolled-off element's centre), or what the point hits is another's.
 fn click_point(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, from: Option<[f64; 2]>) -> Option<[f64; 2]> {
-    crate::walk_ops::lay_out_realm(scope, cid).ok()?;
+    crate::walk_ops::lay_out_around(scope, cid, id).ok()?;
     crate::rendered::with_engine_in(scope, cid, |engine, arena, now| crate::rendered::rendered(engine, arena, id, false, true, None, now)).filter(|&r| r)?;
     let arena = crate::dom::realm(scope, cid);
     let laid = crate::geometry::laid_out_box(arena, id)?;

@@ -1696,7 +1696,7 @@ fn size_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
         return;
     }
     if crate::rendered::rendered_in(scope, cid, id, true, false) == Some(true) {
-        if crate::walk_ops::lay_out_realm(scope, cid).is_err() {
+        if crate::walk_ops::lay_out_around(scope, cid, id).is_err() {
             return;
         }
         if let Some(size) = crate::geometry::content_size(crate::dom::realm(scope, cid), id) {

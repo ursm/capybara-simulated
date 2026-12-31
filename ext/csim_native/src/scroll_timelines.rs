@@ -25,6 +25,7 @@ use style::values::specified::animation::{ScrollAxis, TimelineIdent, TimelineNam
 use style_traits::ParseError;
 
 use crate::animations::{Animations, Target};
+use crate::content_visibility::Contents;
 use crate::dom::{dom, NodeId, RealmArena, RealmState};
 use crate::geometry;
 use crate::observations::TIMELINES;
@@ -244,6 +245,10 @@ impl ProgressTimelines {
         realms.sort_unstable();
         realms.dedup();
         realms
+    }
+    // The nodes those follow.
+    fn followed(&self) -> Vec<NodeId> {
+        self.timelines.values().filter_map(|t| t.follows.node()).collect()
     }
     // Every timeline of realm `home`'s document — or, `stale`, those alone no update has looked at, or whose range another
     // layout moved — placed where the page has it now: those whose time is another for it, and whether one was left where it was.
@@ -496,7 +501,8 @@ fn laid_out(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
     d.arena.note_foreign(cid, crate::foreign_observations::TIMELINES, !foreign.is_empty());
     d.arena.foreign_observations_ran(cid);
     let foreign = foreign.into_iter().filter(|&realm| !dom(scope).arena.is_dropped(realm)).collect::<Vec<_>>();
-    foreign.into_iter().chain([cid]).all(|realm| crate::walk_ops::lay_out_realm(scope, realm).is_ok())
+    let followed = dom(scope).styles.get(&cid).map_or_else(Vec::new, |engine| engine.web_animations.progress.followed());
+    foreign.into_iter().chain([cid]).all(|realm| crate::walk_ops::lay_out_with(scope, realm, Contents::Scrollers(&followed)).is_ok())
 }
 pub(crate) fn in_use(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
     dom(scope).styles.get(&cid).is_some_and(|engine| !engine.web_animations.progress.is_empty())

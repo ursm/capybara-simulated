@@ -11,6 +11,7 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use rustc_hash::FxHashMap;
 
+use crate::content_visibility::Contents;
 use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
 use crate::style::StyleEngine;
@@ -38,7 +39,7 @@ pub(crate) fn focusable(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId
 // rendered and are not inert"; of a disabled button or fieldset Firefox does as HTML says, Chrome not). Asked of a layout: with none that is current it answers no and asks for
 // one, on which the question is put again (rendered.rs `with_engine_in`).
 fn scrollable_region(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, now: f64) -> bool {
-    let laid_out = crate::walk_ops::laid_out(arena);
+    let laid_out = crate::walk_ops::laid_out(arena) && !arena.lacks(Contents::Scrollers(&[id]));
     if arena.get(id).is_none_or(|n| n.is_html_named("textarea") || n.is_html_named("select")) {
         return false;
     }
