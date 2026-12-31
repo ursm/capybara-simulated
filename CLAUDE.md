@@ -854,6 +854,12 @@ Firefox 162, but for those that give a date:
   `finished` promise and its style waiting until they are shown, where §4 has "Existing animations do not advance in their timeline".
 - A media element in contents hidden by `content-visibility: hidden` fires its events as they come, where css-contain-2 §4.5 holds them
   until it is shown (WPT `media-events-deferred-while-skipped.html`; 2026-12-31).
+- An access key acts for an element that is `hidden`, or in one that is, where HTML passes it over; and an `accesskey` of several
+  characters is none, where HTML splits it at its spaces (`access_key_spec.rb`; 2026-12-31).
+- A shadow root keeps its `adoptedStyleSheets` as its host goes into a template's contents and out of them, where the text empties them
+  at every adoption (`adopted_stylesheets_spec.rb`; 2026-12-31).
+- An insertion is checked again once the steps of its removals have run, and refused with the removals standing, where DOM checks once
+  (`insertion_validity_spec.rb`; 2026-12-31).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.
