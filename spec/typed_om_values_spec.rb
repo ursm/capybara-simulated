@@ -133,7 +133,9 @@ RSpec.describe 'CSS Typed OM values' do
         'CSSStyleValue.parse("text-emphasis-style", "dot")'   => 'Style dot',
         'CSSStyleValue.parse("zoom", "2")'                    => 'Style 2',
 
-        'CSSStyleValue.parse("background-clip", "border-area text")' => 'Style border-area text'
+        'CSSStyleValue.parse("background-clip", "border-area text")' => 'Style border-area text',
+        'CSSStyleValue.parse("contain-intrinsic-width", "auto 10px")' => 'Style auto 10px',
+        'CSSStyleValue.parse("contain-intrinsic-width", "auto none")' => 'Style auto none'
       )
     end
 

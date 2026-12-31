@@ -237,7 +237,9 @@ fn reifies(name: &str, value: &Value) -> bool {
 
 // A value as stylo reifies it, where it does, or else by the text it serializes to.
 fn of_value(name: &str, typed: Option<TypedValueList>, text: &str) -> Vec<Value> {
-    if let Some(values) = typed.and_then(objects) {
+    // (…a `contain-intrinsic-*` of `auto`, to stylo what comes after that: Chrome's; Firefox has that too, and the whole of
+    // `auto none` a `CSSKeywordValue`)
+    if let Some(values) = typed.filter(|_| !text.starts_with("auto ")).and_then(objects) {
         if (values.len() == 1 || is_list(name)) && values.iter().all(|value| reifies(name, value)) {
             return values;
         }
@@ -256,7 +258,7 @@ fn objects(list: TypedValueList) -> Option<Vec<Value>> {
         .values
         .into_iter()
         .map(|value| match value {
-            // (…`auto none` and `border-area text`, each one keyword to stylo, but no `CSSKeywordValue`: both browsers')
+            // (…`border-area text`, one keyword to stylo, but no `CSSKeywordValue`: both browsers')
             TypedValue::Keyword(KeywordValue(keyword)) => Some(keyword.to_string()).filter(|keyword| !keyword.contains(' ')).map(Value::Keyword),
             TypedValue::Numeric(numeric) => Some(Value::Numeric(numeric)),
             TypedValue::Transform(components) => Some(Value::Transform(components.into_iter().collect())),
