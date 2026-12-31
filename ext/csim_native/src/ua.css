@@ -627,6 +627,8 @@ body { margin: 8px; }
 
 /* SVG 2, Appendix A: the SVG user agent style sheet. */
 svg|svg:not(:root), svg|symbol, svg|image, svg|marker, svg|pattern, svg|foreignObject { overflow: hidden; }
+/* (…an `<svg>`'s to its content box, as the replaced element it is: Chrome; Firefox draws a shape in its padding) */
+svg|svg { overflow-clip-margin: content-box; }
 /* (…its `display: none !important` for the elements never drawn themselves — `defs`, `clipPath`, `symbol` … — left out, as
    Chrome's and Firefox's sheets leave it: they compute `inline`, and what keeps them from being drawn is what they are,
    svg_geometry.rs `NOT_RENDERED`. Chrome drops it for these two as well, Firefox does not.) */

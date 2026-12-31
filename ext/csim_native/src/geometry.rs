@@ -1786,20 +1786,19 @@ pub(crate) fn clip_edge(arena: &RealmArena, id: NodeId, border: [f64; 4]) -> [f6
 }
 // …how far inside each side of its border box, of these `edges`: at its padding box — or, of one that is no scroll
 // container, at the box its `overflow-clip-margin` names, and as far out of that as it says (CSS Overflow 3 §3.2, "overflow
-// clip edge"), in the axis it clips where it clips one (Firefox; Chrome heeds it in both or neither). An `<svg>`'s
-// initially at its content box, as replaced elements have `overflow-clip-margin: content-box`: Chrome; Firefox draws an
-// SVG shape in its padding.
+// clip edge"), in the axis it clips where it clips one (Firefox; Chrome heeds it in both or neither).
 pub(crate) fn clip_insets(arena: &RealmArena, id: NodeId, e: [f64; 12]) -> [f64; 4] {
     use style::values::generics::box_::OverflowClipMarginBox;
     let border = [e[4], e[5], e[6], e[7]];
-    let Some(node) = arena.get(id).filter(|n| !laid(arena, n).is_some_and(|b| b.clip & CLIP_SCROLLS != 0)) else { return border };
-    let content = [0, 1, 2, 3].map(|side| e[4 + side] + e[side]);
+    if arena.get(id).and_then(|n| laid(arena, n)).is_some_and(|b| b.clip & CLIP_SCROLLS != 0) {
+        return border;
+    }
     let margin = box_style(arena, id).map(|s| s.get_margin().overflow_clip_margin);
     let Some(margin) = margin.filter(|m| m.offset.px() != 0.0 || m.visual_box != OverflowClipMarginBox::PaddingBox) else {
-        return if crate::svg_geometry::is_viewport(node) { content } else { border };
+        return border;
     };
     let within = match margin.visual_box {
-        OverflowClipMarginBox::ContentBox => content,
+        OverflowClipMarginBox::ContentBox => [0, 1, 2, 3].map(|side| border[side] + e[side]),
         OverflowClipMarginBox::PaddingBox => border,
         OverflowClipMarginBox::BorderBox => [0.0; 4],
     };
