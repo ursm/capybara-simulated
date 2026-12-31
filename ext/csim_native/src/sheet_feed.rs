@@ -104,7 +104,7 @@ fn rekey(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId) -> Option<Vec<
 // The style engine's sheet of `owner`, made of `css` — the text its fetch gave, none for a `<style>`'s block (the data of
 // its child Text nodes) — at `base` under `media` in a document of mode `quirks`: made again of other text, of the same
 // text once the owner obtained another sheet (its count of them, sheet_owners.rs — HTML's "update a style block", which
-// any change to a block's text is), at another base or in another mode — in place where no CSSStyleSheet shows it, else
+// any change to a block's text is), a fetched one at another base, or any in another mode — in place where no CSSStyleSheet shows it, else
 // anew under another id (`MadeSheet::shown`), `rev` moving either way — and given another media list in place, its rules
 // kept. Its sheet while the owner's count holds (`owner_sheets`). As `(id, rev, what its `@import`s wait for)`, none
 // for an owner freed.
@@ -119,16 +119,17 @@ fn make(scope: &mut v8::PinScope<'_, '_>, cid: i32, owner: NodeId, css: Option<R
         }
         made => made,
     };
+    // (…a sheet handed its text a fetched one — a `<link>`'s, an `<?xml-stylesheet?>`'s — of a location of its own)
+    let located = css.is_some();
     // (…its text the same — the same text at once — or none, a `<style>`'s block, whose every change is a new count)
     let same_text = |m: &MadeSheet| match (&m.text, &css) {
         (None, None) => true,
         (Some(had), Some(css)) => Rc::ptr_eq(had, css) || had == css,
         _ => false,
     };
-    let same = made.as_ref().filter(|m| m.base == base && m.quirks == quirks && m.count == count && same_text(m)).cloned();
+    // (…a block at the base it was made at, wherever its document's has gone since: Chrome and Firefox)
+    let same = made.as_ref().filter(|m| (m.base == base || !located) && m.quirks == quirks && m.count == count && same_text(m)).cloned();
     let media_moved = same.as_ref().is_some_and(|m| m.media != media);
-    // (…a sheet handed its text a fetched one — a `<link>`'s, an `<?xml-stylesheet?>`'s — of a location of its own)
-    let located = css.is_some();
     let (id, rev, shown, waiting) = match (&same, made.as_ref()) {
         (Some(m), _) => (m.id, m.rev, m.shown, Vec::new()),
         (None, old) => {

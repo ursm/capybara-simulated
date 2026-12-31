@@ -810,10 +810,7 @@ fn location_part(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
 fn set_location_url(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let href = args.get(0).to_rust_string_lossy(scope);
     let cid = realm_id(scope);
-    let arena = realm(scope, cid);
-    arena.location.set_url(&href);
-    // (…a URL change observable progress: the settle generation moves on it as on a DOM mutation)
-    arena.note_state_changed();
+    realm(scope, cid).set_document_location(&href);
 }
 
 // __dom.setTargetHash(docNid[, hash]) — the realm's target fragment is `hash`, as `location.hash` spells it (none: the

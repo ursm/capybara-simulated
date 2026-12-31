@@ -2694,6 +2694,7 @@ impl RealmArena {
         while let Some(n) = stack.pop() {
             let Some(node) = self.get(n) else { continue };
             if node.is_html_named("base") {
+                self.base_moves();
                 self.base_epoch += 1;
                 return;
             }
@@ -4136,6 +4137,7 @@ fn before_attribute_write(arena: &mut RealmArena, engine: Option<&mut crate::sty
         arena.id_epoch += 1;
     }
     if names.contains(&"href") && arena.get(id).is_some_and(|n| n.is_html_named("base")) {
+        arena.base_moves();
         arena.base_epoch += 1;
     }
     if let Some(engine) = engine {
@@ -6087,6 +6089,7 @@ pub(crate) fn replace_attributes(
     // (…which can write or drop an id, whichever the names — and a base element's `href`)
     arena.id_epoch += 1;
     if arena.get(id).is_some_and(|n| n.is_html_named("base")) {
+        arena.base_moves();
         arena.base_epoch += 1;
     }
     // Every name the element had or will have — a wholesale write can add, drop or change any of them — listed only
@@ -6985,9 +6988,14 @@ fn decl_names(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     let items: Vec<v8::Local<v8::Value>> = names.iter().filter_map(|n| v8::String::new(scope, n)).map(Into::into).collect();
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
-// __dom.declSet(text, kind, docNid, base, name, value, important, nid) -> the new text, or null where the block did not change.
+// __dom.declSet(text, kind, docNid, base, name, value, important, nid, rule) -> the new text, or null where the block did not
+// change. (…a rule's at the base its sheet was parsed at, wherever its document's base URL has gone since)
 fn decl_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let key = decl_key(scope, &args);
+    let mut key = decl_key(scope, &args);
+    let rule = handle_arg(scope, &args, 8);
+    if let Some(base) = rule.and_then(|rule| with_sheets(scope, |store, lock| store.base(lock, store.rule(rule)?.sheet))) {
+        key = key.at(base);
+    }
     let name = args.get(4).to_rust_string_lossy(scope);
     let value = args.get(5).to_rust_string_lossy(scope);
     let cid = realm_id(scope);
@@ -7065,7 +7073,13 @@ fn keep_written_style(
 }
 fn keep_inline_style(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, key: &crate::cssom_decl::Key, written: crate::cssom_decl::Written) {
     let Some(style) = crate::cssom_decl::WrittenStyle::new(key, written) else { return };
-    if let Some(node) = realm(scope, cid).get_mut_styled(id) {
+    let (arena, engine) = arena_and_engine(scope, cid);
+    // (…a block the attribute's text spells the same already — a `url()` of another base — a change its write tells the
+    // engine nothing of: `before_one_attribute_write`)
+    if let Some(engine) = engine.filter(|_| arena.get(id).is_some_and(|n| n.plain_attr("style") == Some(style.text()))) {
+        engine.attributes_will_change(arena, id, &["style"]);
+    }
+    if let Some(node) = arena.get_mut_styled(id) {
         node.written_style = Some(Box::new(style));
     }
 }

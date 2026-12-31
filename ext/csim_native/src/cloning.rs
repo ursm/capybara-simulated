@@ -238,11 +238,14 @@ fn copy_node(
     arena.media_made(copy, crate::text_tracks::Made::Whole);
     arena.clone_nonce(src, copy);
     let style_blocked = arena.get(src).map_or(0, |n| n.element_flags & crate::element_flags::STYLE_ATTRIBUTE_BLOCKED);
+    let written = arena.get(src).and_then(|n| n.written_style.clone());
     // (…the copy's state and live value written as it is made, in no tree yet: nothing shows it, so no generation moves
     // — a clone read for its text alone keeps the page's rendered memo)
     if let Some(c) = arena.get_mut_quietly(copy) {
         c.state |= state;
         c.element_flags |= style_blocked;
+        // (…the block its `style` attribute has, its `url()`s of the base they were parsed at)
+        c.written_style = written;
         if value.is_some() {
             c.value = value;
         }

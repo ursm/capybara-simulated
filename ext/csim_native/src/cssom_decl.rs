@@ -126,10 +126,13 @@ impl Written {
 // The block a CSSOM write made of an element's `style` attribute, which the element keeps (dom.rs
 // `NodeData::written_style`): what its style is computed from and its next write starts from, while its attribute holds
 // the text the write wrote — in a document of the base and mode it was written in, where that text says what the block
-// does. Anywhere else the text is parsed afresh.
+// does. Anywhere else the text is parsed afresh. Or the block of any attribute that names a URL, `kept` as its document's
+// base moves (document_state.rs `base_moves`): the attribute's whatever the base, its `url()`s of the one it was parsed at.
+#[derive(Clone)]
 pub(crate) struct WrittenStyle {
     text: String,
-    base: UrlExtraData,
+    // …none for one kept.
+    base: Option<UrlExtraData>,
     quirks: bool,
     block: Rc<Block>,
 }
@@ -138,18 +141,24 @@ impl WrittenStyle {
     pub(crate) fn new(key: &Key, written: Written) -> Option<WrittenStyle> {
         matches!(written.block, Block::Properties(_)).then(|| WrittenStyle {
             text: written.text,
-            base: url_data(&key.base),
+            base: Some(url_data(&key.base)),
             quirks: key.quirks,
             block: Rc::new(written.block),
         })
+    }
+    // …and the block an attribute of `key` has — the one `written`, where it is its — kept as the document's base moves.
+    pub(crate) fn kept(written: Option<Box<WrittenStyle>>, key: &Key) -> WrittenStyle {
+        let block = current(key, written.and_then(|w| w.for_key(key)));
+        WrittenStyle { text: key.text.clone(), base: None, quirks: key.quirks, block }
     }
     pub(crate) fn text(&self) -> &str {
         &self.text
     }
     // The block, where an attribute holding `text` in a document of `base` and mode `quirks` declares it.
     pub(crate) fn declared_by(&self, text: &str, base: &UrlExtraData, quirks: bool) -> Option<&PropertyDeclarationBlock> {
+        let here = self.text == text && self.quirks == quirks && self.base.as_ref().is_none_or(|b| b == base);
         match &*self.block {
-            Block::Properties(block) if self.text == text && self.base == *base && self.quirks == quirks => Some(block),
+            Block::Properties(block) if here => Some(block),
             _ => None,
         }
     }
@@ -171,6 +180,10 @@ pub(crate) struct Key {
 impl Key {
     pub(crate) fn new(text: &str, kind: Kind, quirks: bool, base: &str) -> Key {
         Key { text: text.to_owned(), kind, quirks, base: base.to_owned() }
+    }
+    // …its base `base`.
+    pub(crate) fn at(self, base: String) -> Key {
+        Key { base, ..self }
     }
 }
 thread_local! {
