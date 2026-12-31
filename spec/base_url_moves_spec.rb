@@ -51,12 +51,29 @@ RSpec.describe 'a base URL that moves' do
     JS
   end
 
+  it 'leaves what is in a fragment of the document at the one it was parsed at, but not what is in a template' do
+    expect(images(<<~JS)).to eq(%w[/q /s /p/q/t])
+      const f = document.createDocumentFragment(), q = document.createElement('p'), t = document.createElement('template');
+      q.setAttribute('style', 'background-image: url(q)');
+      f.append(q);
+      t.innerHTML = '<p style="background-image: url(t)">';
+      const range = document.createRange();
+      range.selectNode(a);
+      const taken = range.extractContents(), s = taken.firstChild;
+      history.pushState(null, '', '/p/q/');
+      document.body.append(f, taken); path(q); path(s);
+      const p = t.content.firstChild;
+      document.body.append(p); path(p);
+    JS
+  end
+
   it 'leaves a style sheet at the one it was parsed at, for what a script writes in it too' do
-    expect(images(<<~JS)).to eq(%w[/k /k /j])
+    expect(images(<<~JS)).to eq(%w[/k /k /j /m])
       document.head.append(base); path(n);
       const style = document.styleSheets[0].cssRules[0].style;
       style.color = 'red'; path(n);
       style.backgroundImage = 'url(j)'; path(n);
+      style.cssText = 'background-image: url(m)'; path(n);
     JS
   end
 end

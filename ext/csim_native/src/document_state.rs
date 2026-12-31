@@ -11,7 +11,7 @@
 use rustc_hash::FxHashMap;
 
 use crate::document_lifecycle::Lifecycle;
-use crate::dom::{nid_arg, NodeData, NodeId, NodeKind, RealmArena};
+use crate::dom::{nid_arg, NodeData, NodeId, RealmArena};
 
 #[derive(Clone, Copy)]
 struct DocumentState {
@@ -488,36 +488,46 @@ impl RealmArena {
     }
     // The base URL of the current realm's document is about to move — a `<base>` in or out of a tree, or its `href` written,
     // or the document's own URL: what was parsed at the one it has keeps it (Chrome and Firefox). So the elements' `style`
-    // attributes that can name a URL, which the style engine parses as it comes to them, keep the block they make now —
-    // but for those in the tree of another document, a template's contents among them, whose base is another; and the
-    // engine, its cascade stale, takes the new base for what is parsed from here on.
+    // attributes that can name a URL, which the style engine parses as it comes to them, keep the block they make now; and
+    // the engine takes the new base for what is parsed from here on (sheet_feed.rs `rekey`).
     pub(crate) fn base_moves(&mut self) {
-        let cid = self.cur();
-        let Some(doc) = self.realm_document(cid) else { return };
+        let Some(doc) = self.realm_document(self.cur()) else { return };
         let base = self.document_base_url(doc);
+        self.base_moves_from(doc, &base);
+    }
+    // …of the realm's document `doc`, from `base` — all but those in the tree of another document, or in a template's
+    // contents, whose document is another.
+    fn base_moves_from(&mut self, doc: NodeId, base: &str) {
         let quirks = self.document_mode(Some(doc)).0;
         let names_url = |n: &NodeData| n.style_declarations().is_some_and(|css| css.contains('('));
         let declaring: Vec<NodeId> = self.element_ids().filter(|&id| self.get(id).is_some_and(names_url)).collect();
+        let contents: rustc_hash::FxHashSet<NodeId> = if declaring.is_empty() { Default::default() } else { self.element_ids().filter_map(|id| self.get(id)?.template_content).collect() };
         for id in declaring {
             let root = self.shadow_including_root(id);
-            if root != doc && self.get(root).is_none_or(|n| n.kind != NodeKind::Element) {
+            if root != doc && (self.is_document(root) || contents.contains(&root)) {
                 continue;
             }
             let Some(node) = self.get_mut_quietly(id) else { continue };
-            let key = crate::cssom_decl::Key::new(node.style_declarations().unwrap_or_default(), crate::cssom_decl::Kind::Style, quirks, &base);
+            let key = crate::cssom_decl::Key::new(node.style_declarations().unwrap_or_default(), crate::cssom_decl::Kind::Style, quirks, base);
             let block = crate::cssom_decl::WrittenStyle::kept(node.written_style.take(), &key);
             node.written_style = Some(Box::new(block));
         }
-        self.stale_cascade(cid, false);
+        self.stale_cascade(self.cur(), false);
     }
-    // The current realm's URL is `url`, its document the one it was — its base URL with it (`base_moves`), but for a
-    // fragment, which no base has a use of.
+    // The current realm's URL is `url`, its document the one it was — its base URL with it (`base_moves`), where no `<base>`
+    // says otherwise, but for a fragment, which no base has a use of.
     pub(crate) fn set_document_location(&mut self, url: &str) {
-        let place = |url: &str| url.split('#').next().unwrap_or_default().to_owned();
-        if place(self.location.href()) != place(url) {
-            self.base_moves();
+        fn place(url: &str) -> &str {
+            url.split('#').next().unwrap_or_default()
         }
+        let doc = self.realm_document(self.cur()).filter(|_| place(self.location.href()) != place(url));
+        let had = doc.map(|doc| (doc, self.document_base_url(doc)));
         self.location.set_url(url);
+        if let Some((doc, base)) = had {
+            if place(&self.document_base_url(doc)) != place(&base) {
+                self.base_moves_from(doc, &base);
+            }
+        }
         // (…a URL change observable progress: the settle generation moves on it as on a DOM mutation)
         self.note_state_changed();
     }

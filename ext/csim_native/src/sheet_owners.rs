@@ -221,7 +221,6 @@ pub(crate) struct CascadeKey {
     sets: u64,
     viewport: [u32; 2],
     quirks: bool,
-    base: String,
     adopted: Vec<u64>,
 }
 
@@ -242,7 +241,7 @@ impl RealmArena {
         }
         let set = self.sheet_set(doc);
         let viewport = [screen.viewport.0.to_bits(), screen.viewport.1.to_bits()];
-        let key = CascadeKey { doc, sets: set.key, viewport, quirks: self.document_mode(Some(doc)).0, base: self.document_base_url(doc), adopted };
+        let key = CascadeKey { doc, sets: set.key, viewport, quirks: self.document_mode(Some(doc)).0, adopted };
         if self.cascade_key.as_ref() == Some(&key) {
             return None;
         }

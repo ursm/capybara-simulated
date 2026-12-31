@@ -6944,6 +6944,16 @@ pub(crate) fn decl_key(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCall
     let quirks = quirks_arg(scope, args, 2);
     crate::cssom_decl::Key::new(&text, kind, quirks, &base)
 }
+// …of a write: a rule's — argument `rule` its handle — at the base its sheet was parsed at, wherever its document's base URL has
+// gone since.
+fn written_key(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, rule: i32) -> crate::cssom_decl::Key {
+    let key = decl_key(scope, args);
+    let rule = handle_arg(scope, args, rule);
+    match rule.and_then(|rule| with_sheets(scope, |store, lock| store.base(lock, store.rule(rule)?.sheet))) {
+        Some(base) => key.at(base),
+        None => key,
+    }
+}
 // …and the quirks mode a declaration or a sheet parses in: that of the document argument `i` names by its nid
 // (`document_mode`; none, -1, an HTML no-quirks one's).
 pub(crate) fn quirks_arg(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, i: i32) -> bool {
@@ -6992,13 +7002,9 @@ fn decl_names(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 // __dom.declSet(text, kind, docNid, base, name, value, important, nid, rule) -> the new text, or null where the block did not
-// change. (…a rule's at the base its sheet was parsed at, wherever its document's base URL has gone since)
+// change.
 fn decl_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let mut key = decl_key(scope, &args);
-    let rule = handle_arg(scope, &args, 8);
-    if let Some(base) = rule.and_then(|rule| with_sheets(scope, |store, lock| store.base(lock, store.rule(rule)?.sheet))) {
-        key = key.at(base);
-    }
+    let key = written_key(scope, &args, 8);
     let name = args.get(4).to_rust_string_lossy(scope);
     let value = args.get(5).to_rust_string_lossy(scope);
     let cid = realm_id(scope);
@@ -7030,9 +7036,9 @@ fn decl_remove(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
         keep_written_style(scope, &args, &key, 5, written);
     }
 }
-// __dom.declReplace(text, kind, docNid, base, nid) -> the block `text` parses to, serialized: `cssText`'s setter.
+// __dom.declReplace(text, kind, docNid, base, nid, rule) -> the block `text` parses to, serialized: `cssText`'s setter.
 fn decl_replace(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let key = decl_key(scope, &args);
+    let key = written_key(scope, &args, 5);
     let written = crate::cssom_decl::replace(&key);
     let cid = realm_id(scope);
     realm(scope, cid).note_style(&written.text);
