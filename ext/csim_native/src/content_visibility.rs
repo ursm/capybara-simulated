@@ -8,9 +8,10 @@
 // Firefox 162 has the next update start with it). The focus, the selection and the top layer tell at once, by a script's next
 // read (both engines, but for what leaves the top layer, at the next update: both).
 //
-// What is skipped is styled and laid out all the same, as it always was here, so what a script or a driver reads of it is what
-// a browser lays out as it is asked: the box alone has the size it has with nothing in it, and what it holds is not painted,
-// hit, observed or in an `innerText`.
+// What is skipped is styled, and not painted, hit, observed or in an `innerText`: the box has the size it has with nothing in
+// it, and is laid out so (`leaves_out`) until something asks for the layout of what it holds — a script or the driver that
+// measures a node in it, or a read that may need any of the page's boxes (walk_ops.rs `lay_out_realm`) — which lays that out
+// for as long as it is skipped (css-contain-2 §4: a user agent "should avoid as much layout/rendering work as possible").
 
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
@@ -31,6 +32,10 @@ const MARGIN: f64 = 1.5;
 
 // How many times an update lays the page out for what the last layout showed: boxes in boxes, each seen for the first time.
 const MOST_ROUNDS: usize = 32;
+
+// How many boxes have their skipped contents laid out one by one, each a layout of its own, before the next that is asked for
+// lays out those of every box: a script that measures something in each card of a list.
+const MOST_OPENED: usize = 8;
 
 // An element that is `auto`, or was and is told apart by it still, or remembers a size.
 #[derive(Default)]
@@ -82,8 +87,25 @@ pub(crate) struct ContentVisibility {
     // The boxes a script has measured something in while they skipped it, by the innermost of them around that, each with its
     // scrollable overflow region's size as it was then (`RealmArena::measure_skipped`).
     measured: RefCell<FxHashMap<NodeId, Measured>>,
+    // The boxes whose skipped contents are laid out, something having asked for them, those the last layout left the contents of
+    // out, and whether the next is to lay out more.
+    opened: RefCell<FxHashSet<NodeId>>,
+    left_out: RefCell<FxHashSet<NodeId>>,
+    asked_for: Cell<bool>,
 }
 type Range = [(NodeId, u32); 2];
+// Which skipped contents are asked for (`RealmArena::ask_for_contents`).
+#[derive(Clone, Copy)]
+pub(crate) enum Contents<'a> {
+    // All there are,
+    All,
+    // …those any of these is in,
+    Around(&'a [NodeId]),
+    // …those and, of each that scrolls to them, its own,
+    Scrollers(&'a [NodeId]),
+    // …or, of one, its own and those of what is in it.
+    Within(NodeId),
+}
 
 // What tells of a rendering update that its boxes are where the last one looked at them: the changes that may have moved one
 // (scroll_stirs.rs), how far the page is scrolled, the faces its text is set in and its viewport — but amid a view transition,
@@ -171,6 +193,19 @@ impl ContentVisibility {
     pub(crate) fn forget(&mut self, id: NodeId) {
         self.known.get_mut().remove(id);
         self.measured.get_mut().remove(&id);
+        self.opened.get_mut().remove(&id);
+    }
+    // Whether the page is to be laid out again for contents asked for since it was (`RealmArena::ask_for_contents`).
+    pub(crate) fn take_asked_for(&self) -> bool {
+        self.asked_for.take()
+    }
+    // The boxes the layout there is left the contents of out.
+    pub(crate) fn keep_left_out(&self, boxes: impl Iterator<Item = NodeId>) {
+        let mut left_out = self.left_out.borrow_mut();
+        left_out.clear();
+        if self.may_skip() {
+            left_out.extend(boxes);
+        }
     }
     // Whether one of its elements is box `id` or in it.
     pub(crate) fn is_around(&self, id: NodeId) -> bool {
@@ -245,6 +280,8 @@ impl ContentVisibility {
     }
     // What is known of `id`, whose document is another realm's now…
     pub(crate) fn give_up(&mut self, id: NodeId) -> Option<Known> {
+        self.measured.get_mut().remove(&id);
+        self.opened.get_mut().remove(&id);
         self.known.get_mut().remove(id)
     }
     // …which knows it as `known`.
@@ -259,8 +296,10 @@ impl ContentVisibility {
     // The size `id`, of `style`, remembers of its contents, `[width, height]`, in the axes it does.
     fn remembered(&self, id: NodeId, style: &ComputedValues) -> [Option<f64>; 2] {
         let zoom = f64::from(style.effective_zoom.value());
-        let size = self.known.borrow().get(id).map_or([None; 2], |known| known.size);
-        turned(style, size).map(|size| size.map(|size| size * zoom))
+        let [inline, block] = self.known.borrow().get(id).map_or([None; 2], |known| known.size);
+        // (…as `style` has it, which is not known yet amid container queries being settled)
+        let remembers = remembers(style);
+        turned(style, [inline.filter(|_| remembers[0]), block.filter(|_| remembers[1])]).map(|size| size.map(|size| size * zoom))
     }
 }
 // `[inline, block]` of a box of `style` as `[width, height]`, and the other way round.
@@ -289,6 +328,14 @@ pub(crate) fn size_skipped(arena: &RealmArena, id: NodeId, style: &ComputedValue
 // to the user.
 pub(crate) fn skips(arena: &RealmArena, id: NodeId, style: &ComputedValues) -> bool {
     may_skip(arena, id, style) && (style.get_box().content_visibility == Value::Hidden || !arena.content_visibility.relevant(id))
+}
+// …and whether a layout leaves what it holds out: nothing has asked for that. (Not what a control or a replaced element is made
+// of, which its own box is laid out by, nor of a snap container, which goes to rest by it.)
+pub(crate) fn leaves_out(arena: &RealmArena, id: NodeId, style: &ComputedValues) -> bool {
+    skips(arena, id, style)
+        && !arena.content_visibility.opened.borrow().contains(&id)
+        && !crate::scroll_snap::snaps(style, true)
+        && arena.get(id).is_some_and(|n| !crate::walk::replaced_or_control(arena, id, n) && !crate::walk::widget_tag(n.rendering_tag()))
 }
 // Whether `id` is in contents a box around it skips.
 pub(crate) fn in_skipped_contents(arena: &RealmArena, id: NodeId) -> bool {
@@ -474,6 +521,94 @@ impl RealmArena {
             self.own_size(id) == Some(measured.own) && crate::rendered::skips(self, id) && !crate::geometry::box_children(self, id).is_empty()
         });
     }
+    // The boxes the last layout left the contents of out that `asked` asks for…
+    fn left_out_of(&self, asked: Contents<'_>) -> Vec<NodeId> {
+        let left_out = self.content_visibility.left_out.borrow();
+        if left_out.is_empty() {
+            return Vec::new();
+        }
+        let is_left_out = |at: &NodeId| left_out.contains(at);
+        match asked {
+            Contents::All => left_out.iter().copied().collect(),
+            Contents::Around(ids) => ids.iter().flat_map(|&id| flat_ancestors(self, id)).filter(is_left_out).collect(),
+            Contents::Scrollers(ids) => {
+                let holds = |id| flat_ancestry(self, id).filter(move |&at| at != id || self.own_size(id).is_none());
+                ids.iter().flat_map(|&id| holds(id)).filter(is_left_out).collect()
+            }
+            Contents::Within(id) => left_out.iter().copied().filter(|&at| flat_inclusive_ancestor(self, id, at)).collect(),
+        }
+    }
+    // …whether it did any.
+    pub(crate) fn lacks(&self, asked: Contents<'_>) -> bool {
+        !self.left_out_of(asked).is_empty()
+    }
+    // The skipped contents `asked` are to be laid out, where the last layout left them out: whether it did.
+    pub(crate) fn ask_for_contents(&self, asked: Contents<'_>) -> bool {
+        let mut wanted = self.left_out_of(asked);
+        if wanted.is_empty() {
+            return false;
+        }
+        // (…with those of any box in them that what is asked for is in too)
+        let around = self.skipping_around(asked);
+        let many = self.content_visibility.opened.borrow().len() + wanted.len() + around.len() > MOST_OPENED;
+        if many {
+            wanted = self.left_out_of(Contents::All);
+        }
+        // (…and, asked for whole, with those of every box in them, each of which would take a layout of its own to be found)
+        if many || matches!(asked, Contents::All | Contents::Within(_)) {
+            wanted = wanted.into_iter().flat_map(|id| self.skipping_in(id)).collect();
+        }
+        wanted.extend(around);
+        self.open_contents(wanted);
+        true
+    }
+    // The boxes in box `id`, itself among them, that skip their contents.
+    fn skipping_in(&self, id: NodeId) -> Vec<NodeId> {
+        let (mut out, mut todo) = (Vec::new(), vec![id]);
+        while let Some(at) = todo.pop() {
+            if crate::rendered::skips(self, at) {
+                out.push(at);
+            }
+            todo.extend(self.get(at).into_iter().flat_map(|n| flat_children(self, n)));
+        }
+        out
+    }
+    // …those of the boxes around it that skip them, before a layout.
+    pub(crate) fn open_around(&self, asked: Contents<'_>) {
+        self.open_contents(self.skipping_around(asked));
+    }
+    fn skipping_around(&self, asked: Contents<'_>) -> Vec<NodeId> {
+        let (Contents::Around(ids) | Contents::Scrollers(ids)) = asked else { return Vec::new() };
+        ids.iter().flat_map(|&id| flat_ancestors(self, id)).filter(|&at| crate::rendered::skips(self, at)).collect()
+    }
+    fn open_contents(&self, boxes: Vec<NodeId>) {
+        for id in boxes {
+            self.content_visibility.left_out.borrow_mut().remove(&id);
+            if self.content_visibility.opened.borrow_mut().insert(id) {
+                self.stamp(id);
+                self.content_visibility.asked_for.set(true);
+            }
+        }
+    }
+    // …before a layout: those of boxes that skip them no longer are nobody's, and those are laid out in every layout that hold
+    // what a layout settles: a scroller and the anchor it holds, a snap container, a box placed by an anchor, an option or a caret to
+    // be shown.
+    pub(crate) fn renew_opened(&self) {
+        let watched = &self.content_visibility;
+        if !watched.may_skip() {
+            return;
+        }
+        watched.opened.borrow_mut().retain(|&id| crate::rendered::skips(self, id));
+        let scrollers = self.scrolled_nodes.iter().copied().chain(self.scroll_snaps.containers());
+        let revealed = self.option_reveals.iter().copied().chain(self.caret_reveals.iter().map(|reveal| reveal.root()));
+        let settled = scrollers.chain(revealed).chain(self.anchors.placed());
+        let anchors = self.scroll_anchors.nodes().flat_map(|id| flat_ancestors(self, id));
+        let around: Vec<_> = settled.flat_map(|id| flat_ancestry(self, id)).chain(anchors).filter(|&at| crate::rendered::skips(self, at)).collect();
+        if !around.is_empty() {
+            self.open_contents(around);
+            watched.asked_for.set(false);
+        }
+    }
     // The size of box `id`, where it has one that is no scroll container.
     fn own_size(&self, id: NodeId) -> Option<[f64; 2]> {
         let b = crate::geometry::laid(self, self.get(id)?)?;
@@ -575,7 +710,7 @@ fn update_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         // (…those in what another skips not until that is shown, and laid out so)
         let arena = realm(scope, cid);
         judged.clone_from(&ids);
-        judged.retain(|&id| !arena.in_skipped_contents(id, &kept));
+        judged.retain(|&id| !arena.in_skipped_contents(id, &kept) && !(held && arena.lacks(Contents::Around(&[id]))));
         let near: Vec<bool> = judged.iter().map(|&id| crate::intersection::is_near_viewport(scope, id, MARGIN, &kept)).collect();
         let mut near = near.into_iter();
         let shown = realm(scope, cid).change_known(&judged, |_, known| {

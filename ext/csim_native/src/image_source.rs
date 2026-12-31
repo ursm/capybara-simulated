@@ -160,11 +160,11 @@ pub(crate) fn select(arena: &RealmArena, img: NodeId, media_matches: &dyn Fn(&st
         Some(s) => (s.plain_attr("srcset"), s.plain_attr("sizes")),
         None => (node.plain_attr("srcset"), node.plain_attr("sizes")),
     };
-    // (…`auto` the image's laid-out width where it has a box — HTML: "the concrete object size's width" — which only a
+    // (…`auto` the image's laid-out width where it has had a box — HTML: "the concrete object size's width" — which only a
     // resumed lazy load is chosen after: image_requests.rs `resume`)
     choose(node.plain_attr("src"), srcset, picked.is_none(), &|| {
         let auto = allows_auto_sizes(arena, img);
-        let laid = auto.then(|| crate::geometry::rendered_box(arena, img)).flatten().map(|b| b[2]).filter(|w| *w > 0.0);
+        let laid = auto.then(|| arena.auto_width(img)).flatten().filter(|w| *w > 0.0);
         let sizes = sizes.unwrap_or(if auto { "auto" } else { "" });
         laid.map_or_else(|| source_size(sizes), |width| source_size(&with_auto(sizes, width)))
     })

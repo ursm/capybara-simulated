@@ -20,6 +20,7 @@ use style::LocalName;
 use style::values::specified::Display;
 
 use crate::animations::Target;
+use crate::content_visibility::Contents;
 use crate::dom::{dom, realm, NodeId, RealmArena, GEN_CONTAINERS};
 use crate::style::{AnimationTask, StyleEngine};
 
@@ -253,7 +254,7 @@ fn settle_styles(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
     let rounds = asked(scope);
     if rounds > 0 {
         for _ in 0..rounds + 2 {
-            if crate::walk_ops::lay_out_realm(scope, cid).is_err() {
+            if lay_out(scope, cid).is_err() {
                 // (…what the layout threw is the reader's, and nothing else runs over it)
                 with_engine(scope, cid, |engine, _| engine.containers.settled());
                 return false;
@@ -264,7 +265,15 @@ fn settle_styles(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
         }
     }
     with_engine(scope, cid, |engine, _| engine.containers.settled());
-    crate::dom::flush_style(scope, cid).is_ok() && asked(scope) > 0 && crate::walk_ops::lay_out_realm(scope, cid).is_ok()
+    crate::dom::flush_style(scope, cid).is_ok() && asked(scope) > 0 && lay_out(scope, cid).is_ok()
+}
+// …laid out with the containers that were asked, wherever they are.
+fn lay_out(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<(), crate::font_files::Terminated> {
+    let containers = with_engine(scope, cid, |engine, arena| {
+        let answered = engine.containers.answered.borrow();
+        answered.keys().copied().filter(|&id| crate::style::primary_style(arena, id).is_some_and(|style| is_container(&style))).collect::<Vec<_>>()
+    });
+    crate::walk_ops::lay_out_with(scope, cid, Contents::Around(&containers.unwrap_or_default()))
 }
 // The contents of the containers the layout left at another size marked to be styled again: whether any is.
 pub(crate) fn restyle_moved(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {

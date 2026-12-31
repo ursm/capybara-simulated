@@ -604,7 +604,7 @@ pub(crate) struct Traits {
 }
 impl Traits {
     fn of(arena: &RealmArena, id: NodeId, style: &ComputedValues) -> Traits {
-        use crate::layout::{TRAIT_NO_MARGINS, TRAIT_ORDERS, TRAIT_SKIPS, TRAIT_SNAPS, TRAIT_TRANSFORMS};
+        use crate::layout::{TRAIT_LEFT_OUT, TRAIT_NO_MARGINS, TRAIT_ORDERS, TRAIT_SKIPS, TRAIT_SNAPS, TRAIT_TRANSFORMS};
         let b = style.get_box();
         let foreign = arena.get(id).is_some_and(crate::svg_geometry::is_foreign_object);
         let mut flags = 0;
@@ -616,6 +616,9 @@ impl Traits {
         }
         if crate::content_visibility::skips(arena, id, style) {
             flags |= TRAIT_SKIPS;
+            if crate::content_visibility::leaves_out(arena, id, style) {
+                flags |= TRAIT_LEFT_OUT;
+            }
         }
         if matches!(b.clone_display().inside(), DisplayInside::Flex | DisplayInside::Grid | DisplayInside::WebkitBox) {
             flags |= TRAIT_ORDERS;
@@ -2856,9 +2859,12 @@ impl<'a> Walk<'a> {
     // `display: contents` child generates NO box: it is replaced by its own children, in its place (CSS Display 3
     // §3.1), so the plain name is the one that looks through — every box-level enumeration asks it.
     // (…but a fieldset's rendered legend, which is no part of its content: `legend_record`; nor is text beside its options
-    // a select's: Chrome and Firefox)
+    // a select's: Chrome and Firefox — and none of a box that skips them, until something asks for one: content_visibility.rs)
     fn children(&self, id: NodeId) -> std::vec::IntoIter<NodeId> {
         let mut out = Vec::new();
+        if self.arena.content_visibility.may_skip() && self.raw_style(id).is_ok_and(|s| crate::content_visibility::leaves_out(self.arena, id, &s)) {
+            return out.into_iter();
+        }
         self.push_children(id, &mut out);
         match self.node(id).rendering_tag() {
             "fieldset" => out.retain(|&c| !self.rendered_legend(c)),
@@ -5708,7 +5714,8 @@ impl<'a> Walk<'a> {
         self.block_contents(run, at, style)
     }
     // Does a cell hold a box whose height is a percentage — what makes a table lay it out twice:
-    // down its in-flow boxes, past none with a definite height of its own or a table.
+    // down its in-flow boxes, past none with a definite height of its own, a table, or one laid out by no box in it (what a
+    // control or a replaced element holds has no style either).
     fn pct_height_child(&self, cell: NodeId) -> Result<bool, &'static str> {
         for c in self.children(cell) {
             if self.pct_height_in(c)? {
@@ -5731,7 +5738,7 @@ impl<'a> Walk<'a> {
         if stretches || [size_lp(&pos.height), size_lp(&pos.min_height), max_size_lp(&pos.max_height)].iter().flatten().any(|lp| lp.has_percentage()) {
             return Ok(true);
         }
-        if size_lp(&pos.height).is_some() || matches!(self.laid_display(c, b).inside(), DisplayInside::Table) {
+        if size_lp(&pos.height).is_some() || matches!(self.laid_display(c, b).inside(), DisplayInside::Table) || replaced_or_control(self.arena, c, self.node(c)) {
             return Ok(false);
         }
         on_deep_stack(|| self.pct_height_child(c))

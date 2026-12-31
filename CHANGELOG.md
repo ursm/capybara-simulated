@@ -92,7 +92,10 @@
   the selection, a dialog of it, `scrollIntoView()` and a link to a fragment show it, and `contentvisibilityautostatechange` tells of
   it. A test finds, reads, clicks and fills in what is in one as before, but where a skipped section clips its contents
   (`overflow: hidden`), which are not visible until the page has scrolled there, as through Selenium.
+- A table with a `<textarea>` or an `<input>` that a script put an element in no longer leaves the page with no layout.
 - `contain-intrinsic-size: auto …` remembers the size a box had, for `content-visibility: hidden` too.
+- **What `content-visibility` skips is laid out when something asks where it is, not before**: a page of 1,000 `auto` cards takes less
+  time than one of plain cards. Until then nothing in a skipped box makes it scroll, is snapped to or has its font fetched.
 - `innerText` is the text of a `<script>` or a `<style>` that is shown, and none of what is written in a `<textarea>` or an image; and an
   image, a canvas or a control shown as a block is on a line of its own there.
 - What reaches out of a `contain: layout` box no longer makes the box round it scroll.
@@ -421,7 +424,8 @@
 
 - An image a page has loaded from a `blob:` URL is shown again by an `<img>` of that URL after `URL.revokeObjectURL()`.
 - **A resized window, or frame, selects the images of `srcset`, `sizes` and `<picture>` again**, as a mobile layout tested with
-  `resize_to` needs: an image kept the source its page was loaded with. One whose `sizes` is `auto` follows its own width.
+  `resize_to` needs: an image kept the source its page was loaded with. One whose `sizes` is `auto` follows its own width. While
+  it is hidden it keeps the source of the width it was last shown at.
 - **A CSS background and an `<img>` of one URL are one request**, and a cacheable image a page and its frames ask for at once is
   one request to the app. An image another document of the page's origin has loaded, the page before it too, is `complete` at once
   where it is cacheable, and a copy of a loaded image in a document that loads none has no size.

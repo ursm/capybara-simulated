@@ -664,16 +664,19 @@ fn selected(arena: &RealmArena, s: Boundary, e: Boundary) -> Vec<Selected> {
 
 // __dom.rangeRects(range) -> Float64Array [x, y, width, height, …]: the range's client rects (CSSOM View §6.1) — each
 // element it selects whose parent it does not, its own client rects; each Text node it selects or partially selects, the
-// rects of its part of it (text_geometry.rs `text_rects`) — of the layout and the text geometry the bindings made current;
+// rects of its part of it (text_geometry.rs `text_rects`) — of the page as it stands;
 // with `bounding`, the one rect `getBoundingClientRect` answers of them instead (`bounding_rect`).
 fn range_rects(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some([s, e]) = entry_points(scope, args.get(0)) else { return };
     let cid = realm_id(scope);
     // (…a read of each node it selects, in contents nobody sees too: Chrome 159; Firefox 162 of what is where it starts alone)
     let parts = selected(crate::dom::realm(scope, cid), s, e);
+    let read: Vec<_> = parts.iter().map(|&(Selected::Element(id) | Selected::Text(id, ..))| id).collect();
+    if crate::walk_ops::lay_out_with(scope, cid, crate::content_visibility::Contents::Around(&read)).is_err() {
+        return;
+    }
     let kept = crate::clip_path::Clips::default();
-    for part in &parts {
-        let &(Selected::Element(read) | Selected::Text(read, ..)) = part;
+    for read in read {
         if crate::dom::realm(scope, cid).in_skipped_contents(read, &kept) {
             crate::walk_ops::measured(scope, cid, read);
         }

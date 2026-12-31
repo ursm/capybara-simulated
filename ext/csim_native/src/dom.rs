@@ -2155,7 +2155,8 @@ impl RealmArena {
         self.stir(id);
         self.stamp(id);
     }
-    fn stamp(&self, id: NodeId) {
+    // …to be walked again, and nothing else: what it holds moves no box out of it.
+    pub(crate) fn stamp(&self, id: NodeId) {
         self.boxes_moved();
         let epoch = self.layout_epoch.get();
         let generated = self.get(id).into_iter().flat_map(NodeData::generated_boxes);
@@ -2244,6 +2245,7 @@ impl RealmArena {
         self.state.unhung.clear();
         self.state.on_first_line.clear();
         self.state.stitched.clear();
+        self.state.content_visibility.keep_left_out(std::iter::empty());
         self.boxes_moved();
     }
     // Whether node `id` holds a scroll offset from now on: with any that does, a rendering update lays the document out for a

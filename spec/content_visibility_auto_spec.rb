@@ -93,6 +93,12 @@ RSpec.describe 'content-visibility: auto' do
       expect(got).to eq([100, []])
     end
 
+    # (…whose styles are settled over layouts of their own)
+    it 'is that of nothing once it is `hidden`, on a page with container queries too' do
+      queried = '<style>@container (min-width: 150px) { b { font-size: 30px } }</style><div style="container-type:inline-size"><b>text</b></div>'
+      expect(answer(queried + auto(above: 0), 'await frames(); v.style.contentVisibility = "hidden"; return v.offsetHeight')).to eq(0)
+    end
+
     it 'is asked about in every frame, and follows a scroll one frame later' do
       got = answer(auto, <<~JS)
         await frames();

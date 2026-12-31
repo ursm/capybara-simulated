@@ -92,7 +92,7 @@ pub(crate) fn drop_place(scope: &mut v8::PinScope<'_, '_>, store: v8::Local<'_, 
     if !has(scope, "text/plain") && !(rich && has(scope, "text/html")) {
         return None;
     }
-    crate::walk_ops::lay_out_realm(scope, cid).ok()?;
+    crate::walk_ops::lay_out_around(scope, cid, target).ok()?;
     let (node, offset) = crate::text_geometry::caret_in(scope, cid, x, y, target);
     // (…at 0 in a control that shows no value: pointer.rs `place_in_control`)
     let (node, offset) = if control && node != target { (target, 0) } else { (node, offset) };

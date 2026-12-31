@@ -1533,7 +1533,7 @@ fn range_value(arena: &RealmArena, id: NodeId) -> String {
 // The thumb of the range `control` measured as it is pressed (`Step::Grip`).
 fn grip_step(scope: &mut v8::PinScope<'_, '_>, control: NodeId) {
     let cid = crate::dom::dom(scope).mouse.cid;
-    if crate::walk_ops::lay_out(scope, cid).is_ok() {
+    if crate::walk_ops::lay_out_around(scope, cid, control).is_ok() {
         let d = crate::dom::dom(scope);
         d.mouse.grip = d.arena.enter_known(cid).and_then(|arena| thumb_of(arena, d.styles.get(&cid), control));
     }
@@ -1542,7 +1542,7 @@ fn grip_step(scope: &mut v8::PinScope<'_, '_>, control: NodeId) {
 // it has. A press takes hold of its thumb; one a listener disabled, or made another control of, is let go of (Chrome).
 fn slide_step(scope: &mut v8::PinScope<'_, '_>, control: NodeId, press: bool) -> Option<String> {
     let cid = crate::dom::dom(scope).mouse.cid;
-    crate::walk_ops::lay_out(scope, cid).ok()?;
+    crate::walk_ops::lay_out_around(scope, cid, control).ok()?;
     let d = crate::dom::dom(scope);
     let arena = d.arena.enter_known(cid)?;
     if !slides(arena, control) {
@@ -1567,7 +1567,7 @@ fn slide_step(scope: &mut v8::PinScope<'_, '_>, control: NodeId, press: bool) ->
 // once: its press is the driver's (ChromeDriver, geckodriver).
 fn option_step(scope: &mut v8::PinScope<'_, '_>, step: Step) -> Option<(NodeId, Vec<NodeId>)> {
     let cid = crate::dom::dom(scope).mouse.cid;
-    crate::walk_ops::lay_out(scope, cid).ok()?;
+    crate::walk_ops::lay_out_realm(scope, cid).ok()?;
     let d = crate::dom::dom(scope);
     let arena = d.arena.enter_known(cid)?;
     let mouse = &mut d.mouse;
@@ -1976,7 +1976,7 @@ fn from_viewport(scope: &mut v8::PinScope<'_, '_>, realm: i32, container: NodeId
 type Carry = fn(&RealmArena, NodeId, f64, f64) -> Option<[f64; 2]>;
 fn carried(scope: &mut v8::PinScope<'_, '_>, realm: i32, container: NodeId, at: [f64; 2], carry: Carry) -> Option<[f64; 2]> {
     let entered = crate::dom::dom(scope).arena.cur();
-    let carried = crate::walk_ops::lay_out_realm(scope, realm).ok().and_then(|_| {
+    let carried = crate::walk_ops::lay_out_around(scope, realm, container).ok().and_then(|_| {
         let arena = crate::dom::dom(scope).arena.enter_known(realm)?;
         carry(arena, container, at[0], at[1])
     });
@@ -2073,7 +2073,7 @@ fn press_on_selection(scope: &mut v8::PinScope<'_, '_>, selection: v8::Local<'_,
         let place = (arena.parent_of(at)?, arena.child_index(at) as u32);
         return (inside(arena, range, place) && inside(arena, range, (place.0, place.1 + 1))).then_some(PressedSelection { node: at, at: place, range });
     }
-    crate::walk_ops::lay_out_realm(scope, cid).ok()?;
+    crate::walk_ops::lay_out_around(scope, cid, at).ok()?;
     let place = crate::text_geometry::caret_in(scope, cid, x, y, at);
     let on_text = crate::text_geometry::with_text(scope, cid, |arena, g| arena.text_at(g, x, y, at)).unwrap_or(false);
     let arena = crate::dom::realm(scope, cid);

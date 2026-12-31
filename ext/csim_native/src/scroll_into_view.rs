@@ -17,7 +17,7 @@ use crate::layout::CLIP_SCROLLS;
 use crate::keys::{SCROLL_ACROSS, SCROLL_FORWARD, SCROLL_LINE, SCROLL_PAGE};
 use crate::scroll_boxes::{relative_move, scroll_holder, scroll_move, user_scrolls};
 use crate::scroll_snap::{snapped, Aim};
-use crate::walk_ops::{lay_out_for, lay_out_realm, settle_waiting};
+use crate::walk_ops::{lay_out_around, lay_out_for, lay_out_scroller, lay_out_shown, settle_waiting};
 
 // Where a box is aligned in a scrollport along one axis (`ScrollIntoViewOptions`' `block` / `inline`).
 #[derive(Clone, Copy, PartialEq)]
@@ -340,7 +340,7 @@ enum DriverScroll {
 // body); `id`'s own for any other element, as a real driver's `body.scrollTo()` in standards mode moves the body alone —
 // the bottom the far end of its range, where `scroll_to(:bottom)` goes.
 fn driver_scroll(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, how: DriverScroll) {
-    if lay_out_for(scope, cid, id).is_err() {
+    if lay_out_scroller(scope, cid, id).is_err() {
         return;
     }
     let doc = crate::dom::node_document(scope, id);
@@ -480,7 +480,7 @@ fn scroll_frames(scope: &mut v8::PinScope<'_, '_>, cid: i32, mut target: Option<
         let arena = &dom(scope).arena;
         let Some(container) = arena.live_container(inner) else { break };
         let Some(outer) = arena.get(container).map(|n| n.realm).filter(|&outer| outer != inner) else { break };
-        if by == By::Page && !crate::realm_location::same_origin(scope, cid, outer) || lay_out_realm(scope, outer).is_err() {
+        if by == By::Page && !crate::realm_location::same_origin(scope, cid, outer) || lay_out_around(scope, outer, container).is_err() {
             break;
         }
         open_around(scope, outer, container);
@@ -641,7 +641,7 @@ pub(crate) enum CaretReveal {
 }
 impl CaretReveal {
     // The control or the editing host it is in.
-    fn root(&self) -> NodeId {
+    pub(crate) fn root(&self) -> NodeId {
         match *self {
             CaretReveal::Control(root) | CaretReveal::Field(root) | CaretReveal::Place { root, .. } => root,
         }
@@ -731,7 +731,7 @@ fn show_later(scope: &mut v8::PinScope<'_, '_>, cid: i32, reveal: CaretReveal, s
     arena.caret_shown = Some(reveal.root());
     arena.reveal_later(reveal);
     if !shown {
-        let _ = crate::walk_ops::lay_out(scope, cid);
+        let _ = lay_out_shown(scope, cid);
     }
 }
 // Whether the caret now at (`node`, `offset`) in the editing host `root` was in view as last laid out, before the key that
@@ -780,7 +780,7 @@ fn show_carets_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackA
     realms.sort_unstable();
     realms.dedup();
     for cid in realms {
-        if lay_out_realm(scope, cid).is_err() {
+        if lay_out_shown(scope, cid).is_err() {
             return;
         }
     }
@@ -815,7 +815,7 @@ fn key_scroll_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     let Some(id) = nid_arg(scope, &args, 0) else { return };
     let how = args.get(1).uint32_value(scope).unwrap_or(0);
     let cid = realm_id(scope);
-    if crate::walk_ops::lay_out(scope, cid).is_err() {
+    if lay_out_scroller(scope, cid, id).is_err() {
         return;
     }
     let arena = realm(scope, cid);
@@ -848,7 +848,7 @@ fn wheel_scroll_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let Some(id) = nid_arg(scope, &args, 0) else { return };
     let by = point_arg(scope, &args, 1);
     let cid = realm_id(scope);
-    if crate::walk_ops::lay_out(scope, cid).is_err() {
+    if lay_out_scroller(scope, cid, id).is_err() {
         return;
     }
     let arena = realm(scope, cid);
@@ -870,7 +870,7 @@ fn wheel_scroll_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 fn reveal_option_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
     let (Some(select), Some(option)) = (nid_arg(scope, &args, 0), nid_arg(scope, &args, 1)) else { return };
-    if crate::walk_ops::lay_out(scope, cid).is_err() {
+    if lay_out_around(scope, cid, select).is_err() {
         return;
     }
     reveal_option(scope, cid, select, option);

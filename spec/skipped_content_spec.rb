@@ -124,4 +124,20 @@ RSpec.describe 'skipped content' do
       '<div class=m style="display:grid;content-visibility:hidden"><div class=m>tt <p class=m></p><p class=m></p></div></div>' => [[0, 0, 300, 0], [0, 0, 300, 38], [0, 38, 300, 0], [0, 38, 300, 0]]
     )
   end
+
+  # Chrome's, whatever has been measured in it; Firefox has the caret in the box.
+  it 'has no line for a caret from a point beside it' do
+    html    = '<!doctype html><meta charset="utf-8"><body style="margin:0"><section style="padding:40px"><div>line</div><div style="content-visibility:hidden;height:0"><textarea id="t">hidden</textarea></div></section>'
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] })
+    session.visit '/'
+    places = session.evaluate_script(<<~JS)
+      (() => {
+        const at     = () => { const p = document.caretPositionFromPoint(10, 90); return [p.offsetNode.nodeName, p.offset]; };
+        const before = at();
+        t.getBoundingClientRect();
+        return [before, at()];
+      })()
+    JS
+    expect(places).to eq([['#text', 4]] * 2)
+  end
 end

@@ -1155,4 +1155,10 @@ RSpec.describe 'multi-column layout' do
     shape  = columns('columns:1;column-fill:auto;height:100px;gap:0', within('max-height:320px', cloned) + box(10))
     expect(figures.(shape)).to eq([[[0, 0, 100], [400, 0, 100], [800, 0, 100], [1200, 0, 20]], [[1200, 20, 10]]])
   end
+
+  # Alike in both browsers, which have an empty piece of the box around it in the second column besides, and that context there.
+  it 'breaks around a formatting context with nothing in it as around one with an empty box in it' do
+    ended = ->(content) { columns(two, within('', box(20), within('display:flow-root;margin:48px 0', content))) }
+    expect_fragments(['', '<div></div>'].to_h {|content| [ended.(content), [[[0, 0, 400, 58]], [[0, 0, 190, 58]], [[0, 0, 190, 20]], [[0, 58, 190, 0]]]] })
+  end
 end
