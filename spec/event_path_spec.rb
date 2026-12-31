@@ -124,6 +124,29 @@ RSpec.describe 'the event path through shadow trees' do
 
   # A click's activation target is found along the path it is dispatched on (DOM dispatch sets it only from the items
   # appended): none where the dispatch is skipped, nor past where the path is pruned. Chrome 155 likewise.
+  # DOM dispatch §2.9: "If struct's shadow-adjusted target is non-null, then set event's eventPhase attribute to AT_TARGET.
+  # Otherwise: If event's bubbles attribute is false, then continue." Both browsers.
+  it 'tells the hosts it leaves of an event that does not bubble' do
+    expect(session.evaluate_script(<<~'JS')).to eq(['focus host host 2', 'focus outer outer 2', 'x host host 2'])
+      (() => {
+        const outer = document.body.appendChild(document.createElement('div')), wrap = document.createElement('p');
+        outer.attachShadow({mode: 'open'}).append(wrap);
+        const host = wrap.appendChild(document.createElement('div')), heard = [];
+        host.attachShadow({mode: 'open'}).innerHTML = '<b><input></b>';
+        const names = new Map([[outer, 'outer'], [outer.shadowRoot, 'root'], [wrap, 'wrap'], [host, 'host'], [document.body, 'body'], [window, 'window']]);
+        for (const [at, name] of names) {
+          for (const type of ['focus', 'x', 'y']) at.addEventListener(type, (e) => heard.push(`${type} ${name} ${names.get(e.target)} ${e.eventPhase}`));
+        }
+        host.addEventListener('x', (e) => e.stopPropagation());
+        const field = host.shadowRoot.querySelector('input');
+        field.focus();
+        field.dispatchEvent(new Event('x', {composed: true}));
+        field.dispatchEvent(new Event('y'));
+        return heard;
+      })()
+    JS
+  end
+
   it 'activates nothing a click skipped or pruned never reaches' do
     got = session.evaluate_script(<<~JS)
       (() => {
