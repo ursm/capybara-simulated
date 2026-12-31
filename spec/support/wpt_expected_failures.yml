@@ -1262,6 +1262,194 @@ css/css-conditional/container-queries/style-query-custom-attr-nested-name-change
 - 'unnamed: Changing the attribute newly named by var(--name) toggles matching'
 - 'unnamed: Changing var(--name) and the newly named attribute without a flush in
   between'
+css/css-contain/content-visibility/animation-display-lock.html:
+- Animation events do not fire for a CSS animation running in a display locked subtree
+- The finished promise does not resolve due to the normal passage of time  for a CSS
+  animation in a display locked subtree
+- The finished promise does not resolve due to the normal passage of time  for a CSS
+  transition in a display locked subtree
+css/css-contain/content-visibility/content-visibility-019.sub.https.html:
+- "== css/css-contain/content-visibility/content-visibility-019-ref.html"
+css/css-contain/content-visibility/content-visibility-020.html:
+- "== css/css-contain/content-visibility/content-visibility-020-ref.html"
+css/css-contain/content-visibility/content-visibility-021.html:
+- "== css/css-contain/content-visibility/content-visibility-021-ref.html"
+css/css-contain/content-visibility/content-visibility-022.html:
+- "== css/css-contain/content-visibility/content-visibility-022-ref.html"
+css/css-contain/content-visibility/content-visibility-031.html:
+- ResizeObserver skipped while hidden
+css/css-contain/content-visibility/content-visibility-032.html:
+- "== css/css-contain/content-visibility/content-visibility-032-ref.html"
+css/css-contain/content-visibility/content-visibility-033.sub.https.html:
+- "== css/css-contain/content-visibility/content-visibility-033-ref.html"
+css/css-contain/content-visibility/content-visibility-048.html:
+- Fragment navigation with content-visibility; range across blocks
+- Fragment navigation with content-visibility; single text
+css/css-contain/content-visibility/content-visibility-068.html:
+- 'Content Visibility: off-screen focus'
+css/css-contain/content-visibility/content-visibility-070.html:
+- 'Content Visibility: off-screen selection'
+css/css-contain/content-visibility/content-visibility-071.html:
+- 'One elements selected: '
+- 'Range extended to cover more elements: '
+- 'Range flipped from back to front: '
+- 'Range flipped from front to back: '
+- 'Range goes back and forth: '
+- 'Range shrunk to cover fewer elements: '
+css/css-contain/content-visibility/content-visibility-072.html:
+- 'five.getBoundingClientRect(): '
+- 'four.getBoundingClientRect(): '
+- 'three.getBoundingClientRect(): '
+- 'two.getBoundingClientRect(): '
+css/css-contain/content-visibility/content-visibility-080.html:
+- Caret range from point
+css/css-contain/content-visibility/content-visibility-086.html:
+- 'Content Visibility: innerText'
+css/css-contain/content-visibility/content-visibility-090.html:
+- 'Content Visibility: scrollLeft/scrollTop/scrollWidth/scrollHeight measure correctly'
+css/css-contain/content-visibility/content-visibility-099.html:
+- "== css/css-contain/content-visibility/content-visibility-099-ref.html (both renderings
+  blank)"
+css/css-contain/content-visibility/content-visibility-anchor-positioning-001.html:
+- |-
+  CSS Content Visibility: auto prevents existing anchors to unskipped content
+  from becoming skipped
+css/css-contain/content-visibility/content-visibility-anchor-positioning-003.html:
+- 'CSS Content Visibility: auto still anchors even if the anchor and positioned element
+  are both skipped by the same element'
+css/css-contain/content-visibility/content-visibility-anchor-positioning-004.html:
+- 'CSS Content Visibility: auto not skipped, but skipped after removing all anchors'
+css/css-contain/content-visibility/content-visibility-anchor-positioning-005.html:
+- 'CSS Content Visibility: auto not skipped, but skipped after change of positioned-element
+  style'
+css/css-contain/content-visibility/content-visibility-anchor-positioning-006.html:
+- 'CSS Content Visibility: auto not skipped, but skipped after positioned-element
+  becomes display:none'
+css/css-contain/content-visibility/content-visibility-animation-in-auto-subtree.html:
+- Animation events do not fire for a CSS animation running in a content visibility
+  subtree
+css/css-contain/content-visibility/content-visibility-animation-with-scroll-timeline-in-auto-subtree.html:
+- Animation with scroll-timeline should be affected c-v
+css/css-contain/content-visibility/content-visibility-animation-with-scroll-timeline-in-hidden-subtree.html:
+- Animation with scroll-timeline should be affected c-v
+css/css-contain/content-visibility/content-visibility-auto-focus-node-moves.html:
+- Slot reassignment and unslotting update off-screen content-visibility:auto focus
+  lock state
+- moveBefore updates off-screen content-visibility:auto focus lock state
+css/css-contain/content-visibility/content-visibility-auto-in-cross-origin-iframe.sub.html:
+- "[harness] TIMEOUT"
+- 'content-visibility: auto content in a cross-origin iframe stops being skipped when
+  it is scrolled into view'
+css/css-contain/content-visibility/content-visibility-auto-parent-resize-simplified-layout.html:
+- 'Parent resize while content-visibility: auto subtree is skipped with dirty OOF
+  child updates in-flow child'
+css/css-contain/content-visibility/content-visibility-auto-relevancy-updates.html:
+- Relevancy updated after being focused/unfocused.
+- Relevancy updated after being selected/unselected.
+- Relevancy updated after changing proximity to the viewport.
+css/css-contain/content-visibility/content-visibility-auto-state-changed-first-observation.html:
+- ContentVisibilityAutoStateChange fires once when added (not skipped)
+- ContentVisibilityAutoStateChange fires once when added (skipped)
+- "[harness] TIMEOUT"
+css/css-contain/content-visibility/content-visibility-auto-state-changed-removed.html:
+- ContentVisibilityAutoStateChange does not fire on disconnected element
+- "[harness] TIMEOUT"
+css/css-contain/content-visibility/content-visibility-auto-state-changed.html:
+- ContentVisibilityAutoStateChange content attribute test
+- ContentVisibilityAutoStateChange content attribute test on svg
+- ContentVisibilityAutoStateChange fires when not relevant element gains `content-visibility:auto`
+- ContentVisibilityAutoStateChange fires when not skipped
+- ContentVisibilityAutoStateChange fires when relevant element gains `content-visibility:auto`
+- ContentVisibilityAutoStateChange fires when relevant element gains `content-visibility:auto`
+  (oncontentvisibilityautostatechange syntax)
+- ContentVisibilityAutoStateChange fires when skipped
+- "[harness] TIMEOUT"
+css/css-contain/content-visibility/content-visibility-auto-text-fragment.html:
+- Fragment navigation with content-visibility; range across blocks
+- Fragment navigation with content-visibility; single text
+css/css-contain/content-visibility/content-visibility-auto-top-layer-dirty-slots-and-move.html:
+- Off-screen content-visibility:auto stays unlocked when open popover enters via moveBefore
+- Off-screen content-visibility:auto stays unlocked when open popover is slotted in
+  without backdrop
+- Off-screen content-visibility:auto tracks top-layer add and remove during pending
+  slot assignment
+css/css-contain/content-visibility/content-visibility-auto-with-inline-size-containment.html:
+- 'contain-intrinsic-size is honored for skipped content that also has contain: inline-size'
+- 'contain-intrinsic-size is honored for skipped content that is also an inline-size
+  query container (container-type: inline-size)'
+css/css-contain/content-visibility/content-visibility-canvas.html:
+- "== css/css-contain/content-visibility/content-visibility-canvas-ref.html"
+css/css-contain/content-visibility/content-visibility-containment-eligibility.html:
+- 'content-visibility: hidden applies only to outermost <svg>, not SVG sub-elements'
+- 'content-visibility: hidden does not skip contents of display: ruby base-select'
+- 'content-visibility: hidden inside anchored fallback container applies to replaced
+  <span>'
+- 'content-visibility: hidden tracks ::scroll-marker box eligibility on layout'
+css/css-contain/content-visibility/content-visibility-fieldset-size.html:
+- "== css/css-contain/content-visibility/content-visibility-fieldset-size-ref.html"
+css/css-contain/content-visibility/content-visibility-hidden-range-bounding-rect-stays-locked.html:
+- Range.getBoundingClientRect does not leak forced updates on locked elements or slots
+css/css-contain/content-visibility/content-visibility-movebefore-view-transition.html:
+- 'moveBefore() of an active view-transition element unlocks content-visibility: auto'
+css/css-contain/content-visibility/content-visibility-on-root-svg.html:
+- "== css/css-contain/content-visibility/content-visibility-on-root-svg-ref.html (both
+  renderings blank)"
+css/css-contain/content-visibility/content-visibility-paint-containment-004.html:
+- "== css/css-contain/content-visibility/content-visibility-paint-containment-004-ref.html
+  (both renderings blank)"
+css/css-contain/content-visibility/content-visibility-size-containment-001.html:
+- 'content-visibility: auto (far from viewport)'
+- 'content-visibility: auto, after being focused/unfocused'
+- 'content-visibility: auto, after being selected/unselected'
+- 'content-visibility: auto, changing proximity to the viewport'
+- switching content-visibility from visible to auto (far from viewport)
+css/css-contain/content-visibility/content-visibility-slot-reassignment-blocked-style.html:
+- reassigning slotted element out of locked subtree applies blocked style changes
+css/css-contain/content-visibility/content-visibility-svg-forced-layout.html:
+- "== css/reference/blank.html"
+css/css-contain/content-visibility/content-visibility-svg-gradient-unlock.html:
+- "== css/reference/ref-filled-green-100px-square-only.html"
+css/css-contain/content-visibility/content-visibility-svg-gradient.html:
+- "== css/reference/blank.html"
+css/css-contain/content-visibility/content-visibility-svg-path.html:
+- checkEnclosure() should return true in a c-v:hidden subtree.
+- checkIntersection() should return true in a c-v:hidden subtree.
+- getEnclosureList() should return items in a c-v:hidden subtree.
+- getIntersectionList() should return items in a c-v:hidden subtree.
+css/css-contain/content-visibility/content-visibility-svg-resources.html:
+- "== css/reference/blank.html"
+css/css-contain/content-visibility/content-visibility-top-layer-detach-style-recalc-root.html:
+- 'Slotting a top-layer element with a dirty child into a content-visibility: hidden
+  subtree preserves subsequent style updates'
+css/css-contain/content-visibility/content-visibility-vs-scrollIntoView-002.html:
+- "== css/css-contain/content-visibility/content-visibility-vs-scrollIntoView-002-ref.html
+  (both renderings blank)"
+css/css-contain/content-visibility/content-visibility-vs-scrollIntoView-003.html:
+- ContentVisibilityAutoStateChange fires trece when `scrollIntoView` a descendant
+  of `content-visibility:auto` which is hidden after scrolling
+- "[harness] TIMEOUT"
+css/css-contain/content-visibility/content-visibility-with-popover-top-layer-006.html:
+- 'CSS Content Visibility: offscreen c-v auto content is relevant when in top layer'
+css/css-contain/content-visibility/content-visibility-with-top-layer-000.html:
+- "== css/css-contain/content-visibility/container-ref.html"
+css/css-contain/content-visibility/content-visibility-with-top-layer-001.html:
+- "== css/css-contain/content-visibility/container-ref.html"
+css/css-contain/content-visibility/content-visibility-with-top-layer-002.html:
+- "== css/css-contain/content-visibility/container-ref.html"
+css/css-contain/content-visibility/content-visibility-with-top-layer-006.html:
+- 'CSS Content Visibility: offscreen c-v auto content is relevant when in top layer'
+css/css-contain/content-visibility/content-visibility-with-top-layer-008.html:
+- Contentvisibilityautostatechange fires once when c-v auto's dialog ancestor show()
+css/css-contain/content-visibility/content-visibility-with-top-layer-hide-after-addition.html:
+- "== css/css-contain/content-visibility/container-ref.html"
+css/css-contain/content-visibility/media-events-deferred-in-skipped-iframe.html:
+- 'An iframe skipped by content-visibility: hidden defers media events in its document'
+css/css-contain/content-visibility/media-events-deferred-while-skipped.html:
+- Leaving a skipped subtree dispatches the deferred media events
+- 'content-visibility: hidden defers media events until the element stops being skipped'
+css/css-contain/content-visibility/media-events-not-deferred-for-auto.html:
+- 'Contents skipped by content-visibility: auto keep dispatching media events'
+- "[harness] TIMEOUT"
 css/css-flexbox/align-content-rounding.html:
 - The last item should match the end edge.
 css/css-flexbox/balance/balance-negative-margin-002.html:
@@ -2346,6 +2534,108 @@ css/css-sizing/aspect-ratio/flex-aspect-ratio-038.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/quirks-mode-003.html:
 - 'body height should match documentElement due to min-height: auto'
+css/css-sizing/contain-intrinsic-size/auto-003.html:
+- 'contain-intrinsic-size: auto'
+css/css-sizing/contain-intrinsic-size/auto-005.html:
+- 'contain-intrinsic-size: auto'
+css/css-sizing/contain-intrinsic-size/auto-006.html:
+- Basic usage
+- Disconnected element can briefly keep last remembered size
+- Disconnected element ends up losing last remembered size
+- Disconnected element ends up losing last remembered size, parent removes all children
+- Disconnected element ends up losing last remembered size, the parent node is removed
+- Lack of cis:auto during box creation removes last remembered size
+- Last remembered size can be 0
+- Last remembered size can be removed synchronously
+- Last remembered size can be set to 0 after losing display:none
+- Last remembered size can be set to 0x0 after losing display:inline
+- Last remembered size is logical
+- Last remembered size survives becoming inline
+- Last remembered size survives box destruction
+- Last remembered size survives display type changes
+- Losing cis:auto during display:none doesn't remove last remembered size
+- Losing cis:auto removes last remembered size
+- Losing cis:auto removes last remembered size immediately
+css/css-sizing/contain-intrinsic-size/auto-007.html:
+- ".test 1"
+- ".test 10"
+- ".test 11"
+- ".test 12"
+- ".test 13"
+- ".test 14"
+- ".test 15"
+- ".test 16"
+- ".test 17"
+- ".test 18"
+- ".test 19"
+- ".test 2"
+- ".test 20"
+- ".test 21"
+- ".test 22"
+- ".test 23"
+- ".test 24"
+- ".test 25"
+- ".test 26"
+- ".test 27"
+- ".test 28"
+- ".test 29"
+- ".test 3"
+- ".test 30"
+- ".test 31"
+- ".test 32"
+- ".test 33"
+- ".test 34"
+- ".test 35"
+- ".test 36"
+- ".test 37"
+- ".test 38"
+- ".test 39"
+- ".test 4"
+- ".test 40"
+- ".test 41"
+- ".test 42"
+- ".test 5"
+- ".test 6"
+- ".test 7"
+- ".test 8"
+- ".test 9"
+css/css-sizing/contain-intrinsic-size/auto-008.html:
+- Early ResizeObserver
+- Late ResizeObserver
+css/css-sizing/contain-intrinsic-size/auto-009.html:
+- Only recording last remembered block size
+- Only recording last remembered inline size
+css/css-sizing/contain-intrinsic-size/auto-010.html:
+- Last remembered size is updated when 2nd fragment changes size
+- Last remembered size supports multiple fragments
+css/css-sizing/contain-intrinsic-size/auto-011.html:
+- contain:inline-size does not prevent recording last remembered inline size
+- contain:size does not prevent recording last remembered size
+css/css-sizing/contain-intrinsic-size/auto-012.html:
+- Sizing with new last remembered size
+- Still sizing with last remembered size
+css/css-sizing/contain-intrinsic-size/auto-013.html:
+- 'content-visibility: auto forces contain-intrinsic-size to gain an auto value'
+css/css-sizing/contain-intrinsic-size/auto-014.html:
+- Basic usage
+- Multicol test
+css/css-sizing/contain-intrinsic-size/auto-015.html:
+- Basic usage
+css/css-sizing/contain-intrinsic-size/auto-016.html:
+- Basic usage
+css/css-sizing/contain-intrinsic-size/auto-017.html:
+- Basic usage
+css/css-sizing/contain-intrinsic-size/auto-018.html:
+- Basic usage
+css/css-sizing/contain-intrinsic-size/contain-intrinsic-size-031.html:
+- ".test 1"
+- ".test 10"
+- ".test 2"
+- ".test 5"
+- ".test 6"
+- ".test 9"
+css/css-sizing/contain-intrinsic-size/forget-on-disconnect-in-iframe.html:
+- Forget remembered size inside iframe
 css/css-transforms/3d-point-mapping-deep.html:
 - Point mapping through deeply nested 3D transforms, hittesting box8
 css/css-transforms/3d-point-mapping-origins.html:
