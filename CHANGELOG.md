@@ -338,7 +338,8 @@
 - Web Crypto takes the key formats `raw-secret` and `raw-public`, and the usages `encapsulateKey`, `encapsulateBits`,
   `decapsulateKey` and `decapsulateBits`.
 - `cache.addAll()` refuses two requests one response would answer by the first one's `Vary` alone.
-- An upload's events are fired for the listeners `xhr.upload` had as `send()` was called, not for one added after it.
+- An upload's events are fired where the page has got `xhr.upload` by the end of the request's `loadstart`, and not for a listener
+  added later where it has not.
 - A `<link>`'s `blob:` URL can be revoked as soon as the link is in the page, and a preload whose `imagesrcset` names no image asks for
   nothing.
 - A service worker's static route that races the network and the worker takes the network's 404 or redirect where the worker answers

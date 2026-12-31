@@ -129,9 +129,9 @@ RSpec.describe 'XHR event phases' do
     expect(got).to eq(['text/plain;charset=UTF-8 [object ReadableStream]'])
   end
 
-  # XHR's upload listener flag is set by send(): a listener added after it hears nothing (Chrome 159, Firefox 162) — but
-  # one the request's own `loadstart` handler added does, both engines asking again for a request to its own origin.
-  it 'fires the events of an upload its listeners were there for' do
+  # XHR's upload listener flag is set by send(), by the listeners there are: Chrome 159 and Firefox 162 go, for a request to
+  # its own origin, by whether the page has got its `upload` by the end of the `loadstart`, whatever listens to it then.
+  it 'fires the events of an upload the page had got by the loadstart' do
     got = run(<<~JS)
       const post = (when) => new Promise((resolve) => {
         const x = new XMLHttpRequest();
@@ -139,11 +139,13 @@ RSpec.describe 'XHR event phases' do
         x.open('POST', '/ok');
         x.onloadend = resolve;
         if (when === 'loadstart') x.onloadstart = listen;
+        if (when === 'nulled') { x.upload.onload = () => {}; x.upload.onload = null; }
         x.send('abc');
-        if (when === 'late') listen();
+        if (when === 'late' || when === 'nulled') listen();
       });
-      post('late').then(() => post('loadstart')).then(() => { __done = true; });
+      post('late').then(() => post('loadstart')).then(() => post('nulled')).then(() => { __done = true; });
     JS
-    expect(got).to eq(['loadstart loadstart', 'loadstart progress', 'loadstart load', 'loadstart loadend'])
+    # (…a `loadstart` is fired as `send()` is called, before what listens after it)
+    expect(got).to eq(['loadstart loadstart', 'loadstart progress', 'loadstart load', 'loadstart loadend', 'nulled progress', 'nulled load', 'nulled loadend'])
   end
 end

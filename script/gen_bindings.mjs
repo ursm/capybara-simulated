@@ -776,7 +776,7 @@ const INTERFACES = [
   ['resize-observer', 'ResizeObserverSize', { shell: true, platform: 2, slots: ['inlineSize', 'blockSize'] }],
   ['xhr', 'XMLHttpRequestEventTarget', { shell: true }],
   ['xhr', 'XMLHttpRequestUpload', { shell: true }],
-  ['xhr', 'XMLHttpRequest', { shell: true, slots: ['upload'], omit: { 'trust-token-api': 'setPrivateToken: Private State Tokens are not implemented (a WICG proposal)' } }],
+  ['xhr', 'XMLHttpRequest', { shell: true, omit: { 'trust-token-api': 'setPrivateToken: Private State Tokens are not implemented (a WICG proposal)' } }],
   ['fetch', 'Request', {
     slots: ['method', 'url', 'headers', 'destination', 'referrer', 'referrerPolicy', 'mode', 'credentials', 'cache', 'redirect', 'integrity', 'keepalive', 'isReloadNavigation', 'isHistoryNavigation', 'signal'],
     shell: true,

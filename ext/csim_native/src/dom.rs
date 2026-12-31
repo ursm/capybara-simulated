@@ -5724,22 +5724,24 @@ fn slot_attribute_steps(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, 
 
 // __dom.slotAssign(slotNid, [nid, …]): HTML's `slot.assign(...nodes)` (slots.rs `assign_manual`), and the slots of the
 // shadow trees that moved assigned (DOM "assign slottables for a tree"). A slot in a shadow tree given other nodes than it
-// had is signaled though none of them is its host's child, or its tree assigns by name, where DOM signals one whose
-// assigned nodes changed alone (Chrome 159, Firefox 162; not one that lost its last, where the two part).
+// was last given is signaled where those are not the ones assigned to it — one is not its host's child, or its tree assigns by
+// name — which DOM does where its assigned nodes changed alone (Chrome 159, Firefox 162). Not one given the very nodes it has by
+// name, nor none, where the two part.
 fn slot_assign(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(slot) = nid_arg(scope, &args, 0) else { return };
     let nodes = nids_arg(scope, args.get(1));
     let cid = realm_id(scope);
     let arena = realm(scope, cid);
-    let assigned = |arena: &RealmArena| arena.get(slot).map_or_else(Vec::new, |s| s.manual_assigned.clone());
-    let had = assigned(arena);
+    let given = |arena: &RealmArena| arena.get(slot).map_or_else(Vec::new, |s| s.manual_assigned.clone());
+    let had = given(arena);
     let roots = arena.assign_manual(slot, &nodes);
-    let now = assigned(arena);
+    let now = given(arena);
     for root in roots {
         assign_tree(scope, cid, root);
     }
     let arena = realm(scope, cid);
-    if !now.is_empty() && now != had && crate::slots::enclosing_shadow_root(arena, slot).is_some() {
+    let differs = arena.get(slot).is_some_and(|s| now != s.assigned);
+    if !now.is_empty() && now != had && differs && crate::slots::enclosing_shadow_root(arena, slot).is_some() {
         crate::mutation_observers::signal(scope, slot);
     }
 }

@@ -130,19 +130,29 @@ RSpec.describe 'slot change signals and mutation observer turns' do
     expect(got[4..]).to eq(['|', 0, 0, true])
   end
 
-  # …and so is one of a root that assigns by name, which `assign()` assigns nothing (both browsers).
-  it 'signals a slot of a root that assigns by name' do
+  # …and so is one of a root that assigns by name, which `assign()` assigns nothing, given a node its name does not assign it
+  # (both browsers) — but not one it has by name: DOM's text and Firefox, where Chrome signals.
+  it 'signals a slot of a root that assigns by name, given another node than it has' do
     session.visit '/'
     got = session.evaluate_async_script(<<~JS)
       const done = arguments[0], log = [];
       const host = document.body.appendChild(document.createElement('div'));
       const slot = host.attachShadow({mode: 'open'}).appendChild(document.createElement('slot'));
-      slot.name = 'other';
-      slot.addEventListener('slotchange', () => log.push('signaled'));
-      slot.assign(host.appendChild(document.createElement('i')));
-      setTimeout(() => done([...log, slot.assignedNodes().length]));
+      const own = host.appendChild(document.createElement('i')), other = host.appendChild(document.createElement('i'));
+      other.slot = 'other';
+      const turn = () => new Promise((resolve) => setTimeout(resolve));
+      (async () => {
+        await turn();
+        slot.addEventListener('slotchange', () => log.push('signaled'));
+        slot.assign(own);
+        await turn();
+        log.push('|');
+        slot.assign(other);
+        await turn();
+        done([...log, slot.assignedNodes().length]);
+      })();
     JS
-    expect(got).to eq(['signaled', 0])
+    expect(got).to eq(['|', 'signaled', 1])
   end
 
   # A host adopted into a frame's document is the frame's: the frame's tree writes assign its slots.
