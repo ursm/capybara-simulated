@@ -15255,6 +15255,958 @@ sanitizer-api/trustedhtml-unvetted-parser-options.html:
 - 'ShadowRoot.setHTMLUnsafe: TrustedHTML with runScripts true throws'
 - 'ShadowRoot.setHTMLUnsafe: TrustedHTML with the "default" sanitizer preset throws'
 - 'ShadowRoot.setHTMLUnsafe: string with a sanitizer config throws'
+scroll-animations/animation-trigger/parsing/timeline-trigger-name-parsing.html:
+- Property timeline-trigger-name value '  --abc'
+- Property timeline-trigger-name value '--a, none, --b'
+- Property timeline-trigger-name value '--aBc'
+- Property timeline-trigger-name value '--abc'
+- Property timeline-trigger-name value '--bar, --foo'
+- Property timeline-trigger-name value '--foo, --bar'
+- Property timeline-trigger-name value 'none'
+- Property timeline-trigger-name value 'none, none'
+- e.style['timeline-trigger-name'] = "  --abc" should set the property value
+- e.style['timeline-trigger-name'] = "--a, none, --b" should set the property value
+- e.style['timeline-trigger-name'] = "--aBc" should set the property value
+- e.style['timeline-trigger-name'] = "--abc" should set the property value
+- e.style['timeline-trigger-name'] = "--bar, --foo" should set the property value
+- e.style['timeline-trigger-name'] = "--foo, --bar" should set the property value
+- e.style['timeline-trigger-name'] = "inherit" should set the property value
+- e.style['timeline-trigger-name'] = "initial" should set the property value
+- e.style['timeline-trigger-name'] = "none" should set the property value
+- e.style['timeline-trigger-name'] = "none, none" should set the property value
+- e.style['timeline-trigger-name'] = "revert" should set the property value
+- e.style['timeline-trigger-name'] = "unset" should set the property value
+scroll-animations/crashtests/clip-path-with-view-timeline.html:
+- "[crashtest] never dropped test-wait"
+scroll-animations/crashtests/remove-pseudo-element-subject.html:
+- "[crashtest] never dropped test-wait"
+scroll-animations/crashtests/scroll-timeline-becomes-scrollable-after-sampling.html:
+- "[crashtest] never dropped test-wait"
+scroll-animations/crashtests/scroll-timeline-resize.html:
+- "[crashtest] never dropped test-wait"
+scroll-animations/css/animation-events.html:
+- View timelime generates animationstart and animationend events
+scroll-animations/css/animation-fill-outside-range-test.html:
+- "== scroll-animations/css/animation-fill-outside-range-ref.html"
+scroll-animations/css/animation-range-ignored.html:
+- Animation API call rangeEnd overrides animation-range-end
+- Animation API call rangeStart overrides animation-range-start
+scroll-animations/css/animation-range-normal-matches-cover.html:
+- Changing the animation range updates the play state
+scroll-animations/css/animation-range-scroll-timeline.html:
+- The animation-range-end CSS property maps to Animation's 'rangeEnd' property
+- The animation-range-start CSS property maps to Animation's 'rangeStart' property
+- The auto-aligned start time accounts for the animation-range-start property
+- The effect duration accounts for the animation-range-* properties
+scroll-animations/css/animation-range-smooth-scroll.html:
+- "== scroll-animations/css/animation-range-smooth-scroll-ref.html"
+scroll-animations/css/animation-range-visual-test.html:
+- "== scroll-animations/css/animation-range-visual-test-ref.html"
+scroll-animations/css/animation-timeline-deferred.html:
+- Animation.timeline naming conflict resolves to last in tree order
+- Animation.timeline returns attached timeline
+- Animation.timeline returns null for an inactive deferred timeline
+scroll-animations/css/animation-timeline-multiple.html:
+- animation-timeline works with multiple timelines
+scroll-animations/css/animation-timeline-none.html:
+- Animation with animation-timeline:none holds current time at zero
+- Animation with unknown timeline name produces no effect
+scroll-animations/css/animation-timeline-shared-name-removal.html:
+- Changing one animation's animation-timeline away from a shared name does not stop
+  the other animation from attaching to that name later
+- Removing one element whose animation references a shared name does not stop the
+  other animation from attaching to that name later
+scroll-animations/css/chrome-40925697.html:
+- Animation events triggered correctly
+scroll-animations/css/deferred-timeline-composited.html:
+- "== scroll-animations/css/deferred-timeline-composited-ref.html"
+scroll-animations/css/get-animations-inactive-timeline.html:
+- getAnimations includes inactive scroll-linked animations that have not been canceled
+scroll-animations/css/merge-timeline-offset-keyframes.html:
+- Keyframes with same easing and timeline offset are merged.
+- Keyframes with same timeline offset but different easing function are not merged.
+scroll-animations/css/printing/scroll-timeline-default-iframe-print.html:
+- "== scroll-animations/css/scroll-timeline-default-iframe-ref.html"
+scroll-animations/css/printing/scroll-timeline-specified-scroller-print.html:
+- "== scroll-animations/css/printing/scroll-timeline-specified-scroller-ref.html (both
+  renderings blank)"
+scroll-animations/css/progress-based-animation-timeline.html:
+- progress based animation timeline works
+scroll-animations/css/pseudo-on-scroller-named-timeline.html:
+- named timeline on pseudo-element attaches to parent scroll container
+scroll-animations/css/pseudo-on-scroller.html:
+- scroll nearest on pseudo-element attaches to parent scroll container
+scroll-animations/css/scroll-animation-initial-offset.html:
+- "== scroll-animations/css/scroll-animation-initial-offset-ref.html"
+scroll-animations/css/scroll-timeline-anonymous-source-quirks-mode.html:
+- CSS animation correctly uses the <body> element as the source for the default scroll()
+  timeline in quirks mode
+- CSS animation correctly uses the <body> element as the source for the nearest scroll()
+  timeline in quirks mode
+- CSS animation correctly uses the <body> element as the source for the root scroll()
+  timeline in quirks mode
+scroll-animations/css/scroll-timeline-anonymous-source-scrollable-body-quirks-mode.html:
+- CSS animation correctly uses the <body> element as the source for the nearest scroll()
+  timeline in quirks mode
+- CSS animation correctly uses the <body> element as the source for the root scroll()
+  timeline in quirks mode
+- CSS animation correctly uses the <body> element as the source for the self scroll()
+  timeline in quirks mode
+scroll-animations/css/scroll-timeline-anonymous-source-scrollable-body.html:
+- CSS animation correctly uses the <body> element as the source for the self scroll()
+  timeline
+- CSS animation correctly uses the <html> element as the source for the nearest scroll()
+  timeline
+- CSS animation correctly uses the <html> element as the source for the root scroll()
+  timeline
+scroll-animations/css/scroll-timeline-anonymous-source.html:
+- CSS animation correctly uses the <html> element as the source for the default scroll()
+  timeline
+- CSS animation correctly uses the <html> element as the source for the nearest scroll()
+  timeline
+- CSS animation correctly uses the <html> element as the source for the root scroll()
+  timeline
+scroll-animations/css/scroll-timeline-axis-writing-mode.html:
+- Block axis in horizontal writing-mode
+- Block axis in vertical writing-mode
+- Horizontal axis
+- Initial axis
+- Inline axis in horizontal writing-mode
+- Inline axis in vertical writing-mode
+- Vertical axis
+scroll-animations/css/scroll-timeline-default-iframe.html:
+- "== scroll-animations/css/scroll-timeline-default-iframe-ref.html"
+scroll-animations/css/scroll-timeline-default-quirks-mode.html:
+- "== scroll-animations/css/scroll-timeline-default-ref.html"
+scroll-animations/css/scroll-timeline-default-writing-mode-rl.html:
+- "== scroll-animations/css/scroll-timeline-default-writing-mode-rl-ref.html"
+scroll-animations/css/scroll-timeline-default.html:
+- "== scroll-animations/css/scroll-timeline-default-ref.html"
+scroll-animations/css/scroll-timeline-frame-size-changed.html:
+- "== scroll-animations/css/scroll-timeline-frame-size-changed-ref.html"
+scroll-animations/css/scroll-timeline-in-container-query.html:
+- Timeline appearing via container queries
+scroll-animations/css/scroll-timeline-inactive.html:
+- Animation does not apply when the timeline is inactive because there is no scroll
+  range
+- Animation does not apply when timeline becomes inactive
+scroll-animations/css/scroll-timeline-inline-orientation.html:
+- "== scroll-animations/css/scroll-timeline-inline-orientation-ref.html"
+scroll-animations/css/scroll-timeline-name-shadow-style-change.html:
+- Outer animation is no longer associated with a scroll timeline once it is only defined
+  by :host
+- Outer animation starts using a scroll timeline once it is no longer defined by :host
+- Outer animation stops using a scroll timeline once it is defined by ::slotted
+- Outer animation stops using a scroll timeline once it is defined by :host
+scroll-animations/css/scroll-timeline-name-shadow.html:
+- Inner animation can see scroll timeline defined by ::part
+- Outer animation can not see scroll timeline defined by ::slotted
+- Outer animation can not see scroll timeline defined by :host
+scroll-animations/css/scroll-timeline-nearest-with-absolute-positioned-element.html:
+- Resolving scroll(nearest) for an absolutely positioned element
+scroll-animations/css/scroll-timeline-on-pseudo-002.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+scroll-animations/css/scroll-timeline-on-pseudo-like-part.html:
+- timeline.source does not expose pseudo-like part
+scroll-animations/css/scroll-timeline-on-pseudo.html:
+- timeline.source does not expose pseudo-element
+scroll-animations/css/scroll-timeline-paused-animations.html:
+- Test that the scroll animation is paused
+- Test that the scroll animation is paused by updating animation-play-state
+scroll-animations/css/scroll-timeline-range-animation.html:
+- Animation with ranges [0%, 100%]
+- Animation with ranges [0%, 50%]
+- Animation with ranges [10%, 100%]
+- Animation with ranges [10%, 50%]
+- Animation with ranges [150px, 75em]
+- Animation with ranges [calc(1% + 135px), calc(70em + 50px)]
+- Animation with ranges [calc(1% + 135px), calc(70em + 50px)] (scoped)
+- Animation with ranges [initial, initial]
+scroll-animations/css/scroll-timeline-responsiveness-from-endpoint.html:
+- Test that the scroll animation is still responsive after moving from 100%
+scroll-animations/css/scroll-timeline-sampling.html:
+- Scroll position is sampled once per frame
+scroll-animations/css/scroll-timeline-source-removal.html:
+- Removing the element defining a global named timeline makes the animation's timeline
+  inactive
+- Replacing the element defining a scoped named timeline attaches the animation to
+  the new element's timeline
+scroll-animations/css/scroll-timeline-update-reversed-animation.html:
+- "== scroll-animations/css/animation-update-ref.html?translate=55px&scroll=825"
+scroll-animations/css/siblings-with-anonymous-timelines.html:
+- 'Setting "animation-timeline: scroll()" yields a unique scroll timeline for siblings
+  matching the same CSS rules'
+- 'Setting "animation-timeline: view()" yields a unique view timeline for siblings
+  matching the same CSS rules'
+scroll-animations/css/timeline-name-conflict-outside-hierarchy-tree-order.html:
+- A view timeline declared later in tree order wins over a scroll timeline with the
+  same name
+- Scroll timelines with the same name resolve to the last in tree order
+- View timelines with the same name resolve to the last in tree order
+scroll-animations/css/timeline-name-conflict-same-element-outside-hierarchy.html:
+- scroll-timeline wins when declared after view-timeline
+- scroll-timeline wins when declared along with view-timeline
+scroll-animations/css/timeline-names-ident-function.html:
+- Property animation-timeline value '--tl, scroll(), ident("--myident" calc(42 * sign(1em
+  - 1px)))'
+- Property animation-timeline value 'ident("--myident" calc(42 * sign(1em - 1px)))'
+- Property animation-timeline value 'ident("--myident" calc(42 * sign(1em - 1px))),
+  ident("--myident" calc(42 * sign(1em - 1px)))'
+- Property scroll-timeline-name value '--tl, ident("--myident" calc(42 * sign(1em
+  - 1px)))'
+- Property scroll-timeline-name value 'ident("--myident" calc(42 * sign(1em - 1px)))'
+- Property scroll-timeline-name value 'ident("--myident" calc(42 * sign(1em - 1px))),
+  ident("--myident" calc(42 * sign(1em - 1px)))'
+- Property timeline-scope value '--tl, ident("--myident" calc(42 * sign(1em - 1px)))'
+- Property timeline-scope value 'ident("--myident" calc(42 * sign(1em - 1px)))'
+- Property timeline-scope value 'ident("--myident" calc(42 * sign(1em - 1px))), ident("--myident"
+  calc(42 * sign(1em - 1px)))'
+- Property view-timeline-name value '--tl, ident("--myident" calc(42 * sign(1em -
+  1px)))'
+- Property view-timeline-name value 'ident("--myident" calc(42 * sign(1em - 1px)))'
+- Property view-timeline-name value 'ident("--myident" calc(42 * sign(1em - 1px))),
+  ident("--myident" calc(42 * sign(1em - 1px)))'
+scroll-animations/css/timeline-offset-keyframes-hidden-subject.html:
+- Keyframes with timeline-offsets ignored when timeline is inactive
+scroll-animations/css/timeline-offset-keyframes-with-document-timeline.html:
+- Keyframes with timeline-offsets reported but not reachable when using a document
+  timeline
+scroll-animations/css/timeline-offset-keyframes-with-scroll-timeline.html:
+- Keyframes with timeline-offsets reported using a scroll timeline
+scroll-animations/css/timeline-offset-keyframes-zero-length-attachment-range.html:
+- A non-degenerate attachment range still maps timeline range offsets outside [0,1]
+- A zero-length attachment range yields unresolved computed keyframe offsets, not
+  infinite ones
+scroll-animations/css/timeline-scope-all.html:
+- Inner scope is isolated from outer scope
+- timeline-scope:all scopes all names (basic)
+- timeline-scope:all scopes all names (multiple)
+scroll-animations/css/timeline-scope-nested-self-declared.html:
+- A scroll timeline hoisted by an outer ancestor timeline-scope remains referenceable
+  from the declaring element's subtree when that element also declares timeline-scope
+- The scroll timeline declared on the nearest ancestor is used even when an outer
+  ancestor declares timeline-scope and a descendant declares a view timeline
+scroll-animations/css/timeline-scope-on-declaring-element.html:
+- A timeline-scope on the timeline-declaring element keeps the timeline from being
+  hoisted to an outer timeline-scope
+- An element can reference a descendant timeline through its own timeline-scope
+scroll-animations/css/timeline-scope-on-pseudo.html:
+- timeline-scope on ::before does not hide timelines in the originating element's
+  subtree
+- timeline-scope on ::before does not replace the originating element's own timeline-scope
+- timeline-scope on ::before is honoured when the pseudo-element starts animating
+  later
+scroll-animations/css/timeline-scope.html:
+- A timline scope in the ancestor chain
+- Ancestor attached element becoming display:none/block
+- Descendant can attach to a timeline under the same timeline-scope
+- Dynamically detaching
+- Dynamically re-attaching
+- Removing/inserting element with attaching timeline
+- Timeline lookups isn't stopped by timeline-scope if the name doesn't match
+- Timeline search prioritizes ancestors
+- Timeline under a different timeline-scope subtree is not visible to the target.
+- Timeline with a different timeline-scope is not visible to the target.
+- Timelines are visible by default
+scroll-animations/css/view-timeline-animation.html:
+- Default view-timeline
+- Horizontal view-timeline
+- Multiple view-timelines on the same element
+scroll-animations/css/view-timeline-dynamic.html:
+- Dynamically changing view-timeline attachment
+- Dynamically changing view-timeline-axis
+- Dynamically changing view-timeline-inset
+- Element with scoped view-timeline becoming display:none
+scroll-animations/css/view-timeline-inset-animation.html:
+- view-timeline-inset with block scroller
+- view-timeline-inset with em values
+- view-timeline-inset with horizontal scroller
+- view-timeline-inset with inline scroller
+- view-timeline-inset with negative values
+- view-timeline-inset with one value
+- view-timeline-inset with percentage values
+- view-timeline-inset with two values
+- view-timeline-inset:auto, block
+- view-timeline-inset:auto, block, vertical-lr
+- view-timeline-inset:auto, block, vertical-rl
+- view-timeline-inset:auto, inline
+- view-timeline-inset:auto, inline, rtl
+- view-timeline-inset:auto, inline, vertical-lr
+- view-timeline-inset:auto, inline, vertical-lr, rtl
+- view-timeline-inset:auto, inline, vertical-rl
+- view-timeline-inset:auto, inline, vertical-rl, rtl
+- view-timeline-inset:auto, mix
+- view-timeline-inset:auto, x
+- view-timeline-inset:auto, x, rtl
+- view-timeline-inset:auto, x, vertical-lr
+- view-timeline-inset:auto, x, vertical-rl
+- view-timeline-inset:auto, y
+- view-timeline-inset:auto, y, vertical-rl
+- view-timeline-inset:auto, y, vertical-rl, rtl
+scroll-animations/css/view-timeline-keyframe-boundary-interpolation.html:
+- ViewTimeline with timeline offset keyframes outside [0,1]
+scroll-animations/css/view-timeline-lookup.html:
+- ancestor search stops at timeline-scope
+- timeline-scope on ancestor sibling
+- timeline-scope on ancestor sibling, resolve to last match in tree order
+- timeline-scope on preceding sibling
+- view-timeline on ancestor
+- view-timeline on ancestor sibling, scroll-timeline wins on same element
+- view-timeline on self
+scroll-animations/css/view-timeline-name-shadow-style-change.html:
+- Outer animation is no longer associated with a view timeline once it is only defined
+  by :host
+- Outer animation starts using a view timeline once it is no longer defined by :host
+- Outer animation stops using a view timeline once it is defined by ::slotted
+- Outer animation stops using a view timeline once it is defined by :host
+scroll-animations/css/view-timeline-name-shadow.html:
+- Inner animation can see view timeline defined by ::part
+- Outer animation can not see view timeline defined by ::slotted
+- Outer animation can not see view timeline defined by :host
+scroll-animations/css/view-timeline-on-pseudo.html:
+- timeline.subject does not expose pseudo-element
+scroll-animations/css/view-timeline-paused-animations.html:
+- Test that a scroll-driven animation can be paused by updating animation-play-state
+scroll-animations/css/view-timeline-pseudo-on-scroller-002.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+scroll-animations/css/view-timeline-pseudo-on-scroller.html:
+- view() on pseudo-element attaches to parent scroll container
+scroll-animations/css/view-timeline-range-animation.html:
+- Animation with ranges [contain -50%, entry 200%]
+- Animation with ranges [contain 0%, contain 100%]
+- Animation with ranges [contain 20px, contain 100px]
+- Animation with ranges [contain 20px, contain calc(100px - 10%)]
+- Animation with ranges [cover 0%, cover 100%]
+- Animation with ranges [cover 20px, cover 100px]
+- Animation with ranges [entry 0%, entry 100%]
+- Animation with ranges [entry 0%, exit 100%]
+- Animation with ranges [entry 20px, entry 100px]
+- Animation with ranges [entry-crossing 20px, entry-crossing 100px]
+- Animation with ranges [exit 0%, exit 100%]
+- Animation with ranges [exit 20px, exit 80px]
+- Animation with ranges [exit 2em, exit 8em]
+- Animation with ranges [exit 2em, exit 8em] (scoped)
+- Animation with ranges [exit-crossing 20px, exit-crossing 80px]
+- Animation with ranges [initial, initial]
+- Animation with ranges [scroll 100px, scroll 800px]
+scroll-animations/css/view-timeline-range-update-reversed-animation.html:
+- "== scroll-animations/css/animation-update-ref.html?translate=60px"
+scroll-animations/css/view-timeline-range-update.html:
+- "== scroll-animations/css/animation-update-ref.html?translate=40px"
+scroll-animations/css/view-timeline-scroll-range-source-content-resize.html:
+- Growing the scrollable overflow of a view timeline's scroll container updates an
+  animation attached to the scroll range
+scroll-animations/css/view-timeline-shorthand.html:
+- Property view-timeline value '--abcd 1px 2px block'
+- Property view-timeline value '--abcd 1px 2px inline'
+- Property view-timeline value '--abcd auto auto block'
+- Property view-timeline value '--abcd auto block'
+- Property view-timeline value '--abcd block 1px 1px'
+- Property view-timeline value '--abcd block 1px 2px'
+- Property view-timeline value '--abcd block auto auto'
+- Property view-timeline value '--abcd block auto'
+- Property view-timeline value '--abcd inline 1px 2px'
+- Shorthand contraction of view-timeline-name:--a, --b:undefined;view-timeline-axis:inline,
+  block:undefined;view-timeline-inset:1px 2px, 3px 3px:undefined
+- Shorthand contraction of view-timeline-name:--a, --b:undefined;view-timeline-axis:inline,
+  inline:undefined;view-timeline-inset:auto, auto, auto:undefined
+- e.style['view-timeline'] = "--abc 1px 2px" should not set unrelated longhands
+- e.style['view-timeline'] = "--abc 1px 2px" should set view-timeline-axis
+- e.style['view-timeline'] = "--abc 1px 2px" should set view-timeline-inset
+- e.style['view-timeline'] = "--abc 1px 2px" should set view-timeline-name
+- e.style['view-timeline'] = "--abc 1px inline" should not set unrelated longhands
+- e.style['view-timeline'] = "--abc 1px inline" should set view-timeline-axis
+- e.style['view-timeline'] = "--abc 1px inline" should set view-timeline-inset
+- e.style['view-timeline'] = "--abc 1px inline" should set view-timeline-name
+- e.style['view-timeline'] = "--abc 1px" should not set unrelated longhands
+- e.style['view-timeline'] = "--abc 1px" should set view-timeline-axis
+- e.style['view-timeline'] = "--abc 1px" should set view-timeline-inset
+- e.style['view-timeline'] = "--abc 1px" should set view-timeline-name
+- e.style['view-timeline'] = "--abc y" should set view-timeline-inset
+- e.style['view-timeline'] = "--abc y, --def" should set view-timeline-inset
+- e.style['view-timeline'] = "--abc, --def" should set view-timeline-inset
+- e.style['view-timeline'] = "--abcd 1px 2px block" should set the property value
+- e.style['view-timeline'] = "--abcd 1px 2px inline" should set the property value
+- e.style['view-timeline'] = "--abcd auto auto block" should set the property value
+- e.style['view-timeline'] = "--abcd auto block" should set the property value
+- e.style['view-timeline'] = "--abcd block 1px 1px" should set the property value
+- e.style['view-timeline'] = "--abcd block 1px 2px" should set the property value
+- e.style['view-timeline'] = "--abcd block auto auto" should set the property value
+- e.style['view-timeline'] = "--abcd block auto" should set the property value
+- e.style['view-timeline'] = "--abcd inline 1px 2px" should set the property value
+- e.style['view-timeline'] = "--inline x" should set view-timeline-inset
+scroll-animations/css/view-timeline-subject-bounds-update.html:
+- "== scroll-animations/css/animation-update-ref.html?translate=100px&scroll=800"
+scroll-animations/css/view-timeline-subject-in-shadow-root-with-timeline-scope.html:
+- A view timeline with its subject in a shadow root can be referenced outside of that
+  shadow root using "timeline-scope"
+scroll-animations/css/view-timeline-unresolved-current-time-at-effect-end.html:
+- An animation held at its effect end does not apply its effect when the view timeline
+  current time is unresolved
+scroll-animations/css/view-timeline-used-values.html:
+- Use the last value from view-timeline-axis if omitted
+- Use the last value from view-timeline-inset if omitted
+scroll-animations/css/view-timeline-with-transform-on-subject.html:
+- ViewTimeline use untransformed box for range calculations
+scroll-animations/responsive/repaint-after-finished.html:
+- "== scroll-animations/responsive/repaint-after-finished-ref.html"
+scroll-animations/scroll-timelines/animation-with-animatable-interface.html:
+- "== scroll-animations/scroll-timelines/animation-ref.html (never ready to capture)"
+scroll-animations/scroll-timelines/animation-with-display-none.html:
+- "== scroll-animations/scroll-timelines/animation-ref.html (never ready to capture)"
+scroll-animations/scroll-timelines/animation-with-overflow-hidden.html:
+- "== scroll-animations/scroll-timelines/animation-with-overflow-hidden-ref.html (never
+  ready to capture)"
+scroll-animations/scroll-timelines/animation-with-root-scroller.html:
+- "== scroll-animations/scroll-timelines/animation-with-root-scroller-ref.html (never
+  ready to capture)"
+scroll-animations/scroll-timelines/animation-with-transform.html:
+- "== scroll-animations/scroll-timelines/animation-ref.html (never ready to capture)"
+scroll-animations/scroll-timelines/cancel-animation.html:
+- A pause-pending ready promise should be rejected when the animation is canceled
+- A play-pending ready promise should be rejected when the animation is canceled
+- Canceling an animation should cause its start time and hold time to be unresolved
+- Canceling an animation should fire cancel event on orphaned element
+- Canceling an animation with inactive timeline should cause its start time and hold
+  time to be unresolved
+- The cancel event should NOT be fired if the animation is already idle
+- The finished promise should NOT be rejected if the animation is already idle
+- The ready promise should be replaced when the animation is canceled
+- When an animation is canceled, it should create a resolved Promise
+- "[harness] ERROR"
+- oncancel event is fired when the timeline is inactive.
+scroll-animations/scroll-timelines/constructor-no-document.html:
+- The source can be null if the document.scrollingElement does not exist
+scroll-animations/scroll-timelines/constructor.html:
+- "'block' is a valid axis value"
+- "'inline' is a valid axis value"
+- "'x' is a valid axis value"
+- "'y' is a valid axis value"
+- A ScrollTimeline can be created with a non-scrolling source
+- A ScrollTimeline can be created with a source
+- A ScrollTimeline created with a null source should have no source
+- A ScrollTimeline created with the default axis should default to 'block'
+- A ScrollTimeline created without a source should use the document.scrollingElement
+- Creating a ScrollTimeline with an invalid axis value should throw
+scroll-animations/scroll-timelines/current-time-nan.html:
+- 'currentTime should be null for a display: inline source'
+- 'currentTime should be null for a display: none source'
+- currentTime should be null for an unattached source
+- currentTime should be null when the source is not a scroller
+scroll-animations/scroll-timelines/current-time-root-scroller.html:
+- currentTime calculates the correct time for a document.scrollingElement source
+scroll-animations/scroll-timelines/current-time-writing-modes.html:
+- 'currentTime handles direction: rtl correctly'
+- 'currentTime handles writing-mode: sideways-lr correctly'
+- 'currentTime handles writing-mode: sideways-rl correctly'
+- 'currentTime handles writing-mode: vertical-lr correctly'
+- 'currentTime handles writing-mode: vertical-rl correctly'
+scroll-animations/scroll-timelines/custom-property.html:
+- "== scroll-animations/scroll-timelines/custom-property-ref.html"
+scroll-animations/scroll-timelines/duration.html:
+- The duration of a scroll timeline is 100%
+scroll-animations/scroll-timelines/effect-updateTiming.html:
+- Allows creating scroll linked animation with duration Infinity
+- Allows setting iterations to a double value
+- 'Allows setting the delay of an animation in progress: large negative delay that
+  causes the animation to be finished'
+- 'Allows setting the delay of an animation in progress: negative delay that seeks
+  into the active interval'
+- 'Allows setting the delay of an animation in progress: positive delay that causes
+  the animation to be no longer in-effect'
+- Allows setting the delay to a negative number
+- Allows setting the delay to a positive number
+- Allows setting the direction of an animation in progress from 'alternate' to 'alternate-reverse'
+- Allows setting the direction of an animation in progress from 'normal' to 'alternate'
+- Allows setting the direction of an animation in progress from 'normal' to 'reverse'
+- Allows setting the direction of an animation in progress from 'normal' to 'reverse'
+  while at start of active interval
+- Allows setting the direction of an animation in progress from 'normal' to 'reverse'
+  while filling backwards
+- Allows setting the direction to each of the possible keywords
+- Allows setting the duration of an animation in progress
+- Allows setting the duration of an animation in progress such that the the start
+  and current time do not change
+- Allows setting the duration to 123.45
+- Allows setting the duration to Infinity
+- Allows setting the duration to auto
+- Allows setting the easing of an animation in progress
+- Allows setting the easing to a ease function
+- Allows setting the easing to a ease-in function
+- Allows setting the easing to a ease-in-out function
+- Allows setting the easing to a ease-out function
+- Allows setting the easing to a easing function which produces values greater than
+  1
+- Allows setting the easing to a easing function which produces values less than 1
+- Allows setting the easing to a linear function
+- Allows setting the easing to a step-end function
+- Allows setting the easing to a step-start function
+- Allows setting the easing to a steps(1) function
+- Allows setting the easing to a steps(1, end) function
+- Allows setting the easing to a steps(1, start) function
+- Allows setting the easing to a steps(2, end) function
+- Allows setting the easing to a steps(2, start) function
+- Allows setting the endDelay to a negative number
+- Allows setting the endDelay to a positive number
+- Allows setting the fill to 'backwards'
+- Allows setting the fill to 'both'
+- Allows setting the fill to 'forwards'
+- Allows setting the fill to 'none'
+- 'Allows setting the iterationStart of an animation in progress: active phase'
+- 'Allows setting the iterationStart of an animation in progress: backwards-filling'
+- 'Allows setting the iterationStart of an animation in progress: forwards-filling'
+- Allows setting the iterations of an animation in progress
+- Allows setting the iterations of an animation in progress with duration "auto"
+- 'Throws when setting invalid delay value: -Infinity'
+- 'Throws when setting invalid delay value: Infinity'
+- 'Throws when setting invalid delay value: NaN'
+- 'Throws when setting invalid duration: "100"'
+- 'Throws when setting invalid duration: "abc"'
+- 'Throws when setting invalid duration: -1'
+- 'Throws when setting invalid duration: -Infinity'
+- 'Throws when setting invalid duration: NaN'
+- 'Throws when setting invalid iterationStart value: -1'
+- 'Throws when setting invalid iterationStart value: -Infinity'
+- 'Throws when setting invalid iterationStart value: Infinity'
+- 'Throws when setting invalid iterationStart value: NaN'
+- Throws when setting iterations to Infinity
+- Throws when setting the endDelay to infinity
+- Throws when setting the endDelay to negative infinity
+- Updates the specified value when setting the easing to 'cubic-bezier(0.1, 5, 0.23,
+  0)'
+- Updates the specified value when setting the easing to 'ease'
+- Updates the specified value when setting the easing to 'ease-in'
+- Updates the specified value when setting the easing to 'ease-in-out'
+- Updates the specified value when setting the easing to 'ease-out'
+- Updates the specified value when setting the easing to 'linear'
+- Updates the specified value when setting the easing to 'steps(3)'
+- Updates the specified value when setting the easing to 'steps(3, start)'
+scroll-animations/scroll-timelines/finish-animation.html:
+- A pending playback rate should be applied immediately when an animation is finished
+- A pending ready promise is resolved and not replaced when the animation is finished
+- An exception should be thrown if the effective playback rate is zero
+- Finishing a canceled animation sets the current and start times
+- Finishing a pause-pending animation resolves the pending task immediately and update
+  the start time
+- Finishing a pause-pending animation with negative playback rate resolves the pending
+  task immediately
+- Finishing a paused animation resolves the start time
+- Finishing a reversed animation jumps to zero time
+- Finishing a reversed animation with a current time less than zero makes it jump
+  back to zero
+- Finishing an animation attached to inactive timeline while play-pending doesn't
+  resolves the pending task
+- Finishing an animation during an aborted pause makes it finished immediately
+- Finishing an animation fires finish event on orphaned element
+- Finishing an animation resolves the finished promise synchronously
+- Finishing an animation seeks to the end time
+- Finishing an animation while play-pending resolves the pending task immediately
+- Finishing an animation with a current time past the effect end jumps back to the
+  end
+- Finishing an animation with a zero playback rate throws
+- Finishing idle animation attached to inactive timeline pauses the animation.
+- Finishing idle animation produces correct state and fires finish event.
+- Finishing running animation attached to inactive timeline pauses the animation.
+- Finishing running animation produces correct state and fires finish event.
+scroll-animations/scroll-timelines/idlharness.window.js:
+- ScrollTimeline interface object length
+- ScrollTimeline interface object name
+- 'ScrollTimeline interface: attribute axis'
+- 'ScrollTimeline interface: attribute source'
+- 'ScrollTimeline interface: existence and properties of interface object'
+- 'ScrollTimeline interface: existence and properties of interface prototype object'
+- 'ScrollTimeline interface: existence and properties of interface prototype object''s
+  "constructor" property'
+- 'ScrollTimeline interface: existence and properties of interface prototype object''s
+  @@unscopables property'
+- 'ScrollTimeline interface: new ScrollTimeline() must inherit property "axis" with
+  the proper type'
+- 'ScrollTimeline interface: new ScrollTimeline() must inherit property "source" with
+  the proper type'
+- ScrollTimeline must be primary interface of new ScrollTimeline()
+- Stringification of new ScrollTimeline()
+- ViewTimeline interface object length
+- ViewTimeline interface object name
+- 'ViewTimeline interface: attribute endOffset'
+- 'ViewTimeline interface: attribute startOffset'
+- 'ViewTimeline interface: attribute subject'
+- 'ViewTimeline interface: existence and properties of interface object'
+- 'ViewTimeline interface: existence and properties of interface prototype object'
+- 'ViewTimeline interface: existence and properties of interface prototype object''s
+  "constructor" property'
+- 'ViewTimeline interface: existence and properties of interface prototype object''s
+  @@unscopables property'
+scroll-animations/scroll-timelines/layout-changes-on-percentage-based-timeline.html:
+- "== scroll-animations/scroll-timelines/animation-ref.html (never ready to capture)"
+scroll-animations/scroll-timelines/pause-animation.html:
+- A pause-pending animation maintains the current time when applying a pending playback
+  rate
+- A pending ready promise should be resolved and not replaced when the animation is
+  paused
+- Animation start and current times are correct if scroll timeline is activated after
+  animation.pause call.
+- Pause pending task doesn't run when the timeline is inactive.
+- Pausing a canceled animation sets the current time
+- Pausing clears the start time
+- The animation's current time remains fixed after pausing
+scroll-animations/scroll-timelines/play-animation.html:
+- A pending playback rate is used when determining timeline range alignment
+- A pending ready promise should be resolved and not replaced when the animation enters
+  the running state
+- Current time set while play pending is preserved.
+- If a pause operation is interrupted, the ready promise is reused
+- Playing a canceled animation backwards sets the start time
+- Playing a canceled animation sets the start time
+- Playing a finished and reversed animation restarts the animation aligned at the
+  end
+- Playing a finished animation clears the start time
+- Playing a finished animation restarts the animation aligned at the start
+- Playing a pause-pending but previously finished animation realigns with the scroll
+  position
+- Playing a running animation resets a sticky start time
+- Playing an animations aligns the start time with the start of the active range
+- Playing an animations with a negative playback rate aligns the start time with the
+  end of the active range
+- Resuming an animation from paused realigns with scroll position.
+- Start time set while play pending is preserved.
+- The ready promise should be replaced if the animation is not already pending
+scroll-animations/scroll-timelines/progress-at-end-of-multiple-iterations.html:
+- A scroll-driven animation with 29 iterations is at the end of its last iteration
+  at the end of its timeline
+- A scroll-driven animation with 31 iterations is at the end of its last iteration
+  at the end of its timeline
+scroll-animations/scroll-timelines/pseudo-element-scroll-source.html:
+- scroll timeline on ::after with named scroller is active and tracks its scroll position
+- scroll timeline on ::after with self scroller is active and tracks its scroll position
+- scroll timeline on ::before with named scroller is active and tracks its scroll
+  position
+- scroll timeline on ::before with self scroller is active and tracks its scroll position
+scroll-animations/scroll-timelines/reverse-animation.html:
+- Reversing an animation does not cause it to leave the pending state
+- Reversing an animation does not cause it to resolve the ready promise
+- Reversing an animation inverts the playback rate
+- Reversing an animation plays a pausing animation
+- Reversing an animation resets a sticky start time.
+- Reversing an animation with a negative playback rate should cause the animation
+  to play in a forward direction
+- Reversing an animation without an active timeline throws an InvalidStateError
+- Reversing an idle animation aligns startTime with the rangeEnd boundary
+- Reversing should use the negative pending playback rate
+- Reversing when when playbackRate == 0 should preserve the playback rate
+- Setting current time while reverse-pending preserves currentTime
+scroll-animations/scroll-timelines/scroll-animation-inactive-timeline.html:
+- Animation current time is correct when the timeline becomes newly inactive and then
+  active again.
+- Animation start and current times are correct if scroll timeline is activated after
+  animation.play call.
+- Animation start and current times are correct if scroll timeline is activated after
+  setting start time.
+- Play pending task doesn't run when the timeline is inactive.
+scroll-animations/scroll-timelines/scroll-animation.html:
+- Animation start and current times are correct for each animation state when the
+  animation starts playing with advanced scroller.
+- Animation start and current times are correct for each animation state.
+- Finished animation plays on reverse scrolling.
+- Sending animation finished events by finished animation on reverse scrolling.
+scroll-animations/scroll-timelines/scroll-timeline-invalidation-002.html:
+- Basic invalidation for scroll(nearest)
+- Basic invalidation for scroll(self)
+- Opacity animation invalidation for scroll(nearest)
+- Opacity animation invalidation for scroll(self)
+- Other axis invalidation for scroll(nearest)
+- Other axis invalidation for scroll(self)
+scroll-animations/scroll-timelines/scroll-timeline-invalidation.html:
+- Animation current time and effect local time are updated after scroller content
+  size changes.
+- Animation current time and effect local time are updated after scroller size changes.
+- If scroll animation resizes its scroll timeline scroller, layout reruns once per
+  frame.
+scroll-animations/scroll-timelines/scroll-timeline-range-with-zoom.html:
+- scroll-timeline-range-with-zoom
+scroll-animations/scroll-timelines/scroll-timeline-range.html:
+- Scroll timeline with EM range [CSS]
+- Scroll timeline with calculated range [CSS]
+- Scroll timeline with calculated range [JavaScript API]
+- Scroll timeline with percentage range [CSS]
+- Scroll timeline with percentage range [JavaScript API]
+- Scroll timeline with px range [CSS]
+- Scroll timeline with px range [JavaScript API]
+- Scroll timeline with relative units range [JavaScript API]
+scroll-animations/scroll-timelines/scroll-timeline-snapshotting.html:
+- ScrollTimeline current time is updated after programmatic animated scroll.
+scroll-animations/scroll-timelines/scroll-timeline-source-single-axis-inactive.html:
+- CSS anonymous ScrollTimeline falls back when no ancestor matches the axis
+- JS-created ScrollTimeline for a non-scrollable axis is inactive
+- ScrollTimeline becomes inactive when the reference element has display:none
+scroll-animations/scroll-timelines/scroll-timeline-source-single-axis-inner.html:
+- ScrollTimeline selects the nearest matching ancestor scroll container
+scroll-animations/scroll-timelines/scroll-timeline-source-single-axis-outer.html:
+- ScrollTimeline skips non-matching ancestor scroll containers
+scroll-animations/scroll-timelines/scroll-timeline-source-single-axis-progress.html:
+- Timeline progress follows the matched source's scroll offset
+- Timeline progress is measured from the matched source's scroll origin
+scroll-animations/scroll-timelines/scroll-timeline-source-single-axis-viewport-writing-mode.html:
+- ScrollTimeline resolves the viewport fallback axis using the viewport writing mode
+scroll-animations/scroll-timelines/set-current-time-before-play.html:
+- "== scroll-animations/scroll-timelines/animation-ref.html (never ready to capture)"
+scroll-animations/scroll-timelines/setting-current-time.html:
+- Animation current time and play state are correct when current time is set while
+  the timeline is inactive.
+- Animation current time set while the timeline is inactive holds when the timeline
+  becomes active again.
+- Set Animation current time then scroll.
+- Set animation current time to a negative value.
+- Set animation current time to a valid value while playing.
+- Set animation current time to a valid value without playing.
+- Set animation current time to a value beyond effect end.
+- Setting animation current time to null throws TypeError.
+- Setting animation.currentTime then restarting the animation should reset the current
+  time.
+- Setting current time while play pending overrides the current time
+- Setting the current time to an absolute time value throws exception
+scroll-animations/scroll-timelines/setting-effect.html:
+- Setting the effect of scroll-driven animation computes percentage timing values.
+scroll-animations/scroll-timelines/setting-playback-rate.html:
+- Initial current time is scaled by playbackRate set while scroll-linked animation
+  is in running state.
+- Negative initial playback rate should correctly modify initial current time.
+- Reversing an animation with non-boundary aligned start time symmetrically adjusts
+  the start time
+- Reversing the playback rate while playing correctly impacts current time during
+  future scrolls
+- Setting a zero playback rate while running preserves the start time
+- Setting the playback rate while play-pending does not scale current time.
+- Setting the playback rate while playing scales current time.
+- Setting the playback rate while playing scales the set current time.
+- The current time is scaled by playbackRate set while the scroll-linked animation
+  is in play state.
+- The playback rate affects the rate of progress of the current time when scrolling
+- The playback rate set before scroll-linked animation started playing affects the
+  rate of progress of the current time
+- Zero current time is not affected by playbackRate set while the animation is in
+  idle state.
+- Zero current time is not affected by playbackRate set while the animation is in
+  play-pending state.
+- Zero initial playback rate should correctly modify initial current time.
+scroll-animations/scroll-timelines/setting-start-time.html:
+- Setting an unresolved start time on a play-pending animation makes it idle
+- Setting an unresolved start time sets the hold time
+- Setting an unresolved start time sets the hold time to unresolved when the timeline
+  is inactive
+- Setting the start time clears the hold time
+- Setting the start time clears the hold time when the timeline is inactive
+- Setting the start time of a play-pending animation applies a pending playback rate
+- Setting the start time of a playing animation applies a pending playback rate
+- Setting the start time on a reverse running animation updates the play state
+- Setting the start time on a running animation updates the play state
+- Setting the start time resolves a pending pause task
+- Setting the start time resolves a pending ready promise
+- Setting the start time resolves a pending ready promise when the timelineis inactive
+- Setting the start time to an absolute time value throws exception
+- Setting the start time updates the finished state
+scroll-animations/scroll-timelines/source-quirks-mode.html:
+- Style of <body> is reflected in source attribute in quirks mode
+scroll-animations/scroll-timelines/two-animations-attach-to-same-scroll-timeline-cancel-one.html:
+- "== scroll-animations/scroll-timelines/animation-ref.html (never ready to capture)"
+scroll-animations/scroll-timelines/two-animations-attach-to-same-scroll-timeline.html:
+- "== scroll-animations/scroll-timelines/animation-ref.html (never ready to capture)"
+scroll-animations/scroll-timelines/update-playback-rate.html:
+- If a pending playback rate is set multiple times, the latest wins
+- In the idle state, the playback rate is applied immediately
+- In the paused state, the playback rate is applied immediately
+- Updating the playback rate maintains the current time
+- Updating the playback rate on a finished animation maintains the current time
+- Updating the playback rate on a pause-pending animation maintains the current time
+- Updating the playback rate on a play-pending animation maintains the current time
+- Updating the playback rate to zero on a finished animation maintains the current
+  time
+- Updating the playback rate while running makes the animation pending
+scroll-animations/scroll-timelines/updating-the-finished-state.html:
+- Animation finish event is fired again after replaying from start
+- Animation finish event is fired again after seeking back to start
+- Animation finished promise is replaced after replaying from start
+- Animation finished promise is replaced after seeking back to start
+- Finish notification steps don't run when the animation seeks to finish and then
+  seeks back again
+- Finish notification steps run when an animation without a target effect completes
+  normally
+- Finish notification steps run when the animation completes normally
+- Finish notification steps run when the animation completes with .finish(), even
+  if we then seek away
+- Finish notification steps run when the animation seeks past finish
+- Updating the finished state when current time is unresolved
+- Updating the finished state when playback rate is zero and the current time is less
+  than end
+- Updating the finished state when playback rate is zero and the current time is less
+  than zero
+- Updating the finished state when playback rate is zero and the currenttime is greater
+  than end
+- Updating the finished state when playing  a reversed animation exactly to zero
+- Updating the finished state when playing exactly to end
+- Updating the finished state when playing in reverse past zero
+- Updating the finished state when seeking a reversed animation before end
+- Updating the finished state when seeking a reversed animation exactly to zero
+- Updating the finished state when seeking a reversed animation past zero
+- Updating the finished state when seeking before end
+- Updating the finished state when seeking exactly to end
+- Updating the finished state when seeking past end
+- Updating the finished state when start time is unresolved and did seek = true
+- finish event is fired after the endDelay has expired
+- finish event is not fired at the end of the active interval when the endDelay has
+  not expired
+scroll-animations/view-timelines/animation-events.html:
+- "[harness] ERROR"
+- "[harness] no subtests"
+scroll-animations/view-timelines/change-animation-range-updates-play-state.html:
+- Changing the animation range updates the play state
+scroll-animations/view-timelines/contain-alignment.html:
+- Stability of animated elements aligned to the bounds of a contain region
+scroll-animations/view-timelines/duration.html:
+- The duration of a view timeline is 100%
+scroll-animations/view-timelines/fieldset-source.html:
+- Fieldset is a valid source for a view timeline
+scroll-animations/view-timelines/get-keyframes-with-timeline-offset.html:
+- Computed offsets can be outside [0,1] for keyframes with timeline offsets
+- Include unreachable keyframes
+- Mix of computed and timeline offsets.
+- Offsets can be outside [0%,100%] for keyframes with timeline range names
+- Report specified timeline offsets
+- Retain specified ordering of keyframes with timeline offsets
+scroll-animations/view-timelines/inline-subject.html:
+- View timeline attached to SVG graphics element
+scroll-animations/view-timelines/intermediate-transform.html:
+- View timeline delay
+scroll-animations/view-timelines/sticky/view-timeline-sticky-contain-stuck-interval.html:
+- 'View timeline target > viewport, with both contain boundaries inside stuck intervals:
+  contain.'
+- 'View timeline target > viewport, with both contain boundaries inside stuck intervals:
+  cover.'
+- 'View timeline target > viewport, with both contain boundaries inside stuck intervals:
+  entry-crossing.'
+- 'View timeline target > viewport, with both contain boundaries inside stuck intervals:
+  entry.'
+- 'View timeline target > viewport, with both contain boundaries inside stuck intervals:
+  exit-crossing.'
+- 'View timeline target > viewport, with both contain boundaries inside stuck intervals:
+  exit.'
+scroll-animations/view-timelines/sticky/view-timeline-sticky-containing-block-clamp.html:
+- View timeline with a sticky element whose stuck range is cut short by its containing
+  block.
+scroll-animations/view-timelines/sticky/view-timeline-sticky-inset.html:
+- 'View timeline top-sticky during entry, with a percent based inset: contain.'
+- 'View timeline top-sticky during entry, with a percent based inset: cover.'
+- 'View timeline top-sticky during entry, with a percent based inset: entry-crossing.'
+- 'View timeline top-sticky during entry, with a percent based inset: entry.'
+- 'View timeline top-sticky during entry, with a percent based inset: exit-crossing.'
+- 'View timeline top-sticky during entry, with a percent based inset: exit.'
+- 'View timeline top-sticky during entry, with a px based inset: contain.'
+- 'View timeline top-sticky during entry, with a px based inset: cover.'
+- 'View timeline top-sticky during entry, with a px based inset: entry-crossing.'
+- 'View timeline top-sticky during entry, with a px based inset: entry.'
+- 'View timeline top-sticky during entry, with a px based inset: exit-crossing.'
+- 'View timeline top-sticky during entry, with a px based inset: exit.'
+scroll-animations/view-timelines/sticky/view-timeline-sticky-offscreen-1.html:
+- View timeline top-sticky during entry.
+scroll-animations/view-timelines/sticky/view-timeline-sticky-offscreen-2.html:
+- View timeline bottom-sticky during entry and top-sticky during exit.
+scroll-animations/view-timelines/sticky/view-timeline-sticky-offscreen-3.html:
+- View timeline top-sticky and bottom-sticky during entry.
+scroll-animations/view-timelines/sticky/view-timeline-sticky-offscreen-4.html:
+- View timeline top-sticky before entry.
+scroll-animations/view-timelines/sticky/view-timeline-sticky-offscreen-5.html:
+- View timeline bottom-sticky before entry and top-sticky after exit.
+scroll-animations/view-timelines/sticky/view-timeline-sticky-offscreen-6.html:
+- View timeline target > viewport, bottom-sticky during entry and top-sticky during
+  exit.
+scroll-animations/view-timelines/sticky/view-timeline-sticky-offscreen-7.html:
+- View timeline target > viewport, bottom-sticky and top-sticky during contain.
+scroll-animations/view-timelines/sticky/view-timeline-sticky-orthogonal-axis-only.html:
+- Block-axis view timeline with a sticky element stuck only in the (orthogonal) inline
+  axis.
+scroll-animations/view-timelines/sticky/view-timeline-sticky-rtl.html:
+- 'View timeline start-sticky during entry, inline axis, direction: rtl: contain.'
+- 'View timeline start-sticky during entry, inline axis, direction: rtl: cover.'
+- 'View timeline start-sticky during entry, inline axis, direction: rtl: entry-crossing.'
+- 'View timeline start-sticky during entry, inline axis, direction: rtl: entry.'
+- 'View timeline start-sticky during entry, inline axis, direction: rtl: exit-crossing.'
+- 'View timeline start-sticky during entry, inline axis, direction: rtl: exit.'
+- 'View timeline without sticky, inline axis, direction: rtl: contain.'
+- 'View timeline without sticky, inline axis, direction: rtl: cover.'
+scroll-animations/view-timelines/sticky/view-timeline-sticky-vertical-rl.html:
+- 'View timeline block-start-sticky during entry, writing-mode: vertical-rl: block
+  axis offsets.'
+- 'View timeline block-start-sticky during entry, writing-mode: vertical-rl: contain.'
+- 'View timeline block-start-sticky during entry, writing-mode: vertical-rl: cover.'
+- 'View timeline block-start-sticky during entry, writing-mode: vertical-rl: entry-crossing.'
+- 'View timeline block-start-sticky during entry, writing-mode: vertical-rl: entry.'
+- 'View timeline block-start-sticky during entry, writing-mode: vertical-rl: exit-crossing.'
+- 'View timeline block-start-sticky during entry, writing-mode: vertical-rl: exit.'
+- 'View timeline without sticky, writing-mode: vertical-rl: contain.'
+- 'View timeline without sticky, writing-mode: vertical-rl: cover.'
+scroll-animations/view-timelines/svg-graphics-element-001.html:
+- View timeline attached to SVG graphics element
+scroll-animations/view-timelines/svg-graphics-element-002.html:
+- View timeline attached to SVG graphics element
+scroll-animations/view-timelines/svg-graphics-element-003.html:
+- View timeline attached to SVG graphics element
+scroll-animations/view-timelines/timeline-offset-in-keyframe.html:
+- Invalid timeline offset in programmatic keyframe throws
+- String offsets in programmatic keyframes
+- Timeline offsets in programmatic keyframes
+- Timeline offsets in programmatic keyframes adjust for change in timeline
+- Timeline offsets in programmatic keyframes resolved when updating the animation
+  effect
+scroll-animations/view-timelines/unattached-subject-inset.html:
+- Creating a view timeline with a subject that is not attached to the document works
+  as expected
+scroll-animations/view-timelines/view-timeline-abspos-outside-scroll-range.html:
+- View timeline range boundaries are not clamped to the scroll range.
+- View timeline ranges that start before the scroll range, sampled past 100%.
+scroll-animations/view-timelines/view-timeline-abspos-subject.html:
+- View timeline with an absolutely positioned subject whose containing block is inside
+  the scroll container, block axis.
+scroll-animations/view-timelines/view-timeline-get-set-range.html:
+- Getting and setting the animation range
+scroll-animations/view-timelines/view-timeline-inset.html:
+- View timeline with percent based inset.
+- View timeline with px based inset.
+- view timeline inset as string
+- view timeline with inset auto.
+- view timeline with invalid inset
+scroll-animations/view-timelines/view-timeline-on-display-none-element.html:
+- 'element with display: none should have inactive viewtimeline'
+scroll-animations/view-timelines/view-timeline-range-large-subject.html:
+- View timeline with range set via delays.
+scroll-animations/view-timelines/view-timeline-range.html:
+- View timeline range accepts absolute units.
+- View timeline with range and inferred name or offset.
+- View timeline with range as <name> <percent+px> pair.
+- View timeline with range as <name> <percent> pair.
+- View timeline with range as <name> <px> pair.
+- View timeline with range as strings.
+- View timeline with range using relative units.
+scroll-animations/view-timelines/view-timeline-relative-ancestor.html:
+- View timeline with a relatively positioned ancestor, block axis.
+scroll-animations/view-timelines/view-timeline-relative-subject.html:
+- View timeline with a negatively offset relatively positioned subject.
+- View timeline with a relatively positioned subject, block axis.
+scroll-animations/view-timelines/view-timeline-root-source.html:
+- Test view-timeline with document scrolling element.
+scroll-animations/view-timelines/view-timeline-snapport.html:
+- Default ViewTimeline is affected by scroll-padding
+scroll-animations/view-timelines/view-timeline-source-single-axis-inner.html:
+- ViewTimeline selects the nearest matching ancestor scroll container
+scroll-animations/view-timelines/view-timeline-source-single-axis-outer.html:
+- ViewTimeline skips non-matching ancestor scroll containers
+scroll-animations/view-timelines/view-timeline-sticky-block.html:
+- View timeline with sticky target, block axis.
+scroll-animations/view-timelines/view-timeline-sticky-inline.html:
+- View timeline with sticky target, block axis.
+scroll-animations/view-timelines/view-timeline-sticky-subpixel-adjustment.html:
+- Subpixel sticky room is preserved at the end of the cover range.
+- Subpixel sticky room is preserved at the start of the cover range.
+scroll-animations/view-timelines/view-timeline-subject-size-changes.html:
+- View timeline with subject size change after the creation of the animation
 selection/bidi/modify-extend-by-character.html:
 - 'LTR-RTL context in LTR paragraph: extend left 3 chars'
 - 'LTR-RTL context in LTR paragraph: extend right 3 chars'
