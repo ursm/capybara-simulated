@@ -246,6 +246,7 @@
   waited on stayed pending.
 - A response in `charset=utf-16` is read in it by an `XMLHttpRequest`, whatever is in it: ASCII text had a NUL after each letter.
 - The `type` of an `XMLHttpRequest`'s blob has the parameters of the type `overrideMimeType()` gave.
+- A module's Resource Timing entry is there as soon as the module is, not once all it imports is.
 - `renderBlockingStatus` of a Resource Timing entry says whether the page waited for it to be rendered.
 - A `keepalive` request's bytes count against the quota until the page's event loop takes its answer: two begun in one script are
   refused or not whatever the app's speed.

@@ -21,20 +21,17 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 }
 
 // The steps the bindings take, in order (constants.js `LINK_LOAD_*`): fire `load` (`[FIRE, el, true]`) or `error` at the
-// element; rebuild the cascade; flush the module loader's Resource Timing entries (a modulepreload's, filed as its fetch
-// completed, ahead of its event); end the style sheet `seq` the element blocks scripts with (`[END_BLOCK, el, seq]`:
+// element; rebuild the cascade; end the style sheet `seq` the element blocks scripts with (`[END_BLOCK, el, seq]`:
 // bridge.entry.js `endScriptBlockingSheet`); queue the task `id` `delay` ms on (`[QUEUE, id, delay]`), or under a load
 // gate of the element's (`[QUEUE_GATED, el, id, delay, holds]`: the document's load waits for it, `holds` however late).
 const FIRE: u32 = 0;
 const REBUILD: u32 = 1;
-const FLUSH_TIMING: u32 = 2;
-const END_BLOCK: u32 = 3;
-const QUEUE: u32 = 4;
-const QUEUE_GATED: u32 = 5;
+const END_BLOCK: u32 = 2;
+const QUEUE: u32 = 3;
+const QUEUE_GATED: u32 = 4;
 pub(crate) enum Action {
     Fire(NodeId, bool),
     Rebuild,
-    FlushTiming,
     EndBlock(NodeId, u32),
     Queue(u32, f64),
     QueueGated(NodeId, u32, f64, bool),
@@ -481,11 +478,7 @@ fn run(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Funct
                 return Ok(());
             }
             let ok = gid.is_some_and(|gid| crate::module_map::preload_loaded(scope, cid, gid));
-            let connected = connected(scope);
-            if connected || held.is_some() {
-                steps.push(Action::FlushTiming);
-            }
-            if connected {
+            if connected(scope) {
                 steps.push(Action::Fire(el, ok));
             }
         }
@@ -608,7 +601,6 @@ pub(crate) fn steps_value<'s>(scope: &mut v8::PinScope<'s, '_>, steps: &[Action]
                 items.push(v8::Boolean::new(scope, ok).into());
             }
             Action::Rebuild => items.push(number(scope, REBUILD)),
-            Action::FlushTiming => items.push(number(scope, FLUSH_TIMING)),
             Action::EndBlock(el, seq) => {
                 items.push(number(scope, END_BLOCK));
                 items.push(crate::dom::node_value(scope, Some(el)));
