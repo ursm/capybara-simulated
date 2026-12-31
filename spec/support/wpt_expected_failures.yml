@@ -12126,8 +12126,6 @@ html/rendering/replaced-elements/the-option-element/option-with-br.html:
 - "== html/rendering/replaced-elements/the-option-element/option-with-br-ref.html"
 html/rendering/sections/headingoffset-and-headingreset.html:
 - "== html/rendering/sections/headingoffset-and-headingreset-ref.html"
-html/rendering/the-details-element/details-pseudo-elements-006.html:
-- "::details-content matches :hover when mouse pointer is over it"
 html/rendering/widgets/appearance/appearance-animation-002.html:
 - "== html/rendering/widgets/appearance/appearance-animation-002-ref.html"
 html/rendering/widgets/appearance/appearance-transition-003.html:
