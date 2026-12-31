@@ -551,6 +551,7 @@ RSpec.describe 'native layout replaced-leaf' do
   # An `<svg>` of an `aspect-ratio` alone as one, and one whose lines are vertical as tall as its own room.
   it 'lays a video of a ratio alone out as wide as the room there is' do
     expect_boxes(
+      '<div style="position:relative;width:500px;height:400px"><video class=m style="position:absolute;top:0;left:0;right:10px;aspect-ratio:4/1;writing-mode:vertical-rl"></video></div>' => [[0, 0, 1600, 400]],
       '<div style="width:500px"><svg class=m style="float:left;aspect-ratio:4/1"></svg></div>'                                      => [[0, 0, 500, 125]],
       '<div style="width:500px;height:400px"><video class=m style="float:left;aspect-ratio:4/1;writing-mode:vertical-rl"></video></div>' => [[0, 0, 1600, 400]],
       '<div style="position:relative;width:500px;height:400px"><svg class=m viewBox="0 0 40 10" style="position:absolute;top:0;left:0;padding:6px;writing-mode:vertical-lr"></svg></div>' => [[0, 0, 1564, 400]],

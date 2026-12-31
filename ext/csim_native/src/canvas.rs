@@ -1106,10 +1106,13 @@ impl Draw<'_> {
     // deposits, blurred, tinted with the shadow colour and composited under the operator, before the shape is: a
     // whole-canvas one leaves the shape no more of the canvas than the shadow did. The coverage is gathered on a plane that
     // reaches past the canvas by the blur's reach (`Shadow::reach`), so ink just off the canvas still blurs onto it. One cast
-    // under `clear` clears all of the canvas the clip leaves (Chrome 159, Firefox 162).
+    // under `clear` clears all of the canvas the clip leaves (Chrome 159, Firefox 162) — a shape of no size, none of it (Firefox;
+    // HTML has a `fillRect()` of one do nothing).
     fn cast(&self, buf: &mut [u8], shape: &Shape<'_>, paint: &Paint<'_>, shadow: &Shadow) -> Result<(), Oom> {
         if matches!(self.op, Op::Clear) {
-            self.over_all(buf, |_, _| 0.0, |_, _, _| ());
+            if shape.bounds().is_some_and(|[l, t, r, b]| l < r && t < b) {
+                self.over_all(buf, |_, _| 0.0, |_, _, _| ());
+            }
             return Ok(());
         }
         let (cw, ch) = (self.cw, self.ch);

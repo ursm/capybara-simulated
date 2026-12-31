@@ -14025,7 +14025,9 @@ fn place_out_of_flow(
     if !is_auto(imposed) {
         held.hold(c, sized);
     }
-    let auto_w = if (stretched && o.width_kw == 0) || (n.replaced && n.ratio_only && !n.orthogonal) {
+    // (…a vertical replaced box of a ratio alone has its width of its height, whatever its inline insets say)
+    let of_ratio = n.replaced && n.ratio_only;
+    let auto_w = if (stretched && o.width_kw == 0 && !(of_ratio && n.orthogonal)) || (of_ratio && !n.orthogonal) {
         // (…the room its content has none of where its own edges are wider than it)
         within_height_bounds(&as_box.outer(), fill_w.max(o.edges_x()))
     } else if !is_auto(o.width) {
