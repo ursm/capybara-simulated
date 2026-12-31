@@ -845,6 +845,15 @@ Firefox 162, but for those that give a date:
 - A CSS animation or transition whose effect a script took away has its end event at the next frame whatever its current time, one
   before its start too, where css-animations-2 §4.2 and css-transitions-2 §6.1 have it in the before phase
   (`css_transition_animation_objects_spec.rb`; 2026-12-31).
+- Of `content-visibility` (`content_visibility_auto_spec.rb`; 2026-12-31): an `auto` box remembers its size with no `auto` in its
+  `contain-intrinsic-size`, where css-sizing-4 §5.2.1 has it need that keyword, and forgets it as `content-visibility` goes, or once
+  it is out of the document for a frame, where the text keeps it on the element; `scrollIntoView()` of something in a skipped box, or a
+  fragment to it, shows the box first, where css-contain-2 §4.5 scrolls by the size it has skipped; the `scrollWidth` and
+  `scrollHeight` of a box that skips its contents take them in once a script has measured something in them, where §4 has the box
+  contained in size, as if empty; and a CSS animation or transition running as its contents come to be skipped runs on, its events, its
+  `finished` promise and its style waiting until they are shown, where §4 has "Existing animations do not advance in their timeline".
+- A media element in contents hidden by `content-visibility: hidden` fires its events as they come, where css-contain-2 §4.5 holds them
+  until it is shown (WPT `media-events-deferred-while-skipped.html`; 2026-12-31).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.
