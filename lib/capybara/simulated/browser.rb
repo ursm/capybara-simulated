@@ -7555,10 +7555,10 @@ module Capybara
       # a service worker, and whether that one's answer it is.
       private def container_timing(fetch, times)
         redirected, responded, = times.took(server_slept)
-        return {'timing' => fetch.timing(redirected, responded)} unless times.worker
+        return {'timing' => fetch.timing(redirected, responded, times.interim)} unless times.worker
 
         # (…its redirects' time before that hop was offered)
-        {'timing' => fetch.timing(0.0, responded), 'worker' => [redirected, redirected + times.worker.last, times.worker.first.nil?], 'answered' => times.answer}
+        {'timing' => fetch.timing(0.0, responded, times.interim), 'worker' => [redirected, redirected + times.worker.last, times.worker.first.nil?], 'answered' => times.answer}
       end
 
       # HTML "navigate" as the engine runs it (navigate.rs `Navigation`), one algorithm for every navigable's navigation
@@ -7723,7 +7723,7 @@ module Capybara
         end
 
         # A hop asked of the network, at `slept` — `now` where it had waited for a worker — its response's headers in at
-        # `responded`.
+        # `responded`, and the first interim response ahead of it at `interim`, nil for none.
         def asked(slept, now = nil)
           if waiting?
             # (…the worker it waited on gone, or not activated in the wait: let go of then)
@@ -7731,9 +7731,10 @@ module Capybara
           elsif @asked_at || @answer
             hop_ended slept
           end
-          @asked_at = @responded_at = slept
+          @asked_at   = @responded_at = slept
+          @interim_at = nil
         end
-        def responded(slept) = @responded_at = slept
+        def responded(slept, interim) = (@responded_at, @interim_at = slept, interim)
         def waiting? = !@offered_at.nil? && @worker.nil?
 
         # How long its redirects took, its last response's headers after them — past its time with a service worker — and its
@@ -7745,11 +7746,14 @@ module Capybara
           [@redirected, @responded_at - @asked_at, slept - @responded_at]
         end
 
+        # …and the first interim response to its last request after that, nil for none, or for a service worker's answer.
+        def interim = @interim_at && !@answer ? @interim_at - @asked_at : nil
+
         private def hop_ended(slept)
           @redirected += @worker.last if @worker
           @redirected += @received if @answer
           @redirected += slept - @asked_at if @asked_at
-          @worker = @answer = @asked_at = @offered_at = nil
+          @worker = @answer = @asked_at = @interim_at = @offered_at = nil
         end
       end
       # What a navigation's host steps read of its navigable (`run_navigation`): its kind (:page, :window, :frame,
@@ -7915,7 +7919,7 @@ module Capybara
         apply_request_headers(env, validators) if validators
         resets   = @http_cache.resets
         response = dispatch_navigation_hop(target, env, method, body: body) or return nil
-        times.responded response[4]
+        times.responded *response.values_at(4, 5)
         hop.status, hop.headers, hop.rack_body, hop.status_text, = response
         app_served(target) if reaches_app?(target)
         if hop.status == 304 && validators&.any?
@@ -8061,7 +8065,7 @@ module Capybara
         body    = document || payload || blob&.fetch(:bytes)
         decoded = body.is_a?(String) ? body.bytesize : 0
         times   = hop ? host.times : NavigationTimes.new
-        navigation.navigated(%w[document inline blob_document].include?(name), (hop&.encoded_size || decoded).to_f, decoded.to_f, times.took(host.slept || server_slept), hop&.cached, times.worker, times.answer, times.began)
+        navigation.navigated(%w[document inline blob_document].include?(name), (hop&.encoded_size || decoded).to_f, decoded.to_f, times.took(host.slept || server_slept), times.interim, hop&.cached, times.worker, times.answer, times.began)
       end
 
       # Whether a service worker may control a navigation of realm `realm_id`'s own navigable — the engine's
@@ -11218,6 +11222,7 @@ module Capybara
           navigation_cross_site:, nav_dest:, dest:, ua_headers:
         ) or return nil
         began = redirected_at = responded_at = server_slept
+        interim_at = nil
         # (…what it stores is of before a reset that comes while it is under way: http_cache.rs `lookup_page`)
         resets = @http_cache.resets
         loop do
@@ -11259,7 +11264,7 @@ module Capybara
             # Cached asset — log headers/type/size but skip the (boring) body.
             trace_network(method, target, cache_entry.status, headers, body, cache_headers, nil, t0, false)
             out = Native.response_wire(cache_entry.status, cache_headers, cache_entry.body, target, redirected: plan.redirected?, body_raw: body_raw, cached: 'cache', encoded: cache_entry.encoded, status_text: cache_entry.status_text)
-            return chain_response(out, plan, args[0], plan.timing(cache_headers, redirected_at - began, 0))
+            return chain_response(out, plan, args[0], plan.timing(cache_headers, redirected_at - began, 0, nil))
           when 'cache_follow'
             # (…a redirect the cache answered followed through it, to the next hop the cache may answer too)
             trace_network(method, args[0], cache_entry.status, headers, body, cache_headers, nil, t0, true)
@@ -11289,7 +11294,7 @@ module Capybara
             Thread.current[:csim_fetch_cookie_context] = cookie_context
           end
           response = dispatch_rack_or_http(target, env, method: method, body: body, transport: transport) or return nil
-          status, resp_headers, resp_body, reason, responded_at = response
+          status, resp_headers, resp_body, reason, responded_at, interim_at = response
           step, *args = plan.response(status.to_i, response_fields(resp_headers), env.key?('HTTP_AUTHORIZATION'))
           # Transparent HTTP Basic auth (RFC 7617; http_auth.rs `answers_challenge`): a request carrying CHALLENGE
           # credentials (open() user/pass / URL userinfo) re-sent ONCE with them where a 401 "Basic" challenge asks; only
@@ -11308,7 +11313,7 @@ module Capybara
               presented = presented.merge('HTTP_AUTHORIZATION' => authorization.dup.freeze)
             end
             response = dispatch_rack_or_http(target, env, method: method, body: body, transport: transport) or return nil
-            status, resp_headers, resp_body, reason, responded_at = response
+            status, resp_headers, resp_body, reason, responded_at, interim_at = response
             step, *args = plan.response(status.to_i, response_fields(resp_headers), env.key?('HTTP_AUTHORIZATION'))
           end
           # (…its Set-Cookie stored in the hop's cookie context — not at all where it includes no credentials: Fetch
@@ -11329,7 +11334,7 @@ module Capybara
             expose, tainted = args
             cached_headers = expose.nil? ? cache_headers : cors_exposed_headers(cache_headers, expose)
             out = Native.response_wire(cache_entry.status, cached_headers, cache_entry.body, target, redirected: plan.redirected?, body_raw: body_raw, cached: 'validated', raw_headers: cache_headers, encoded: cache_entry.encoded, status_text: cache_entry.status_text)
-            return chain_response(out, plan, tainted, plan.timing(cache_headers, redirected_at - began, responded_at - redirected_at))
+            return chain_response(out, plan, tainted, plan.timing(cache_headers, redirected_at - began, responded_at - redirected_at, interim_at && interim_at - redirected_at))
           when 'error'
             message, store_redirect = args
             # (…a redirect that fails to be followed logged and stored all the same: HTTP-network-or-cache fetch stores
@@ -11362,7 +11367,7 @@ module Capybara
             next
           end
           kind, null_body, store, expose, tainted = args
-          timing = plan.timing(resp_headers, redirected_at - began, responded_at - redirected_at)
+          timing = plan.timing(resp_headers, redirected_at - began, responded_at - redirected_at, interim_at && interim_at - redirected_at)
           if stream
             trace_network(method, target, status, hop_headers, body, resp_headers, nil, t0, false)
             return [status.to_i, expose.nil? ? resp_headers : cors_exposed_headers(resp_headers, expose), resp_body, target, plan.redirected?, timing]
@@ -13800,16 +13805,19 @@ module Capybara
           remote = transport ? transport.(url, env) : net_http_fetch(url, env, method: method, body: body)
           return nil if remote == :network_error
         end
+        # (…an interim response the app sends ahead of its own, 103 Early Hints: its time alone kept, the first's)
+        interim = nil
+        env['rack.early_hints'] = ->(_headers) { interim ||= server_slept }
         status, headers, body, reason = remote || [*app_call(env, deferring: !transport.nil?, own_host: own), said_reason_phrase(env)]
-        # (…how long the servers had slept as its headers came, its last member: its body may be read here,
-        # `framed_response`)
+        # (…how long the servers had slept as its headers came, and as that did, its last members: its body may be read
+        # here, `framed_response`)
         answered = server_slept
         response = framed_response(method, status, headers, body)
         # (…the app's body the caller's own from here, which a cancel while it was framed left to the reader: app_call)
         Thread.current[:csim_event_stream_app_body] = nil if transport
         return nil unless response
         status, headers, body = response
-        [status, utf8_tagged_headers(headers), body, reason, answered]
+        [status, utf8_tagged_headers(headers), body, reason, answered, interim]
       end
 
       # A response's reason phrase is what its status line gave, which a Rack response has none of: its status message is

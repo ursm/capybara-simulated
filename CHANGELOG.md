@@ -324,6 +324,8 @@
 - Web Crypto takes the key formats `raw-secret` and `raw-public`, and the usages `encapsulateKey`, `encapsulateBits`,
   `decapsulateKey` and `decapsulateBits`.
 - `cache.addAll()` refuses two requests one response would answer by the first one's `Vary` alone.
+- **An interim response is in the timeline**: a Rack app that sends one (`rack.early_hints`, Rails' `send_early_hints`) has its
+  time as the entry's `firstInterimResponseStart` and `responseStart`.
 
 ### Images
 
