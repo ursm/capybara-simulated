@@ -170718,15 +170718,25 @@ editing/other/delete-in-child-of-html.tentative.html:
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 - name: delete from <div> following visible <head> element should be merged with the
-    <div> in the <head>
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
+    visible <style> in the <head>
+  reason: Unratified `.tentative` spec, whose text ("should not be merged with the <style>") neither
+    engine keeps to. Chrome 159 and Firefox 162 both merge the line into a `<style>` or a `<script>`
+    the page shows, as the driver does (measured in an editing host, 2026-12-31).
 - name: delete from <div> following visible <head> element should be merged with the
-    <div> in the <head>
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
+    visible <style> in the <head>
+  reason: Unratified `.tentative` spec, whose text ("should not be merged with the <style>") neither
+    engine keeps to. Chrome 159 and Firefox 162 both merge the line into a `<style>` or a `<script>`
+    the page shows, as the driver does (measured in an editing host, 2026-12-31).
+- name: delete from <div> following visible <script> element should be merged with
+    the visible <script> in the <head>
+  reason: Unratified `.tentative` spec, whose text ("should not be merged with the <style>") neither
+    engine keeps to. Chrome 159 and Firefox 162 both merge the line into a `<style>` or a `<script>`
+    the page shows, as the driver does (measured in an editing host, 2026-12-31).
+- name: delete from <div> following visible <script> element should be merged with
+    the visible <script> in the <head>
+  reason: Unratified `.tentative` spec, whose text ("should not be merged with the <style>") neither
+    engine keeps to. Chrome 159 and Firefox 162 both merge the line into a `<style>` or a `<script>`
+    the page shows, as the driver does (measured in an editing host, 2026-12-31).
 - name: delete in <div> elements after <body> should join them
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
@@ -201500,11 +201510,6 @@ selection/shadow-dom/tentative/Selection-getComposedRanges-range-update.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: 'modify getRangeAt() range: setStart() to disconnected node will collapse
-    and remove the live range from the selection.'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 selection/shadow-dom/tentative/Selection-getComposedRanges-slot.html:
 - name: Setting the range to start on slotted content and end in shadow tree, should
     follow DOM tree order.
@@ -201942,17 +201947,6 @@ shadow-dom/Document-caretPositionFromPoint-input-type-change.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-shadow-dom/accesskey.tentative.html:
-- name: "[harness] TIMEOUT"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: button element with accesskey in the shadow tree of closed mode
-  reason: Tentative accesskey activation, driven via testdriver input injection (WebDriver);
-    neither the tentative accesskey behaviour nor real input injection is modeled.
-- name: button element with accesskey in the shadow tree of open mode
-  reason: Tentative accesskey activation, driven via testdriver input injection (WebDriver);
-    neither the tentative accesskey behaviour nor real input injection is modeled.
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-async-fetch-disconnect-iframe.html:
 - name: Destroying iframe during async adoptedStyleSheets fetch does not crash.
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
