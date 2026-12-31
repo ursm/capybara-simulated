@@ -226,6 +226,7 @@
   points alone.
 - An SVG shape with a `pathLength` of 0 has no dashes, one of no size no `getBBox()` nor points along it, and the moves of a path that
   nothing is drawn from are not in its box. A text of `text-rendering: geometricPrecision` measures the same at any zoom.
+- A page's selection is empty once its range has been moved into another document, and stays so when it is moved back.
 
 ### Navigation
 
