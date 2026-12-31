@@ -606,4 +606,43 @@ RSpec.describe 'painted boxes' do
       [285, 20] => page, [285, 60] => black
     })
   end
+
+  # `background-clip: border-area` (CSS Backgrounds 4 §2.4): what the borders cover, whatever their colour — a dash's gap and
+  # the middle of a double one none of it — and the text besides, where it says both.
+  it 'clips a background to the borders, and to the borders and the text' do
+    session = visit(<<~HTML, css: <<~CSS)
+      <b></b><b class=t>X</b><b style="border-style:double"></b><b style="border:0"></b>
+      <b style="background:border-area lime"></b><b style="border-color:rgba(0,0,255,.5)"></b><b style="border-style:hidden"></b>
+    HTML
+      b { float: left; width: 20px; height: 20px; margin: 5px; border: 15px solid transparent; font: 20px/20px Ahem; color: transparent }
+      b { background: linear-gradient(red, red) border-box border-area }
+      .t { background-clip: border-area text; padding-right: 20px }
+    CSS
+    expect_pixels(shot(session), {
+      [10, 30] => red, [30, 10] => red, [30, 30] => page, [70, 30] => red, [90, 30] => red, [110, 30] => page, [125, 30] => red,
+      [147, 30] => red, [152, 30] => page, [157, 30] => red, [170, 30] => page, [220, 15] => page, [240, 30] => lime, [260, 30] => page,
+      [300, 30] => [128, 0, 128], [320, 30] => page
+    })
+  end
+
+  # CSS Text Decoration 4 §2.1: the browser's own mark, which heeds no other property of the decoration. Chrome's and
+  # Firefox's are a red wave one pixel thick under a spelling error, whatever the text's size, style and colour; a grammar
+  # error's is grey in Chrome, as here, and green in Firefox.
+  it 'marks a spelling error and a grammar error' do
+    session = visit(<<~HTML, css: <<~CSS)
+      <p>X<p class=s>X<p class=s style="text-decoration: spelling-error solid 9px blue">X<p class=g>X
+    HTML
+      p { float: left; margin: 0 5px 0 0; width: 40px; font: 40px/60px Ahem; color: transparent }
+      .s { text-decoration: spelling-error }
+      .g { text-decoration-line: grammar-error }
+    CSS
+    image = shot(session)
+    under = ->(x) { (x...x + 40).flat_map {|at| (30...60).map {|y| image[at, y].first(3) } }.tally }
+    plain, spelling, styled, grammar = [0, 45, 90, 135].map(&under)
+    expect(plain.keys).to eq([page])
+    expect(styled).to eq(spelling)
+    expect(spelling.size).to be > 2
+    expect(spelling.keys).to all(satisfy {|r, g, b| r == 255 && (g - b).between?(0, 34) })
+    expect(grammar.keys - [page]).to all(satisfy {|r, g, b| (r - g).abs <= 8 && r < 255 })
+  end
 end

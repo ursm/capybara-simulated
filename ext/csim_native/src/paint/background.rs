@@ -1,6 +1,6 @@
 // A box's backgrounds (CSS Backgrounds 3 §2): its colour, and over it the images of its layers, the first on top — each
-// placed in its positioning area, sized, repeated, and clipped to one of the box's edges, or to its text (Backgrounds 4
-// `background-clip: text`). A `mask-image`'s layers are laid out alike (paint/masks.rs).
+// placed in its positioning area, sized, repeated, and clipped to one of the box's edges, or to its text and to what its
+// borders cover (Backgrounds 4 `background-clip: border-area text`). A `mask-image`'s layers are laid out alike (paint/masks.rs).
 
 use style::computed_values::background_attachment::single_value::T as Attachment;
 use style::computed_values::background_blend_mode::single_value::T as BackgroundBlendMode;
@@ -40,7 +40,7 @@ pub(crate) fn has_background(s: &ComputedValues) -> bool {
 }
 // Whether some of it is clipped to the box's text.
 pub(super) fn is_through_text(s: &ComputedValues) -> bool {
-    s.get_background().background_clip.0.contains(&BackgroundClip::Text)
+    s.get_background().background_clip.0.iter().any(BackgroundClip::has_text)
 }
 pub(super) fn has_images(s: &ComputedValues) -> bool {
     s.get_background().background_image.0.iter().any(|image| !matches!(image, CssImage::None))
@@ -78,7 +78,7 @@ impl Painter<'_> {
         let images = &bg.background_image.0;
         // (…the colour under the last layer, clipped as it is: §2.6)
         let clip = *nth(&bg.background_clip.0, images.len() - 1);
-        let through_text = |clip: BackgroundClip| clip == BackgroundClip::Text;
+        let through = |clip: BackgroundClip| clip.has_text() || clip.has_border_area();
         // (…as what is in the box scrolls, the layers that are `local`)
         let scrolled = if bg.background_attachment.0.contains(&Attachment::Local) && page.is_some() && !of_first_line(s) { self.scrolled_piece(el, pieces) } else { None };
         let placed = |i: usize| match &scrolled {
@@ -92,7 +92,7 @@ impl Painter<'_> {
                 let Some(color) = p.color(color) else { return };
                 placed(images.len() - 1).iter().for_each(|piece| p.fill_box(color, &edge(piece, clip)));
             };
-            if through_text(clip) { self.in_text(page, el, s, m, pieces, fill) } else { fill(self) }
+            if through(clip) { self.in_drawn(page, el, s, m, pieces, clip, fill) } else { fill(self) }
         }
         if !has_images(s) {
             return;
@@ -107,7 +107,7 @@ impl Painter<'_> {
                     p.paint_layer(s, &layer, piece, &shown, m);
                 }
             };
-            self.under_op(blend(s, i), |p| if through_text(clip) { p.in_text(page, el, s, m, pieces, draw) } else { draw(p) });
+            self.under_op(blend(s, i), |p| if through(clip) { p.in_drawn(page, el, s, m, pieces, clip, draw) } else { draw(p) });
         }
     }
     // The box the `local` layers of the background of `el`, a scroll container of these `pieces`, are of: its scrollable
@@ -140,20 +140,34 @@ impl Painter<'_> {
             self.under_op(blend(s, i), |p| p.paint_layer(s, &background_layer(s, i, false), piece, &everywhere, None));
         }
     }
-    // What `draw` draws of `el`'s pieces, a background of style `s`, where the text in it is: its own and its descendants', or
-    // the first line's alone of a `::first-line`'s.
-    fn in_text(&mut self, page: Option<&Page<'_>>, el: NodeId, s: &ComputedValues, m: Option<[f64; 6]>, pieces: &[Piece], draw: impl Fn(&mut Self)) {
-        let Some(page) = page else { return };
+    // What `draw` draws of `el`'s pieces, a background of style `s`, where `clip` has it show: where the text in it is — its
+    // own and its descendants', or the first line's alone of a `::first-line`'s — and where its borders are, whatever their
+    // colour.
+    #[allow(clippy::too_many_arguments)]
+    fn in_drawn(&mut self, page: Option<&Page<'_>>, el: NodeId, s: &ComputedValues, m: Option<[f64; 6]>, pieces: &[Piece], clip: BackgroundClip, draw: impl Fn(&mut Self)) {
         let first_line = of_first_line(s);
         let Some(around) = pieces.iter().map(|p| p.edge.rect).reduce(super::around) else { return };
         let reach = self.bounds(around, m.unwrap_or(IDENTITY));
-        let Some((text, _)) = self.apart(reach, |p| p.paint_text_of(page, el, first_line)) else { return };
+        let stencil = std::mem::replace(&mut self.stencil, true);
+        let shape = self.apart(reach, |p| {
+            if let Some(page) = page.filter(|_| clip.has_text()) {
+                p.paint_text_of(page, el, first_line);
+            }
+            if clip.has_border_area() {
+                let under = p.under(m.as_ref());
+                p.list.cmds.push(under);
+                let map = m.map_or(p.view.map, |m| affine_product(&p.view.map, &m));
+                p.paint_borders(s, pieces, &map);
+            }
+        });
+        self.stencil = stencil;
+        let Some((shape, _)) = shape else { return };
         let Some((list, rect)) = self.apart(reach, |p| {
             let under = p.under(m.as_ref());
             p.list.cmds.push(under);
             draw(p);
         }) else { return };
-        self.list.group(Group { mask: Some(text), ..Group::of(list, rect) });
+        self.list.group(Group { mask: Some(shape), ..Group::of(list, rect) });
     }
 
     // Whether a transform is applied to `el` or to a box it is in, one that moves nothing included.

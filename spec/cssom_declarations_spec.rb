@@ -135,6 +135,28 @@ RSpec.describe 'CSSOM declaration blocks' do
     expect(got).to eq('url("http://www.example.com/tw.png")')
   end
 
+  # CSS Backgrounds 4 §2.4's `border-area || text`, and the origin that goes with the borders' area in the shorthand: Chrome
+  # and Firefox. (The two in `-webkit-background-clip`, an alias, are Firefox's.)
+  it 'takes border-area and text together, in either order' do
+    got = page.evaluate_script(<<~JS)
+      (() => {
+        const el = document.body.appendChild(document.createElement('i'));
+        const set = (name, value) => { el.style = ''; el.style[name] = value; return [el.style[name], el.style.backgroundOrigin, el.style.backgroundClip]; };
+        return [
+          ...['text border-area', 'text, border-area text', 'border-area padding-box', 'text text'].map((v) => set('backgroundClip', v)[0]),
+          ...['red border-area', 'red text border-area', 'red padding-box border-area text', 'red padding-box text'].map((v) => set('background', v))
+        ];
+      })()
+    JS
+    expect(got).to eq([
+      'border-area text', 'text, border-area text', '', '',
+      ['border-area red', 'border-box', 'border-area'],
+      ['border-area text red', 'border-box', 'border-area text'],
+      ['padding-box border-area text red', 'padding-box', 'border-area text'],
+      ['padding-box text red', 'padding-box', 'text']
+    ])
+  end
+
   # The shorthands of the longhands a page has (Chrome: each takes its value and serializes it back) — written from an
   # inline script, which runs before any style is computed: what the engine parses must not wait for it.
   it 'takes the container, offset, timeline and position-try shorthands' do

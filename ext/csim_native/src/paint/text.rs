@@ -69,6 +69,8 @@ pub(crate) struct Line {
     pub(crate) thickness: f64,
     outward: f64,
     skips: bool,
+    // …and the colour of the browser's own, which marks an error, whatever the text's.
+    marks: Option<AbsoluteColor>,
 }
 
 // Pieces of a line about to be drawn, the words of one element side by side: from the left edge of the first to the right
@@ -211,7 +213,7 @@ impl Painter<'_> {
                 p.paint_lines(piece, &light.style, None, piece.y, which, skips && skip_ink);
             }
         };
-        lines(self, TextDecorationLine::UNDERLINE | TextDecorationLine::OVERLINE, true);
+        lines(self, !TextDecorationLine::LINE_THROUGH, true);
         self.paint_letters(piece, dress, shadow, m);
         lines(self, TextDecorationLine::LINE_THROUGH, false);
     }
@@ -534,8 +536,9 @@ impl Painter<'_> {
         if !text.text_decoration_line.intersects(which) || !(piece.width > 0.0) {
             return;
         }
-        let Some(color) = self.ink(over.unwrap_or_else(|| style.resolve_color(&text.text_decoration_color))) else { return };
+        let color = over.unwrap_or_else(|| style.resolve_color(&text.text_decoration_color));
         for line in lines(self.arena, style, which) {
+            let Some(color) = self.ink(line.marks.unwrap_or(color)) else { continue };
             self.paint_line(piece, color, baseline, &Line { skips: skips && line.skips, ..line });
         }
     }
@@ -644,7 +647,7 @@ pub(crate) fn lines(arena: &RealmArena, s: &ComputedValues, which: TextDecoratio
         GenericLengthPercentageOrAuto::Auto => None,
         GenericLengthPercentageOrAuto::LengthPercentage(lp) => Some(f64::from(lp.resolve(Length::new(size as f32)).px())),
     };
-    let line = |top: f64, outward: f64, skips: bool| Line { style: text.text_decoration_style, top, thickness, outward, skips };
+    let line = |top: f64, outward: f64, skips: bool| Line { style: text.text_decoration_style, top, thickness, outward, skips, marks: None };
     let mut out = Vec::new();
     if lines.contains(TextDecorationLine::UNDERLINE) {
         let position = inherited.text_underline_position;
@@ -664,6 +667,14 @@ pub(crate) fn lines(arena: &RealmArena, s: &ComputedValues, which: TextDecoratio
     }
     if lines.contains(TextDecorationLine::LINE_THROUGH) {
         out.push(line(-ascent / 3.0 - thickness / 2.0, 1.0, false));
+    }
+    // (…the browser's own wave under a spelling or a grammar error, that heeds no other of the text's decoration properties:
+    // §2.1. Its colours Chrome's; Firefox's are red and green)
+    for (error, color) in [(TextDecorationLine::SPELLING_ERROR, [255, 0, 0]), (TextDecorationLine::GRAMMAR_ERROR, [192; 3])] {
+        if lines.contains(error) {
+            let marks = Some(AbsoluteColor::srgb_legacy(color[0], color[1], color[2], 1.0));
+            out.push(Line { style: DecorationStyle::Wavy, top: 1.0, thickness: 1.0, outward: 1.0, skips: false, marks });
+        }
     }
     out
 }

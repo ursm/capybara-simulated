@@ -131,7 +131,9 @@ RSpec.describe 'CSS Typed OM values' do
       expect_answers(
         'CSSStyleValue.parse("background-position-x", "10%")' => 'Style 10%',
         'CSSStyleValue.parse("text-emphasis-style", "dot")'   => 'Style dot',
-        'CSSStyleValue.parse("zoom", "2")'                    => 'Style 2'
+        'CSSStyleValue.parse("zoom", "2")'                    => 'Style 2',
+
+        'CSSStyleValue.parse("background-clip", "border-area text")' => 'Style border-area text'
       )
     end
 
