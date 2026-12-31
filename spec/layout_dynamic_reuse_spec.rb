@@ -738,6 +738,18 @@ RSpec.describe 'layout reuse across dynamic style state', engine_global: true do
       expect(s.evaluate_script(read)).to eq(30)
     end
 
+    # Whether an out-of-flow box is on a `::first-line`, which its paint asks, is said by the lines it is written in, before it is
+    # measured: a kept measure put back over it leaves that.
+    it 'puts a measure back over an out-of-flow box as the lines round it left it' do
+      body = '<div id="a"><div style="position: fixed; writing-mode: vertical-rl"><div>q</div></div>x</div>'
+      s = walk_session_for(body, css: '#a::first-line { text-transform: uppercase }')
+      heights = (1..4).map {|i|
+        s.execute_script("document.body.style.paddingTop = '#{i}px'")
+        s.evaluate_script("[...document.querySelectorAll('div')].map((e) => e.getBoundingClientRect().height)")
+      }
+      expect(heights.uniq.size).to eq(1)
+    end
+
     # A dynamic-state rule's flip that is seen dirties every box the rule can reach, and that is what a kept subtree's
     # stamp follows: the hovered item's submenu opens and the item after it moves down, its link turns bold and wider,
     # and all of it closes again — each read where a page laid out afresh in that state reads it.

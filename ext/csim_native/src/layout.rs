@@ -1930,6 +1930,12 @@ impl Box {
     fn of(n: &Input) -> Box {
         Box { clip: n.clip, contained: n.contained, ..Box::at(n.nid, [0.0; 4]) }
     }
+    // This box laid out as `laid` was, by a layout of it that stands for another: what the box it is in says of it — where it
+    // is, on which line, and whether it shows there — it says still.
+    fn laid_out_as(&self, laid: Box) -> Box {
+        let Box { x, y, used_margins, suppressed, line, on_first_line, .. } = *self;
+        Box { x, y, used_margins, suppressed, line, on_first_line, ..laid }
+    }
     // An orthogonal flow root's box, laid out in its own frame, as its parent has it: the other way round.
     fn turn(&mut self) {
         (self.w, self.h) = (self.h, self.w);
@@ -7703,8 +7709,7 @@ fn contents_moved(i: usize) {
 fn answered(i: usize, asked: Asked, record: &Input, contents: bool, boxes: &mut [Box]) -> Option<(MInfo, bool)> {
     with_answers(|a| {
         let (answer, stands) = a.find(i, asked, record).filter(|&(_, stands)| stands || !contents)?;
-        let Box { x, y, used_margins, .. } = boxes[i];
-        boxes[i] = Box { x, y, used_margins, ..answer.laid };
+        boxes[i] = boxes[i].laid_out_as(answer.laid);
         INDEF_PCT_H_READS.with(|n| n.set(n.get() + answer.indef));
         Some((answer.info, stands))
     })
@@ -8218,10 +8223,9 @@ fn measure_chunk(
         })?;
         k.used.set(cache.pass);
         fc.items.extend_from_slice(&k.left);
-        let (x, y) = (boxes[i].x, boxes[i].y);
-        boxes[i..i + root.n].copy_from_slice(&k.boxes);
-        boxes[i].x = x;
-        boxes[i].y = y;
+        let (own, inside) = k.boxes.split_first()?;
+        boxes[i] = boxes[i].laid_out_as(*own);
+        boxes[i + 1..i + root.n].copy_from_slice(inside);
         for (off, kept_in) in k.inputs.iter().enumerate() {
             let c = &inputs[i + 1 + off];
             let now = c.get();
