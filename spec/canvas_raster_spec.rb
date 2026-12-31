@@ -202,4 +202,24 @@ RSpec.describe 'canvas rasterizer' do
     JS
     expect(got).to eq([true, true])
   end
+
+  # The `clear` operator clears where the shape is, whatever its paint: a transparent one, `globalAlpha` at 0 and an image
+  # with nothing in it too (Chrome 159 and Firefox 162, 2027-01-01).
+  it 'clears under a transparent shape of the clear operator' do
+    s = simulated_session(app)
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      ['transparent', 'red', null].map((fill) => {
+        const canvas = () => Object.assign(document.createElement('canvas'), {width: 20, height: 10});
+        const g = canvas().getContext('2d');
+        g.fillStyle = 'lime';
+        g.fillRect(0, 0, 20, 10);
+        g.globalCompositeOperation = 'clear';
+        if (fill === 'red') g.globalAlpha = 0;
+        if (fill) { g.fillStyle = fill; g.fillRect(0, 0, 5, 10); } else g.drawImage(canvas(), -15, 0);
+        return [2, 8].map((x) => g.getImageData(x, 2, 1, 1).data[3]);
+      })
+    JS
+    expect(got).to eq([[0, 255]] * 3)
+  end
 end

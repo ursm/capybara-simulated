@@ -93,6 +93,10 @@ impl Op {
     pub(crate) fn whole_canvas(self) -> bool {
         matches!(self, Op::SourceIn | Op::SourceOut | Op::DestinationIn | Op::DestinationAtop | Op::Copy)
     }
+    // …and one a transparent source clears under: those, and `clear` itself.
+    fn cleared_by_transparent(self) -> bool {
+        self.whole_canvas() || matches!(self, Op::Clear)
+    }
 }
 
 // What the non-separable blend modes are made of (Compositing 1 §10.2): a colour's luminosity and saturation, and the colour
@@ -1021,7 +1025,11 @@ impl Draw<'_> {
 
     // Paint `shape` with `paint` into `buf`: its shadow first, then the shape itself, under the operator.
     fn run(&self, buf: &mut [u8], shape: &Shape<'_>, paint: &Paint<'_>, shadow: Option<&Shadow>) -> Result<(), Oom> {
-        if let Paint::Clear = paint {
+        if let Some(shadow) = shadow.filter(|_| !matches!(paint, Paint::Clear)) {
+            self.cast(buf, shape, paint, shadow)?;
+        }
+        // (…cleared where the shape is, whatever colour a paint of the `clear` operator is there)
+        if matches!(paint, Paint::Clear) || matches!(self.op, Op::Clear) {
             shape.cover(self.cw, self.ch, (0.0, 0.0), &mut |px, py, cov| {
                 let idx = py * self.cw + px;
                 let cov = cov * self.inside(idx);
@@ -1033,9 +1041,6 @@ impl Draw<'_> {
                 }
             })?;
             return Ok(());
-        }
-        if let Some(shadow) = shadow {
-            self.cast(buf, shape, paint, shadow)?;
         }
         let whole = self.op.whole_canvas();
         let paint_px = |buf: &mut [u8], idx: usize, px: usize, py: usize, cov: f64| {
@@ -1718,8 +1723,8 @@ impl Target {
         Some(match kind as i32 {
             0 if p.len() >= 4 => {
                 let col = in_space(self.own, Rgb { r: p[0], g: p[1], b: p[2] });
-                // (…a transparent one paints nothing, but under a whole-canvas operator, where it clears)
-                if clamp01(p[3] * self.alpha) <= 0.0 && !self.op.whole_canvas() {
+                // (…a transparent one paints nothing, but under an operator where it clears)
+                if clamp01(p[3] * self.alpha) <= 0.0 && !self.op.cleared_by_transparent() {
                     return None;
                 }
                 Paint::Solid { col, a: p[3] }
