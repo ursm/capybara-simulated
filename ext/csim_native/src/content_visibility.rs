@@ -259,8 +259,10 @@ impl ContentVisibility {
     // The size `id`, of `style`, remembers of its contents, `[width, height]`, in the axes it does.
     fn remembered(&self, id: NodeId, style: &ComputedValues) -> [Option<f64>; 2] {
         let zoom = f64::from(style.effective_zoom.value());
-        let size = self.known.borrow().get(id).map_or([None; 2], |known| known.size);
-        turned(style, size).map(|size| size.map(|size| size * zoom))
+        let [inline, block] = self.known.borrow().get(id).map_or([None; 2], |known| known.size);
+        // (…as `style` has it, which is not known yet amid container queries being settled)
+        let remembers = remembers(style);
+        turned(style, [inline.filter(|_| remembers[0]), block.filter(|_| remembers[1])]).map(|size| size.map(|size| size * zoom))
     }
 }
 // `[inline, block]` of a box of `style` as `[width, height]`, and the other way round.
