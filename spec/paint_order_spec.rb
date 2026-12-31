@@ -11,11 +11,11 @@ require_relative 'support/session_teardown'
 # 25px down from the shape's top-left corner unless it says otherwise). A "was" names what the placement-order
 # ranking said, which knew no phases and no stacking context but a positioned box's.
 RSpec.describe 'paint order' do
-  def hit(body, x: 50, y: 25)
+  def hit(body, x: 50, y: 25) = page(body).evaluate_script("(e => e && (e.id || e.tagName))(document.elementFromPoint(#{x}, #{y}))")
+
+  def page(body)
     html = %(<!DOCTYPE html><html><head><style>body{margin:0} div,span{box-sizing:border-box}</style></head><body>#{body}</body></html>)
-    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] })
-    s.visit '/'
-    s.evaluate_script("(e => e && (e.id || e.tagName))(document.elementFromPoint(#{x}, #{y}))")
+    simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] }).tap {|s| s.visit '/' }
   end
 
   def with_negative_child(style, before: '')
@@ -194,6 +194,20 @@ RSpec.describe 'paint order' do
     end
     expect(hit("<div id='text' style='font:20px/20px monospace'>#{line}</div><div id='after' style='margin-top:-15px;height:20px'></div>", x: 60, y: 10)).to eq('text')
     expect(hit("<div id='text' style='font:20px/20px monospace'>text</div><div id='after' style='margin-top:-15px;height:20px'></div>", x: 60, y: 10)).to eq('after')
+  end
+
+  it 'lists a block under what is in it, its text over that or not, and has the shapes of an svg over a text before it' do
+    block = "<div id='p' style='width:300px;font:20px/20px monospace'>tttttttttt<div id='c' style='margin-top:-20px;height:40px'></div></div>"
+    expect(hit(block, x: 5, y: 10)).to eq('p')
+    expect(page(block).evaluate_script('document.elementsFromPoint(5, 10).map((e) => e.id).filter(Boolean)')).to eq(%w[c p])
+    svg = "<svg id='s' style='display:block;margin-top:-20px' width='60' height='40'>%s</svg>"
+    text = "<div id='p' style='font:20px/20px monospace'>tttttttttt</div>"
+    expect(hit(text + format(svg, "<rect id='r' width='60' height='40'/>"), x: 5, y: 10)).to eq('r')
+    expect(hit(text + format(svg, ''), x: 5, y: 10)).to eq('p')
+  end
+
+  it 'keeps the option of a drop-down behind its face' do
+    expect(hit('<select id="face" multiple size="1" style="font:20px/20px monospace"><option id="option">one two three</option></select>', x: 25, y: 12)).to eq('face')
   end
 
   # (…a part of a table right in an inline box no block: its anonymous table is an inline-level one)

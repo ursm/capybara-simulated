@@ -165,7 +165,7 @@ RSpec.describe 'a line exactly as wide as its box' do
     JS
   end
 
-  # (…wherever it is: a unit is a binary fraction of a pixel in both)
+  # (…wherever it is, and found from its corner on)
   it 'leaves a box of whole pixels as wide as it is declared' do
     session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><div id=b style="position: absolute; height: 9px"></div>']] })
     session.visit '/'
@@ -173,7 +173,8 @@ RSpec.describe 'a line exactly as wide as its box' do
       Array.from({length: 399}, (_, i) => i + 1).filter((width) => {
         b.style.left = `${(width * 0.37).toFixed(2)}px`;
         b.style.width = `${width}px`;
-        return b.getBoundingClientRect().width !== width || b.getClientRects()[0].width !== width;
+        const box = b.getBoundingClientRect();
+        return box.width !== width || b.getClientRects()[0].width !== width || document.elementFromPoint(box.x, box.y) !== b;
       })
     JS
   end

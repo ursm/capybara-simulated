@@ -2562,17 +2562,26 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "imagePosition", image_position);
 }
 
-// A rectangle `[x, y, w, h]` as a script reads it: its edges in units of 2⁻³⁰ px, what is past that being the rounding of the
-// sums they came by. Chrome and Firefox lay out in units (1/64 px, 1/60 px), in which two boxes that end at one edge have the
-// same number there, whatever each was summed from: the last item of a `space-between` line and its container both end at
-// 48.1 — and so by the sum a script has a far edge as, `x` + `width`, which in binary units is exact: a box 29px wide is that
-// at 10.73 too.
+// The parts of a pixel a script reads the edges of a box in.
+pub(crate) const READ_PARTS: f64 = 1e9;
+// A rectangle `[x, y, w, h]` as a script reads it: its edges to the billionth of a pixel, what is past that being the rounding
+// of the sums they came by. Chrome and Firefox lay out in units (1/64 px, 1/60 px), in which two boxes that end at one edge have
+// the same number there, whatever each was summed from: the last item of a `space-between` line and its container both end at
+// 48.1 — and so by the sum a script has a far edge as, `x` + `width`, but where that would take a box of whole pixels from its
+// width: one 29px wide is that at 10.73 too.
 pub(crate) fn as_read([x, y, w, h]: [f64; 4]) -> [f64; 4] {
     fn rounded(v: f64) -> f64 {
-        const PARTS: f64 = (1u64 << 30) as f64;
-        (v * PARTS).round() / PARTS
+        let parts = v * READ_PARTS;
+        if parts.is_finite() { parts.round() / READ_PARTS } else { v }
     }
-    let side = |at: f64, size: f64| rounded(at + size) - rounded(at);
+    let side = |at: f64, size: f64| {
+        let (start, end, size) = (rounded(at), rounded(at + size), rounded(size));
+        let exact = end - start;
+        if size.fract() == 0.0 {
+            return size;
+        }
+        [size, exact, exact.next_up(), exact.next_down()].into_iter().find(|size| start + size == end).unwrap_or(size)
+    };
     [rounded(x), rounded(y), side(x, w), side(y, h)]
 }
 // __dom.renderedBox(nid, out) -> whether the element `nid` is rendered and has a box: that as the page measures it

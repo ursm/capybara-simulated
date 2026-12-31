@@ -53,6 +53,8 @@ pub(crate) const STACKING_ANIMATED: [&str; 8] = ["transform", "translate", "rota
 pub(crate) enum Layer {
     Box(NodeId),
     Content(NodeId),
+    // …the texts right in a block, where one is hit (`shows_text_at`).
+    Text(NodeId),
     Outline(NodeId),
     Collapsed(NodeId),
     BlockRun(NodeId),
@@ -62,7 +64,7 @@ impl Layer {
     // The element it is of, whose box it is, owns it or originates it.
     pub(crate) fn node(self) -> NodeId {
         match self {
-            Layer::Box(id) | Layer::Content(id) | Layer::Outline(id) | Layer::Collapsed(id) | Layer::BlockRun(id) | Layer::Backdrop(id) => id,
+            Layer::Box(id) | Layer::Content(id) | Layer::Text(id) | Layer::Outline(id) | Layer::Collapsed(id) | Layer::BlockRun(id) | Layer::Backdrop(id) => id,
         }
     }
 }
@@ -606,7 +608,7 @@ impl<'a> Painting<'a> {
     fn key(&mut self, layer: Layer) -> Key {
         let (id, phase) = match layer {
             Layer::Box(id) => (id, None),
-            Layer::Content(id) => (id, Some(PAINT_INLINE)),
+            Layer::Content(id) | Layer::Text(id) => (id, Some(PAINT_INLINE)),
             Layer::Outline(id) => (id, Some(PAINT_OUTLINE)),
             Layer::Collapsed(id) => (id, Some(PAINT_COLLAPSED)),
             Layer::BlockRun(id) => (id, Some(PAINT_BLOCK)),
@@ -777,6 +779,9 @@ impl<'a> Painting<'a> {
         self.seen_at(Some([x, y]));
         let [w, h] = self.arena.viewport;
         let in_viewport = x >= 0.0 && y >= 0.0 && x <= w && y <= h;
+        // (…an edge of a box as a script reads it on the side of the box it is: its near edges in it, its far ones out)
+        let drawn_at = [x, y];
+        let [x, y] = drawn_at.map(|v| v + 1.0 / crate::geometry::READ_PARTS);
         // (…the root alone while a view transition has the page's rendering suppressed: CSS View Transitions 1 §6.3, Chrome —
         // but under a modal dialog, which makes the root inert, the dialog as ever: Chrome and Firefox)
         if self.arena.rendering_suppressed(self.arena.cur) && !self.arena.is_inert(root) {
@@ -801,7 +806,8 @@ impl<'a> Painting<'a> {
                 }
                 let layer = match self.arena.block_runs.get(&id) {
                     Some(runs) if pieces_at(self.arena, id, x, y).all(|piece| runs.contains(&piece)) => Layer::BlockRun(id),
-                    _ if self.paints_replaced(id) || self.shows_text_at(id, x, y) => Layer::Content(id),
+                    _ if self.paints_replaced(id) || self.shows_shape_at(id, x, y) => Layer::Content(id),
+                    _ if self.shows_text_at(id, x, y) => Layer::Text(id),
                     _ => Layer::Box(id),
                 };
                 let key = self.key(layer);
@@ -816,7 +822,9 @@ impl<'a> Painting<'a> {
                 self.offer(&mut found, Layer::Backdrop(e), key, all);
             }
         }
-        merge_sort(&mut found, &|a: &(Layer, Key), b: &(Layer, Key)| self.above(a.0, a.1, b.0, b.1));
+        // (…all of them listed with a block under what is in it, though its text is over that: Chrome and Firefox)
+        let holds = |a: Layer, b: Layer| !topmost && matches!(a, Layer::Text(_)) && self.is_ancestor(a.node(), b.node());
+        merge_sort(&mut found, &|a: &(Layer, Key), b: &(Layer, Key)| holds(b.0, a.0) || !holds(a.0, b.0) && self.above(a.0, a.1, b.0, b.1));
         let mut out: Vec<NodeId> = Vec::new();
         for (layer, _) in found {
             let id = layer.node();
@@ -832,7 +840,7 @@ impl<'a> Painting<'a> {
         while i < out.len() {
             let svg = out[i];
             if self.arena.get(svg).is_some_and(|n| crate::svg_geometry::is_svg(n) && &*n.local_name == "svg") {
-                let shapes = crate::svg_geometry::hit(self.arena, svg, x, y);
+                let shapes = crate::svg_geometry::hit(self.arena, svg, drawn_at[0], drawn_at[1]);
                 if self.arena.foreign_laid {
                     out.retain(|&id| self.foreign_object_in(svg, id).is_none_or(|object| shapes.contains(&object)));
                     i = out.iter().position(|&id| id == svg).unwrap_or(0);
@@ -863,12 +871,18 @@ impl<'a> Painting<'a> {
         }
         out
     }
+    // Whether `id` is an `<svg>` that draws a shape at the viewport point: with the lines, as all replaced content is.
+    fn shows_shape_at(&self, id: NodeId, x: f64, y: f64) -> bool {
+        self.arena.get(id).is_some_and(crate::svg_geometry::is_viewport) && !crate::svg_geometry::hit(self.arena, id, x, y).is_empty()
+    }
     // Whether a text right in `id`, no inline box, is drawn at the viewport point: over the block backgrounds and the floats, as
-    // all inline content is, whatever box comes after it (Chrome and Firefox).
+    // all inline content is, whatever box comes after it (Chrome and Firefox) — but in a replaced box, a drop-down's option, which
+    // is behind what that draws.
     fn shows_text_at(&self, id: NodeId, x: f64, y: f64) -> bool {
         let Some(node) = self.arena.get(id).filter(|_| !self.style(id).is_some_and(|s| self.paints_box_inline(id, &s))) else { return false };
         let mut texts = crate::geometry::flat_children(self.arena, node).iter().copied().filter(|&c| self.arena.get(c).is_some_and(|c| c.kind == NodeKind::Text)).peekable();
         texts.peek().is_some() && self.arena.with_text(self.prior, |g| texts.any(|text| self.arena.shows_at(g, text, x, y))).unwrap_or(false)
+            && !std::iter::successors(render_parent(self.arena, id), |&at| render_parent(self.arena, at)).any(|at| self.paints_replaced(at))
     }
     // The places in `preorder` of box `id` and what is under it.
     fn subtree(&self, id: NodeId) -> Option<std::ops::Range<usize>> {
