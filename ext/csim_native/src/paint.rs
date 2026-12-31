@@ -1275,6 +1275,7 @@ impl Painter<'_> {
                     self.paint_backdrop(el);
                     continue;
                 }
+                Layer::BlockRun(_) => continue,
                 Layer::Content(el) => el,
             };
             let Some(c) = page.contents.get(&el) else { continue };

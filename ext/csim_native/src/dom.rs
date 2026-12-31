@@ -1715,6 +1715,8 @@ pub(crate) struct RealmState {
     pub(crate) unhung: rustc_hash::FxHashMap<NodeId, [f64; 4]>,
     // …and how many of the fragments of each inline box, its first ones, are on a first line a `::first-line` styles.
     pub(crate) on_first_line: rustc_hash::FxHashMap<NodeId, usize>,
+    // …and those of each inline box broken around blocks that are around a run of them (`layout::BLOCK_RUN`).
+    pub(crate) block_runs: rustc_hash::FxHashMap<NodeId, Vec<[f64; 4]>>,
     // …and the gaps between the columns of each multi-column container, on the page: where its `column-rule` is painted — and
     // the boxes in them with the columns one after the other in one (`layout::LaidColumns`). Empty on a page with none.
     pub(crate) column_gaps: rustc_hash::FxHashMap<NodeId, Vec<[f64; 4]>>,
@@ -2246,6 +2248,7 @@ impl RealmArena {
         self.state.tall_glyphs.clear();
         self.state.unhung.clear();
         self.state.on_first_line.clear();
+        self.state.block_runs.clear();
         self.state.stitched.clear();
         self.state.content_visibility.keep_left_out(std::iter::empty());
         self.boxes_moved();

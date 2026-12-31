@@ -588,7 +588,11 @@ pub(crate) fn store_layout(arena: &mut RealmArena, laid: &crate::layout::Laid, i
             hung.push(at as usize);
         }
         if let Some(id) = inline_nids.get(at as usize).and_then(|&v| nid(v)).filter(|_| first != 0.0) {
-            *arena.on_first_line.entry(id).or_insert(0) += 1;
+            if first == crate::layout::BLOCK_RUN {
+                arena.block_runs.entry(id).or_default().push([x, y, w, h]);
+            } else {
+                *arena.on_first_line.entry(id).or_insert(0) += 1;
+            }
         }
     }
     // (…and what one with white space that hangs reaches without that: `RealmState::unhung`)

@@ -607,6 +607,13 @@ RSpec.describe 'painted boxes' do
     })
   end
 
+  it 'draws a float over the block a link beside it is broken around, and the lines of the link over both' do
+    session = visit(<<~HTML, css: 'a { background: lime; color: transparent; font: 20px/20px Ahem } i { float: left; width: 100px; height: 60px; background: red }')
+      <i></i><a href="#">X<div style="height:30px;margin-top:-10px;background:blue"></div></a>
+    HTML
+    expect_pixels(shot(session), {[50, 30] => red, [110, 15] => lime, [150, 15] => blue, [110, 30] => blue})
+  end
+
   # `background-clip: border-area` (CSS Backgrounds 4 §2.4): what the borders cover, whatever their colour — a dash's gap and
   # the middle of a double one none of it — and the text besides, where it says both.
   it 'clips a background to the borders, and to the borders and the text' do

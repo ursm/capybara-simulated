@@ -47,7 +47,7 @@ const PAINT_PLANE: f64 = 0.05;
 pub(crate) const STACKING_ANIMATED: [&str; 8] = ["transform", "translate", "rotate", "scale", "opacity", "filter", "backdrop-filter", "clip-path"];
 
 // What paints as one in the painting order: an element's box, the content it owns, its outline, the borders the cells of a
-// table share, or — of an element in the top layer — its `::backdrop`, a box no other box is inside, which no DOM API
+// table share, the anonymous block around the blocks an inline box is broken around (which draws nothing, and takes hits), or — of an element in the top layer — its `::backdrop`, a box no other box is inside, which no DOM API
 // answers for and the walk lays no box out for.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Layer {
@@ -55,13 +55,14 @@ pub(crate) enum Layer {
     Content(NodeId),
     Outline(NodeId),
     Collapsed(NodeId),
+    BlockRun(NodeId),
     Backdrop(NodeId),
 }
 impl Layer {
     // The element it is of, whose box it is, owns it or originates it.
     pub(crate) fn node(self) -> NodeId {
         match self {
-            Layer::Box(id) | Layer::Content(id) | Layer::Outline(id) | Layer::Collapsed(id) | Layer::Backdrop(id) => id,
+            Layer::Box(id) | Layer::Content(id) | Layer::Outline(id) | Layer::Collapsed(id) | Layer::BlockRun(id) | Layer::Backdrop(id) => id,
         }
     }
 }
@@ -593,13 +594,14 @@ impl<'a> Painting<'a> {
     }
     // Where a LAYER sits in the painting order: a box; the content it owns, which paints in the inline phase of
     // whatever the box paints inside — its own context or unit if it is one — just after the box itself; its outline, over
-    // that; a table's collapsed borders, over its cells; or a backdrop, just under its element in the top layer.
+    // that; a table's collapsed borders, over its cells; the blocks an inline box is broken around, among the others; or a backdrop, just under its element in the top layer.
     fn key(&mut self, layer: Layer) -> Key {
         let (id, phase) = match layer {
             Layer::Box(id) => (id, None),
             Layer::Content(id) => (id, Some(PAINT_INLINE)),
             Layer::Outline(id) => (id, Some(PAINT_OUTLINE)),
             Layer::Collapsed(id) => (id, Some(PAINT_COLLAPSED)),
+            Layer::BlockRun(id) => (id, Some(PAINT_BLOCK)),
             Layer::Backdrop(id) => return self.arena.top_layer_place(id).map_or(NO_LEVEL, |i| self.level(NO_LEVEL, [PAINT_TOP_LAYER, (2 * i) as f64])),
         };
         let Some(s) = self.style(id) else { return NO_LEVEL };
@@ -616,9 +618,7 @@ impl<'a> Painting<'a> {
     }
 
     // Of two layers, which paints ABOVE: their keys decide, except between a box and what is inside it
-    // (`descendant_above`). Not transitive in every shape — a block inside an inline under a float is above the inline,
-    // the inline above the float and the float above the block — so a sort by it is exact only where no such cycle
-    // overlaps.
+    // (`descendant_above`).
     fn above(&self, cand: Layer, kc: Key, best: Layer, kb: Key) -> bool {
         let parting = self.parting(kc, kb);
         // (…two parts of one 3D rendering context by their places there, one inside the other or not)
@@ -640,7 +640,7 @@ impl<'a> Painting<'a> {
     }
     // An element's own box never covers what is inside it, except content pushed behind it with a negative `z-index`,
     // the box being a block that is the context or unit the content belongs to — its background paints first — and a
-    // FLOAT inside a non-atomic inline, whose fragments paint over the floats.
+    // FLOAT or a block inside a non-atomic inline, whose fragments paint over the block-level backgrounds and the floats.
     // (`parting`: where its key and the content's part)
     fn descendant_above(&self, anc: NodeId, parting: [Option<[f64; 2]>; 2]) -> bool {
         let [a, d] = parting.map(|place| place.map(|[phase, _]| phase));
@@ -648,12 +648,12 @@ impl<'a> Painting<'a> {
         let d = d.filter(|&d| a != Some(d));
         let inline_box = self.style(anc).is_some_and(|s| self.paints_box_inline(anc, &s));
         if a.is_none() {
-            return !(inline_box && d.is_some_and(|d| d < 0.0 || d == PAINT_FLOAT));
+            return !(inline_box && d.is_some_and(|d| d <= PAINT_FLOAT));
         }
         if d.is_some_and(|d| d < 0.0) {
             return false;
         }
-        !(d == Some(PAINT_FLOAT) && a == Some(PAINT_INLINE) && inline_box)
+        !(d.is_some_and(|d| d <= PAINT_FLOAT) && a == Some(PAINT_INLINE) && inline_box)
     }
     // Whether the box `around`, broken over columns, is drawn at the point in a later column than what `id`, a box in it, has
     // there: over it, as each column is after the one before (Chrome and Firefox).
@@ -791,7 +791,11 @@ impl<'a> Painting<'a> {
                 if self.tree.skipped[k] || Some(of) != transition && shown_in_it(k) || !self.hits(id, x, y, &mut clipped) {
                     continue;
                 }
-                let layer = if self.paints_replaced(id) { Layer::Content(id) } else { Layer::Box(id) };
+                let layer = match self.arena.block_runs.get(&id) {
+                    Some(runs) if pieces_at(self.arena, id, x, y).all(|piece| runs.contains(&piece)) => Layer::BlockRun(id),
+                    _ if self.paints_replaced(id) => Layer::Content(id),
+                    _ => Layer::Box(id),
+                };
                 let key = self.key(layer);
                 self.offer(&mut found, layer, key, all);
             }

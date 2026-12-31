@@ -2174,8 +2174,10 @@ impl InlineBox {
 }
 // …and what the pass answers for one: [inline index, x, y, w, h, hang, first] per fragment, in document coordinates — `hang` how
 // much of it, along its line, is preserved white space that hangs at an end of that: its right end, or below 0 its left one —
-// and `first` whether it is on a first line a `::first-line` styles.
+// and `first` 1 where it is on a first line a `::first-line` styles, and `BLOCK_RUN` where it is on no line but around the
+// blocks its box is broken around (`block_part_frags`).
 pub(crate) type FragRow = [f64; 7];
+pub(crate) const BLOCK_RUN: f64 = -1.0;
 // One TEXT PIECE a line placed, for a painter: [run, start, end, x, y, baseline, width, justify, pen, height, beside] — the
 // run's index in the pass's stream and the UTF-16 range of its text the piece draws (an EMPTY range is the HYPHEN a soft
 // hyphen shows where the line breaks at it, which is in no text — at the end of the piece the soft hyphen ends), where
@@ -13753,7 +13755,7 @@ fn block_part_frags(i: usize, n: &Input, inputs: &[Cell<Input>], children: &[Vec
             let bottom = boxes[last].y - inputs[last].get().rel_y + boxes[last].h;
             rows.extend((first_entry..first_entry + count).map(|e| {
                 let ib = inline_box(e as usize).resolved(w, pct_h);
-                [e as f64, x + ib.rel_x, top + ib.rel_y, w, bottom - top, 0.0, 0.0]
+                [e as f64, x + ib.rel_x, top + ib.rel_y, w, bottom - top, 0.0, BLOCK_RUN]
             }));
         }
         k = end + 1;

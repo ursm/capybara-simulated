@@ -163,6 +163,27 @@ RSpec.describe 'paint order' do
     HTML
   end
 
+  # …and not where that is broken around a block: the block's part of it is with the block-level backgrounds.
+  it 'paints a float over the block an inline is broken around' do
+    float = '<div id="float" style="float:left;width:100px;height:100px"></div>'
+    link  = '<a id="link" href="#"><div id="block" style="height:30px;margin:10px 0"></div><div style="height:10px;width:20px"></div>X</a>'
+    expect(hit(float + link)).to eq('float')
+    expect(hit("<p style='margin:0'><a href='#'>#{float}<b><section style='height:50px'></section></b></a>")).to eq('float')
+    expect(hit(float + link, x: 150)).to eq('block')
+    expect(hit(float + link, x: 150, y: 55)).to eq('link')
+    expect(hit(float + link.sub('<a ', '<a style="position:relative" '))).to eq('block')
+  end
+
+  # …which its own lines are over, where the two overlap (in an inline that is positioned or a stacking context too: Chrome and
+  # appendix E, where Firefox has the block over them).
+  it 'paints an inline over the block it is broken around' do
+    ['', 'position:relative', 'opacity:.9'].each do |style|
+      expect(hit(<<~HTML, x: 20, y: 15)).to eq('link'), style.inspect
+        <a id="link" style="font:20px/20px monospace;#{style}">text<div id="block" style="height:30px;margin-top:-15px"></div></a>
+      HTML
+    end
+  end
+
   it 'paints a replaced element with the lines, over a float' do
     expect(hit(<<~HTML)).to eq('c')
       <canvas id="c" style="display:block;width:100px;height:100px"></canvas><div
