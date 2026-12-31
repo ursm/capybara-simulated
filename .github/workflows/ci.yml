@@ -92,8 +92,11 @@ jobs:
   # distinct, obvious check rather than one red example buried in the functional matrix.
   # Runs SERIALLY and alone (never the flatware pool) so nothing contends with its wall
   # timing and it contends with nothing — the same reason bench/dom_scaling isn't in the
-  # default rspec run. ONE run: the op-counts are Ruby-independent, so there's nothing to gain
-  # from the matrix.
+  # default rspec run. ONE run: neither the op-counts nor the instructions depend on the Ruby, so
+  # there's nothing to gain from the matrix. GitHub's runners are virtual machines without the
+  # CPU's counters (`perf_event_open` answers ENOENT, allowed or not; 2027-01-01), so here the op-counts
+  # alone can fail and the wall time only warns: the instructions are held where a developer runs the gate.
+  # The log's `[perf] judged by` line says which it was.
   perf-gate:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -110,8 +113,7 @@ jobs:
       - uses: ./.github/actions/rust-cache
       - run: bundle exec rake compile
 
-      # A bare `rspec` (no ci-rspec retry): the counts are deterministic, so a red is a real
-      # change to lock in.
+      # A bare `rspec` (no ci-rspec retry): the counts are deterministic, so a red is a real change.
       - run: bundle exec rspec spec/perf_gate
 
   # The native extension's own unit tests (`#[cfg(test)]` across ext/csim_native/src), which no spec runs. ONE run:
