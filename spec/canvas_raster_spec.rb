@@ -223,7 +223,8 @@ RSpec.describe 'canvas rasterizer' do
     expect(got).to eq([[0, 255]] * 3)
   end
 
-  # …nor a gradient's with no stops; and one that casts a shadow clears all the clip leaves (both engines again).
+  # …nor a gradient's with no stops; and one that casts a shadow clears all the clip leaves (both engines again) — but
+  # for one of no size, by HTML's `fillRect()` and Firefox.
   it 'clears under a shape of no gradient stops, and the whole clip under one that casts a shadow' do
     s = simulated_session(app)
     s.visit '/'
@@ -237,10 +238,12 @@ RSpec.describe 'canvas rasterizer' do
         g.clip();
         g.globalCompositeOperation = 'clear';
         set(g);
+        g.fillRect(0, 0, 0, 10);
+        const before = g.getImageData(9, 2, 1, 1).data[3];
         g.fillRect(0, 0, 5, 10);
-        return [2, 12, 17].map((x) => g.getImageData(x, 2, 1, 1).data[3]);
+        return [before, ...[2, 12, 17].map((x) => g.getImageData(x, 2, 1, 1).data[3])];
       })
     JS
-    expect(got).to eq([[0, 255, 255], [0, 0, 255]])
+    expect(got).to eq([[255, 0, 255, 255], [255, 0, 0, 255]])
   end
 end

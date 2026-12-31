@@ -114,7 +114,7 @@ RSpec.describe 'execCommand in an editing host' do
       [false, 'abc', 'out', ''],
       [false, 'abc', 'out', ''],
       [false, 'abc', 'out', ''],
-      [true, 'a<b>bc</b>', 'out', 'c:DIV+1-0 c:#text+0-0 c:DIV+1-0 c:DIV+0-1 c:B+1-0'],
+      [true, 'a<b>bc</b>', 'out', 'c:#text+0-0 c:DIV+1-0 c:DIV+1-0 c:DIV+0-1 c:B+1-0'],
       [true, '<font color="#ff0000">abc</font>', 'out', 'c:DIV+1-0 c:DIV+0-1 c:FONT+1-0'],
       [true, "<a href=\"\u{FFFD}z\">abc</a> (href exact)", 'out', 'c:DIV+1-0 c:DIV+0-1 c:A+1-0 a:A+0-0@href'],
       [true, '<ol><li>a</li></ol>', 'out', 'c:DIV+1-0 c:UL+0-1 c:OL+1-0 c:DIV+0-1']

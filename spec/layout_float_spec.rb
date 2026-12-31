@@ -244,13 +244,11 @@ RSpec.describe 'floats' do
     expect(boxes[2][1]).to eq(50)    # …and what clears it does so at 50, where the float would have been
   end
 
-  # A KNOWN DIVERGENCE, the SHRINK-TO-FIT route rather than floats as such — pinned here because a float is where a page
-  # meets it. A float with an intrinsic RATIO and no intrinsic size (a `viewBox`-only `<svg>`) asks `intrinsicWidths` for
-  # a figure a replaced box does not have, and collapses to nothing: Chrome 153 gives it 400x300 in a 400px block, this
-  # engine 0x0 — where the same `<svg>` as an ordinary block child is 400x300 here too, so it is the route and not the box.
-  it 'collapses a ratio-only float (Chrome does not)' do
+  # A float with an intrinsic RATIO and no intrinsic size (a `viewBox`-only `<svg>`) has nothing to shrink to, and is as wide
+  # as the room there is, as the same `<svg>` is in the flow (Chrome 159, Firefox 162).
+  it 'gives a float of a ratio alone the room there is' do
     ratio, = floated('<svg id="s" style="float:left" viewBox="0 0 4 3"></svg>', ['#s'])
-    expect(ratio.first[2, 2]).to eq([0, 0])              # Chrome: 400 x 300
+    expect(ratio.first[2, 2]).to eq([300, 225])
   end
 
   # A float in a VERTICAL writing mode is an orthogonal flow root in a horizontal page: it shrinks to fit along ITS inline
