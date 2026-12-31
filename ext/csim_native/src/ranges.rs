@@ -683,6 +683,7 @@ fn range_rects(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     }
     let rects = crate::text_geometry::with_text(scope, cid, |arena, g| rects_of(arena, g, &parts).concat()).unwrap_or_default();
     let rects = if args.get(1).boolean_value(scope) { bounding_rect(&rects).to_vec() } else { rects };
+    let rects: Vec<_> = rects.into_iter().map(crate::geometry::as_read).collect();
     rv.set(crate::dom::f64_array(scope, &rects).into());
 }
 // …of what a range selects, by the text geometry `g`.

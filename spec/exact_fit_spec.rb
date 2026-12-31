@@ -138,4 +138,16 @@ RSpec.describe 'a line exactly as wide as its box' do
       box.style.width = `${[...box.children].reduce((sum, word) => sum + word.getBoundingClientRect().width, 0)}px`;
     JS
   end
+
+  # (…what the sums a box came by left past its last digit is no part of its place: WPT css-flexbox `*-rounding.html`)
+  it 'ends the last item of a line spread to its box where that ends' do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><div id=f style='display: flex; flex-wrap: wrap; width: 10px; align-content: space-between'>#{'<div style="width: 10px; height: 5px"></div>' * 8}</div>"]] })
+    session.visit '/'
+    expect(session.evaluate_script(<<~JS)).to eq([])
+      Array.from({length: 10}, (_, i) => `${40 + i / 10}px`).filter((height) => {
+        f.style.height = height;
+        return f.lastChild.getBoundingClientRect().bottom !== f.getBoundingClientRect().bottom;
+      })
+    JS
+  end
 end

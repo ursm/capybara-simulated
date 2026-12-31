@@ -2559,6 +2559,14 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "imagePosition", image_position);
 }
 
+// A coordinate or a size as a script reads it: to the billionth of a pixel, what is past that being the rounding of the sums it
+// came by. Chrome and Firefox lay out in units (1/64 px, 1/60 px), in which two boxes that end at one edge have the same
+// number there, whatever each was summed from: the last item of a `space-between` line and its container both end at 48.1.
+pub(crate) fn as_read(v: f64) -> f64 {
+    const PARTS: f64 = 1e9;
+    let parts = v * PARTS;
+    if parts.is_finite() { parts.round() / PARTS } else { v }
+}
 // __dom.renderedBox(nid, out) -> whether the element `nid` is rendered and has a box: that as the page measures it
 // (`rendered_box`), written to the Float64Array `out` — the whole of a page's read of it, its document styled, and laid out
 // where it is rendered, in the one call.
@@ -2570,7 +2578,7 @@ fn rendered_box_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
             && crate::walk_ops::lay_out_for(scope, cid, id).is_ok()
     });
     if laid {
-        answer_into(scope, &args, rv, rendered_box);
+        answer_into(scope, &args, rv, |arena, id| rendered_box(arena, id).map(|rect| rect.map(as_read)));
     } else {
         rv.set_bool(false);
     }
@@ -2814,7 +2822,7 @@ fn client_rects_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let cid = crate::dom::realm_id(scope);
     let flat: Vec<f64> = crate::dom::nid_arg(scope, &args, 0)
         .and_then(|id| of_element(scope, cid, id, client_rects))
-        .map(|rects| rects.into_iter().flatten().collect())
+        .map(|rects| rects.into_iter().flatten().map(as_read).collect())
         .unwrap_or_default();
     rv.set(crate::dom::f64_array(scope, &flat).into());
 }
