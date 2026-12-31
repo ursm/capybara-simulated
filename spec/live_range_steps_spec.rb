@@ -107,6 +107,21 @@ RSpec.describe 'live range steps' do
     expect(got).to eq([1, 'ab', true])
   end
 
+  # DOM: "If node is empty, then remove node and continue", so nothing takes a boundary beside it into the text before.
+  it 'leaves a range beside an empty text node normalize() removes in the parent' do
+    got = run(<<~JS)
+      const normalized = (...texts) => {
+        const div = document.createElement('div'); div.append(...texts);
+        const kept = div.firstChild, empty = div.childNodes[1];
+        const r = document.createRange(); r.setStartBefore(empty); r.setEnd(empty, 0);
+        div.normalize();
+        return [r.startContainer, r.endContainer].map((n) => n === div ? 'div' : n === kept ? n.data : 'other').concat(r.startOffset, r.endOffset);
+      };
+      return [normalized('a', ''), normalized('a', '', 'b')];
+    JS
+    expect(got).to eq([['div', 'div', 1, 1], ['ab', 'ab', 1, 1]])
+  end
+
   it 'normalizes the text nodes after one in turn, telling an observer of each' do
     s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><p id=p></p>']] })
     s.visit '/'
