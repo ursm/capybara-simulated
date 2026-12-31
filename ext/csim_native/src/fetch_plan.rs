@@ -616,13 +616,13 @@ impl FetchPlan {
         }
         Ok(st.timed)
     }
-    // #timing(headers, redirected, responded) -> what the entry of the fetch is told of its chain of hops, ended in the
+    // #timing(headers, redirected, responded, interim) -> what the entry of the fetch is told of its chain of hops, ended in the
     // response whose headers are `headers` (resource_timing.rs `Chain`): [whether its client may time it, whether it
     // left its client's origin, whether it was redirected, how long its redirects took its servers and how long its
-    // last response's headers did after them, in milliseconds].
-    fn timing(&self, headers: Value, redirected: f64, responded: f64) -> Result<(bool, bool, bool, f64, f64), Error> {
+    // last response's headers did after them, in milliseconds, and the first interim response ahead of it, nil for none].
+    fn timing(&self, headers: Value, redirected: f64, responded: f64, interim: Option<f64>) -> Result<(bool, bool, bool, f64, f64, Option<f64>), Error> {
         let timed = self.time_hop(headers)?;
-        Ok((timed, self.st.borrow().tainted, self.redirected(), redirected, responded))
+        Ok((timed, self.st.borrow().tainted, self.redirected(), redirected, responded, interim))
     }
 
     // Fetch "HTTP-redirect fetch" (fetch_chain.rs `follow`), the request judged as this fetch's mode has it.
@@ -648,7 +648,7 @@ pub(crate) fn define(native: RModule, ruby: &Ruby) -> Result<(), Error> {
     class.define_method("preflight_answer", method!(FetchPlan::preflight_answer, 2))?;
     class.define_method("response", method!(FetchPlan::response, 3))?;
     class.define_method("time_hop", method!(FetchPlan::time_hop, 1))?;
-    class.define_method("timing", method!(FetchPlan::timing, 3))?;
+    class.define_method("timing", method!(FetchPlan::timing, 4))?;
     // Native.client_origin(client_url, client_origin, top_url) -> the origin a request of that client is made as, as a
     // plan judges it (`request_client`); nil for none.
     native.define_module_function("client_origin", function!(|url: Option<String>, origin: Option<String>, top: Option<String>| request_client(url, origin, top).1, 3))?;

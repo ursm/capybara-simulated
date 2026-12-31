@@ -386,7 +386,14 @@ module WptRunner
     if block_given?
       yield responded + streamed
     else
-      Capybara::Simulated::SleepHook.slept(responded) if responded.positive?
+      # (…its interim responses, a Rack app's to hand its server's `rack.early_hints`, each as long after the last as it was)
+      slept = 0.0
+      meta['interim'].each do |at, fields|
+        Capybara::Simulated::SleepHook.slept(at - slept) if at > slept
+        slept = at
+        env['rack.early_hints']&.call(fields.to_h)
+      end
+      Capybara::Simulated::SleepHook.slept(responded - slept) if responded > slept
       rbody = SlowBody.new(rbody, streamed, meta['pieces']) if streamed.positive?
     end
     [meta['status'].to_i, hdrs, rbody.is_a?(String) ? [rbody] : rbody]

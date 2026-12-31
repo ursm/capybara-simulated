@@ -1002,4 +1002,13 @@ RSpec.describe 'SVG geometry' do
     HTML
     expect(matrices).to eq([['none', 2, 0, 0], ['in_g', 4, 0, 0], ['in_none', 6, 10, 12], ['in_rect', 2, 2, 2], ['in_svg', 1, 0, 0]])
   end
+
+  # (…Chrome's figures, 2026-12-31; Firefox's own are the same at any scale too, though not their font size's whole pixels)
+  it 'measures a text of `text-rendering: geometricPrecision` the same at any scale' do
+    boxes = on_page(<<~HTML, "[...document.querySelectorAll('text')].map((t) => { const b = t.getBBox(); return [b.y, b.height]; })")
+      #{[1, 1.5, 3].map {|zoom| %(<svg style="zoom: #{zoom}"><text font-size=20 y=50 font-family=monospace text-rendering=geometricPrecision>99</text></svg>) }.join}
+      <svg style="zoom: 2"><text font-size=20 y=50 font-family=monospace>99</text></svg>
+    HTML
+    expect(boxes).to eq([[29, 27], [29, 27], [29, 27], [28.5, 27.5]])
+  end
 end

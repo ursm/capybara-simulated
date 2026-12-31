@@ -1097,17 +1097,17 @@ impl Navigation {
     fn coop_switch(&self) -> bool {
         self.0.borrow().fetch.as_ref().is_some_and(NavigationFetch::coop_switch)
     }
-    // #timing(redirected, responded): what the entry a frame's container's document files of it is told of its hops,
+    // #timing(redirected, responded, interim): what the entry a frame's container's document files of it is told of its hops,
     // whose servers took so long (resource_timing.rs `Chain`), as a subresource's plan tells it (`FetchPlan#timing`).
-    fn timing(&self, redirected: f64, responded: f64) -> (bool, bool, bool, f64, f64) {
+    fn timing(&self, redirected: f64, responded: f64, interim: Option<f64>) -> (bool, bool, bool, f64, f64, Option<f64>) {
         let chain = self.0.borrow().fetch.as_ref().map(NavigationFetch::timing).unwrap_or_default();
-        (chain.allowed, chain.crossed, self.redirected(), redirected, responded)
+        (chain.allowed, chain.crossed, self.redirected(), redirected, responded, interim)
     }
-    // #navigated(fetched, encoded, decoded, took, cached, worker, answer, began): how the navigation came to the document it makes, as the
+    // #navigated(fetched, encoded, decoded, took, interim, cached, worker, answer, began): how the navigation came to the document it makes, as the
     // document's timing reads it (navigation_timing.rs `navigated_of`) — `fetched` whether a response made it, its
-    // body's sizes on the wire and decoded, `took` how long its servers did, `cached` whether it came of a cache ("cache") or was revalidated there ("validated"), and
+    // body's sizes on the wire and decoded, `took` how long its servers did, `interim` the first interim response of the last, `cached` whether it came of a cache ("cache") or was revalidated there ("validated"), and
     // its service worker's part of it (`Fetched`: Browser's `NavigationTimes`).
-    fn navigated(ruby: &Ruby, rb_self: &Self, fetched: bool, encoded: f64, decoded: f64, took: [f64; 3], cached: Option<String>, worker: Option<(Option<f64>, f64)>, answer: Option<String>, began: Option<f64>) -> RArray {
+    fn navigated(ruby: &Ruby, rb_self: &Self, fetched: bool, encoded: f64, decoded: f64, took: [f64; 3], interim: Option<f64>, cached: Option<String>, worker: Option<(Option<f64>, f64)>, answer: Option<String>, began: Option<f64>) -> RArray {
         let m = rb_self.0.borrow();
         let kind = match m.handling {
             Some(Handling::Reload) => NavigationType::Reload,
@@ -1134,6 +1134,7 @@ impl Navigation {
             };
             let _ = out.push(answer);
             let _ = out.push(began);
+            let _ = out.push(interim);
         }
         out
     }
@@ -1164,8 +1165,8 @@ pub(crate) fn define(native: RModule, ruby: &Ruby) -> Result<(), Error> {
     class.define_method("redirected?", method!(Navigation::redirected, 0))?;
     class.define_method("referrer", method!(Navigation::referrer, 0))?;
     class.define_method("coop_switch?", method!(Navigation::coop_switch, 0))?;
-    class.define_method("timing", method!(Navigation::timing, 2))?;
-    class.define_method("navigated", method!(Navigation::navigated, 8))?;
+    class.define_method("timing", method!(Navigation::timing, 3))?;
+    class.define_method("navigated", method!(Navigation::navigated, 9))?;
     class.define_method("deferred?", method!(Navigation::deferred, 0))?;
     class.define_method("superseded?", method!(Navigation::superseded, 0))?;
     class.define_method("ongoing?", method!(Navigation::ongoing, 0))?;

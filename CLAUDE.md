@@ -826,6 +826,12 @@ Firefox 162, but for those that give a date:
   §4.4.15.2 applies the new one as "animation's current time is unresolved" (`web_animations_spec.rb`; 2026-12-31).
 - What a shared worker's script throws as it is run fires an ErrorEvent at its SharedWorkers, where HTML reports up from a dedicated
   worker alone (`shared_worker_error_spec.rb`; 2026-12-31).
+- A window shows a frame of another origin by its container's `name`, to its own origin and to others, where HTML's document-tree child
+  navigable target name property set takes only the frames of the window's origin (`cross_origin_objects_spec.rb`; 2026-12-31).
+- `scroll()`, `scrollTo()` and `scrollBy()` called on another origin's window throw the SecurityError, where Web IDL rejects the promise
+  CSSOM View has them return (`cross_origin_objects_spec.rb`; 2026-12-31).
+- The fill of an SVG line there and back has its points alone in it, for `isPointInFill()` and a hit, where SVG 2 has a point on the
+  path's edge inside (`svg_stroke_spec.rb`; 2026-12-31).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.

@@ -33,6 +33,7 @@ use crate::paint::effects::{function_step, Step};
 use crate::sprites::{AskedFor, Held};
 use crate::svg_geometry::{self as geometry, Affine, Kind, Placed, IDENTITY};
 use crate::svg_lengths::{number, number_or_percentage, Lengths};
+use crate::svg_stroke::{dash_unit, dashes};
 use crate::svg_text_layout::{text_layout, Fragment};
 
 // An `<svg>`'s content as a document in the picture's pixels, and the `<image>`s it draws, each a picture named
@@ -608,11 +609,7 @@ impl<'a> Writer<'a> {
 
     fn shape(&mut self, n: &NodeData, s: &ComputedValues, d: &str, at: At) {
         let d = escaped(d);
-        // (…dashes in units of the length its author gave the path: SVG 2 §9.6)
-        let dash_unit = match n.plain_attr("pathLength").and_then(number) {
-            Some(length) if length > 0.0 => geometry::path_length(&d) / length,
-            _ => 1.0,
-        };
+        let dash_unit = dash_unit(n, || geometry::path_length(&d));
         let mut markers = String::new();
         if matches!(&*n.local_name, "path" | "line" | "polyline" | "polygon") {
             let svg = s.get_inherited_svg();
@@ -801,7 +798,6 @@ impl<'a> Writer<'a> {
     }
     // …its stroke, and the figures of its line — a dash's in units of `dash_unit`.
     fn stroke(&mut self, s: &ComputedValues, space: Space, dash_unit: f64) -> (String, String) {
-        use style::values::generics::svg::{GenericSVGLength as Length, GenericSVGStrokeDashArray as Dashes};
         let svg = s.get_inherited_svg();
         let width = 2.0 * geometry::half_stroke(s, space.vp);
         let paint = if width > 0.0 { self.paint("stroke", &svg.stroke, opacity(&svg.stroke_opacity), s, space) } else { NO_STROKE.to_owned() };
@@ -809,15 +805,11 @@ impl<'a> Writer<'a> {
         if paint == NO_STROKE {
             return (paint, line);
         }
-        let (basis, zoom) = (geometry::diagonal(space.vp), f64::from(s.effective_zoom.value()));
         let cap = svg.clone_stroke_linecap().to_css_string();
         let _ = write!(line, r#" stroke-linecap="{cap}" stroke-linejoin="{}" stroke-miterlimit="{}""#, svg.clone_stroke_linejoin().to_css_string(), svg.stroke_miterlimit.0);
-        if let Dashes::Values(dashes) = &svg.stroke_dasharray {
-            let dashes: Vec<String> = dashes.iter().map(|d| (geometry::px(&d.0, basis, zoom) * dash_unit).to_string()).collect();
-            if !dashes.is_empty() {
-                let offset = if let Length::LengthPercentage(lp) = &svg.stroke_dashoffset { geometry::px(lp, basis, zoom) * dash_unit } else { 0.0 };
-                let _ = write!(line, r#" stroke-dasharray="{}" stroke-dashoffset="{offset}""#, dashes.join(" "));
-            }
+        if let Some((dashes, offset)) = dashes(s, space.vp, dash_unit) {
+            let dashes: Vec<String> = dashes.iter().map(f64::to_string).collect();
+            let _ = write!(line, r#" stroke-dasharray="{}" stroke-dashoffset="{offset}""#, dashes.join(" "));
         }
         (paint, line)
     }

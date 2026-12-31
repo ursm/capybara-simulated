@@ -165,6 +165,11 @@
   shown, as one of them grows — whether or not a script asks where it is; and an adjustment of scroll anchoring fires `scrollend`.
   Either, in a closed `<details>` or in another box whose contents are skipped, does as it is shown, or read by a script.
   Nothing moves it before that: its content emptied and filled again meanwhile, it is where it was.
+- **A click lands on an SVG shape's stroke where it is drawn**: its dashes and not the gaps between them, its caps and mitered corners, a
+  `non-scaling-stroke` by its width on the page; `isPointInStroke()` answers the same. A line's fill takes a click at its
+  points alone.
+- An SVG shape with a `pathLength` of 0 has no dashes, one of no size no `getBBox()` nor points along it, and the moves of a path that
+  nothing is drawn from are not in its box. A text of `text-rendering: geometricPrecision` measures the same at any zoom.
 
 ### Navigation
 
@@ -210,6 +215,10 @@
   prefix an element has given another namespace.
 - A script of `createContextualFragment()` runs as soon as it is in, holding back none beside it.
 - A JSON page is read as UTF-8 whatever its `Content-Type` says.
+- **A window of another origin has its named frames** (`popup.frameName`), and a page's own functions called on it or on its `location`
+  (`getSelection.call(popup)`, the getters `Object.getOwnPropertyDescriptor()` finds) throw a SecurityError, where some read what it
+  holds. What its `postMessage()` refuses is refused with the page's own errors, and once its frame is removed it has none of its
+  frames. An object made with a window as its prototype keeps what is written to it, which went to the window.
 
 ### Content Security Policy
 
@@ -315,6 +324,8 @@
 - Web Crypto takes the key formats `raw-secret` and `raw-public`, and the usages `encapsulateKey`, `encapsulateBits`,
   `decapsulateKey` and `decapsulateBits`.
 - `cache.addAll()` refuses two requests one response would answer by the first one's `Vary` alone.
+- **An interim response is in the timeline**: a Rack app that sends one (`rack.early_hints`, Rails' `send_early_hints`) has its
+  time as the entry's `firstInterimResponseStart` and `responseStart`.
 
 ### Images
 
