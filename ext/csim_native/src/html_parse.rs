@@ -1516,22 +1516,25 @@ impl<'s> Build<'s> {
         self.is_value(scope, id);
         id
     }
-    // HTML "create an element for the token" where it will execute script — a live document's, whose window registry
-    // defines a custom element of the token's name, or a customized built-in of its name and `is` value: its
-    // constructor run now, as the parser makes it (a page's hook,
-    // which holds the document's throw-on-dynamic-markup-insertion counter while it runs) — not where the element goes
-    // into template contents, or under a node of the null registry. The element, and whether it is custom (a constructor
-    // that failed leaves an HTMLUnknownElement); None where no constructor runs. `rest` the steps after the token's.
+    // HTML "create an element for the token" where it will execute script — a live document's, where the registry of the
+    // element's intended parent — its document's, or a scoped one — defines a custom element of the token's name, or a
+    // customized built-in of its name and `is` value: its constructor run now, as the parser makes it (a page's hook,
+    // which holds the throw-on-dynamic-markup-insertion counters while it runs). Template contents' registry and the null
+    // one define none. The element, and whether it is custom (a constructor that failed leaves an HTMLUnknownElement);
+    // None where no constructor runs. `rest` the steps after the token's.
     fn construct(&mut self, scope: &mut v8::PinScope<'s, '_>, token: &ElementToken, handle: i32, rest: &[Operand]) -> Option<(crate::dom::NodeId, bool)> {
         if !self.live.as_ref().is_some_and(|l| l.ce_defined) || token.ns != web_atoms::ns!(html) || names_null_registry(&token.attrs) {
             return None;
         }
         let (local, is) = (token.local.as_str(), is_attribute(&token.attrs));
+        if !local.contains('-') && is.is_none() {
+            return None;
+        }
         // (…a name holding a stand-in of a lone surrogate looked up exactly, as the registry keys it)
-        let exact = self.standins.in_text(local).then(|| crate::ce_reactions::name_key(&self.standins.units(local)));
-        let reactions = &crate::dom::dom(scope).arena.ce_reactions;
-        let autonomous = local.contains('-') && reactions.defines(self.cid, exact.as_deref().unwrap_or(local));
-        if !autonomous && !is.is_some_and(|is| reactions.defines_builtin(self.cid, local, is)) {
+        let exact = |name: &str| self.standins.in_text(name).then(|| crate::ce_reactions::name_key(&self.standins.units(name)));
+        let (exact_local, exact_is) = (exact(local), is.and_then(exact));
+        let (local, is) = (exact_local.as_deref().unwrap_or(local), exact_is.as_deref().or(is));
+        if !crate::dom::dom(scope).arena.ce_reactions.defined_anywhere(local, is) {
             return None;
         }
         let (parent, based) = insertion_parent(rest, handle)?;
@@ -1541,23 +1544,12 @@ impl<'s> Build<'s> {
             Some(_) => crate::dom::realm(scope, self.cid).parent_of(self.node(parent)?)?,
             None => self.node(parent)?,
         };
-        if self.in_template_contents(scope, parent) {
-            return None;
-        }
-        let registry = crate::dom::dom(scope).arena.get(parent).and_then(|n| n.link.handle().map(crate::node_handle::NodeHandle::registry));
-        if registry.is_some_and(|r| r == crate::ce_reactions::NULL || r == crate::ce_reactions::TRACKING) {
-            return None;
-        }
+        let parent = crate::dom::node_value(scope, Some(parent));
+        let definition = crate::ce_reactions::definition_under(scope, self.cid, parent, local, is)?;
         let hook = crate::dom::host_step(scope, "constructParsedElement")?;
-        let name = page_string(scope, local, &self.standins)?;
-        let doc: v8::Local<'_, v8::Value> = self.doc.map_or_else(|| v8::null(scope).into(), Into::into);
-        let is: v8::Local<'_, v8::Value> = match is.filter(|_| !autonomous) {
-            Some(is) => page_string(scope, is, &self.standins)?.into(),
-            None => v8::null(scope).into(),
-        };
         let prefix = token.prefix.as_deref().and_then(|p| page_string(scope, p, &self.standins)).map_or_else(|| v8::null(scope).into(), Into::into);
         let recv = v8::undefined(scope).into();
-        let made = hook.call(scope, recv, &[name.into(), doc, is, prefix])?;
+        let made = hook.call(scope, recv, &[definition, parent, prefix])?;
         let made = v8::Local::<v8::Array>::try_from(made).ok()?;
         let element = made.get_index(scope, 0)?;
         let custom = made.get_index(scope, 1).is_some_and(|c| c.is_true());

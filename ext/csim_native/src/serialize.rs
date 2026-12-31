@@ -629,13 +629,13 @@ fn serializable_shadows(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, 
             tag.extend(w.out);
             tag.extend("\"".encode_utf16());
         }
-        let (root_value, host_value) = (crate::dom::node_value(scope, Some(root)), crate::dom::node_value(scope, Some(host)));
-        let root_code = crate::ce_reactions::registry_for(scope, cid, root_value);
-        let host_code = crate::ce_reactions::registry_for(scope, cid, host_value);
-        let scoped = root_code.is_some_and(|c| crate::dom::dom(scope).arena.ce_reactions.is_scoped_registry(c));
+        // (HTML "shouldAppendRegistryAttribute": but where the root and its document have both none, or both a window's)
+        let document = crate::editing::document_of(scope, root).map(Into::into);
+        let codes = [Some(crate::dom::node_value(scope, Some(root))), document].map(|node| node.and_then(|node| crate::ce_reactions::registry_for(scope, cid, node)));
+        let reactions = &crate::dom::dom(scope).arena.ce_reactions;
         // (…a code below the first registry's none: unset, the tracking null, the null registry)
-        let null_root = root_code.is_none_or(|c| c < crate::ce_reactions::FIRST_REGISTRY);
-        if scoped || (null_root && host_code.is_some_and(|c| c >= crate::ce_reactions::FIRST_REGISTRY)) {
+        let none = codes.iter().all(|code| code.is_none_or(|c| c < crate::ce_reactions::FIRST_REGISTRY));
+        if !none && !codes.iter().all(|code| code.is_some_and(|c| reactions.is_window_registry(c))) {
             tag.extend(" shadowrootcustomelementregistry=\"\"".encode_utf16());
         }
         tag.push(u16::from(b'>'));

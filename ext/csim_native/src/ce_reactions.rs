@@ -155,23 +155,6 @@ pub(crate) struct Reactions {
     any_scoped: bool,
 }
 
-impl Reactions {
-    // Whether realm `realm`'s window registry defines an autonomous custom element named `name` — one the parser
-    // constructs as it makes it.
-    pub(crate) fn defines(&self, realm: i32, name: &str) -> bool {
-        let Some(&code) = self.window_registries.get(&realm) else { return false };
-        code.checked_sub(FIRST_REGISTRY)
-            .and_then(|i| self.registries.get(i as usize))
-            .and_then(Option::as_ref)
-            .is_some_and(|r| r.named.contains_key(name))
-    }
-    // …or a customized built-in extending `local_name` named `is`.
-    pub(crate) fn defines_builtin(&self, realm: i32, local_name: &str, is: &str) -> bool {
-        let Some(&code) = self.window_registries.get(&realm) else { return false };
-        self.look_up(code, local_name, Some(is)).is_some_and(|d| self.definitions.get(d as usize).and_then(Option::as_ref).is_some_and(|d| !d.autonomous))
-    }
-}
-
 const DEPTH: usize = 0;
 const DEEPEST: usize = 1;
 const BACKUP: usize = 2;
@@ -375,6 +358,11 @@ impl Reactions {
             return Some(id);
         }
         registry.builtins.get(local_name).and_then(|m| m.get(is?)).copied()
+    }
+    // Whether any registry defines an autonomous custom element named `local_name`, or a customized built-in extending it
+    // named `is`: none of them asked of an element where not.
+    pub(crate) fn defined_anywhere(&self, local_name: &str, is: Option<&str>) -> bool {
+        self.registries.iter().flatten().any(|r| r.named.contains_key(local_name) || is.is_some_and(|is| r.builtins.get(local_name).is_some_and(|m| m.contains_key(is))))
     }
     // The definition an upgrade constructs by `ctor` — the latest that pushed onto its construction stack (HTML's HTML
     // element constructor: the definition with constructor NewTarget).
@@ -1232,6 +1220,14 @@ fn definition_for(scope: &mut v8::PinScope<'_, '_>, cid: i32, value: v8::Local<'
     // (…its local name as the arena has it, with no copy — but exactly where it carries a lone surrogate)
     let is = n.is_value.as_deref().map(name_key);
     d.arena.ce_reactions.look_up(code, &exact_local_name(n), is.as_deref())
+}
+// The bindings' object for the definition an HTML element of the token `local_name` and `is` value (as `name_key` keys them)
+// has under the node `parent`, its intended parent (HTML "create an element for the token"): one of that node's registry.
+pub(crate) fn definition_under<'s>(scope: &mut v8::PinScope<'s, '_>, cid: i32, parent: v8::Local<'_, v8::Value>, local_name: &str, is: Option<&str>) -> Option<v8::Local<'s, v8::Value>> {
+    let code = registry_for(scope, cid, parent)?;
+    let reactions = &dom(scope).arena.ce_reactions;
+    let found = reactions.look_up(code, local_name, is).and_then(|d| reactions.definition_object(d));
+    weak_local(scope, found)
 }
 // The `DEFINE_*` flags of the definition the element `value` (its object) looks up — None where it finds none.
 fn definition_flags(scope: &mut v8::PinScope<'_, '_>, cid: i32, value: v8::Local<'_, v8::Value>) -> Option<u32> {
