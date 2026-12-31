@@ -167662,6 +167662,15 @@ css/cssom/adoptedstylesheets-adopt-style.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+css/cssom/font-family-serialization-001.html:
+- name: Serialization of quoted "<generic-family>"
+  reason: 'CSSOM §6.7.2 has a `<font-family-name>` written as "The string serialized
+    as a string", so `"ui-serif"` with its quotes. Chrome 159 and Firefox 162 both
+    write a name of one identifier without them, unless it is a generic family they
+    know: `"serif"`, `"math"` and `"system-ui"` keep theirs, and `"ui-serif"`, `"ui-sans-serif"`,
+    `"ui-monospace"` and `"ui-rounded"`, no generic families in either, lose them,
+    as in the driver (spec/cssom_declarations_spec.rb; measured 2026-12-31). CLAUDE.md
+    rule 1, case 4.'
 css/cssom/style-attr-stray-braces.tentative.html:
 - name: 'cssText setter: z-index: 1; }color: red'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
