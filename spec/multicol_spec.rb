@@ -835,6 +835,22 @@ RSpec.describe 'multi-column layout' do
     expect(heights_of(shapes.keys)).to eq(shapes)
   end
 
+  # (Chrome's heights: Firefox's too, but for the first and the last)
+  it 'balances the columns of a table, a grid or a flex container with a break in it by all of its height' do
+    into  = ->(style, *content) { columns('columns:3;gap:0;width:300px', within(style, *content) + box(20)) }
+    parts = [box(30, 'break-after:column'), box(30)]
+    long  = [box(30, 'break-after:column'), box(60)]
+    cell  = '<div style="display:table-row"><div style="display:table-cell">%s</div></div>'
+    item  = '<div style="flex:none">%s</div>'
+    shapes = {
+      into.('display:table;width:100%', cell % parts.join)                      => 50,
+      into.('display:grid;margin-top:-10px', item % parts.join)                 => 50,
+      into.('display:grid;margin-top:-10px', item % long.join)                  => 80,
+      into.('display:flex;flex-direction:column;height:40px', item % long.join) => 60
+    }
+    expect(heights_of(shapes.keys)).to eq(shapes)
+  end
+
   # Firefox has neither these values nor `orphans` and `widows`: the figures here and below are Chrome's.
   it 'starts none at a break of pages, nor one a box avoids' do
     filled = 'columns:3;gap:0;width:300px;height:100px;column-fill:auto'
