@@ -786,6 +786,30 @@ RSpec.describe 'multi-column layout' do
     )
   end
 
+  # (Chrome's: Firefox takes no forced break here.)
+  it 'balances the columns of a box with a forced break in it to no more than it takes' do
+    narrow = ->(*content) { columns('columns:3;gap:0;width:300px', content.join) }
+    broken = [box(30, 'break-after:column'), box(30), box(60, 'break-inside:avoid;margin-top:20px')]
+    parted = [box(70, 'break-after:column'), box(60), box(40)]
+    last   = within('padding:3px 0', box(90, 'break-inside:avoid;break-after:column'))
+    after  = [box(30, 'break-after:column'), box(110)]
+    shapes = {
+      narrow.(within('', box(90, 'margin-top:-10px'), box(30, 'break-before:column')))    => 40,
+      narrow.(within('margin-top:-10px', box(90), box(30, 'break-before:column')))        => 40,
+      narrow.(within('max-height:250px', *broken), box(40))                               => 100,
+      narrow.(within('margin-top:-30px;max-height:250px', *parted), box(30))              => 65,
+      # (…the break after the last box in one is after that: Firefox's height too)
+      narrow.(within('padding:8px 0', box(0, 'margin-top:-60px'), last))                  => 52,
+      narrow.(within('margin-top:-10px;padding:7px 0', *after), box(40))                  => 79,
+      narrow.(within('margin-top:-10px;max-height:300px', *after), box(40))               => 75,
+      narrow.(within('float:left;width:50px', *after), box(20), box(40, 'clear:both'))    => 75
+    }
+    heights = laid_out(shapes.keys.map {|shape| "<section>#{shape}</section>" }.join).evaluate_script(
+      "[...document.querySelectorAll('section > .m')].map((m) => m.offsetHeight)"
+    )
+    expect(shapes.keys.zip(heights).to_h).to eq(shapes)
+  end
+
   # Firefox has neither these values nor `orphans` and `widows`: the figures here and below are Chrome's.
   it 'starts none at a break of pages, nor one a box avoids' do
     filled = 'columns:3;gap:0;width:300px;height:100px;column-fill:auto'
