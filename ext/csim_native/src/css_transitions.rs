@@ -243,7 +243,10 @@ impl Animations {
         if old.end_value == change.after {
             return;
         }
-        let current = self.current_value(id, &change.property).unwrap_or_else(|| change.before.clone());
+        // (…as the before-change style shows it, in the property's range, which a timing function past 0 or 1 leaves — an
+        // `opacity` of 1.6 is one of 1 — but where a script gave its effect to another element)
+        let elsewhere = self.animations[&id].effect.and_then(|e| self.effects.get(&e)).is_some_and(|e| e.target.as_ref() != Some(owner));
+        let current = elsewhere.then(|| self.current_value(id, &change.property)).flatten().unwrap_or_else(|| change.before.clone());
         if current == change.after || !change.transitionable(&current) || combined_duration <= 0.0 {
             self.cancel_from_style(id);
             return;
@@ -322,9 +325,10 @@ impl Animations {
         let _ = self.play(id, true);
     }
 
-    // The output of a transition's timing function where it stands now: how far along its run it has come.
+    // The output of a transition's timing function where it stands now: how far along its run it has come — all the way, with
+    // no effect to be under way (Chrome, Firefox: reversed, it takes its whole duration).
     fn transition_output(&self, id: AnimationId) -> f64 {
-        let Some(effect) = self.animations[&id].effect.and_then(|e| self.effects.get(&e)) else { return 0.0 };
+        let Some(effect) = self.animations[&id].effect.and_then(|e| self.effects.get(&e)) else { return 1.0 };
         // (…one still running at its end — `transition_state` — all the way through, though an effect that fills no forwards
         // has no progress there: reversed, it takes as long as it ran, not none of it)
         match self.computed_timing_of(effect) {

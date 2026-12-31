@@ -54,6 +54,40 @@ RSpec.describe 'scroll event', engine_global: true do
     expect(s.evaluate_script('window.__el')).to eq(1)
   end
 
+  # …each scroller's `scrollend` before the next one's `scroll` (Chrome 159, Firefox 162).
+  it 'delivers what is told of one scroller before the next' do
+    s = session
+    s.execute_script(<<~JS)
+      window.seen = [];
+      const el = document.getElementById('s');
+      for (const type of ['scroll', 'scrollend']) {
+        el.addEventListener(type, () => seen.push(`box ${type}`));
+        document.addEventListener(type, () => seen.push(`page ${type}`));
+      }
+      el.scrollTop = 100;
+      scrollTo(0, 100);
+    JS
+    pump(s)
+    expect(s.evaluate_script('seen')).to eq(['box scroll', 'box scrollend', 'page scroll', 'page scrollend'])
+  end
+
+  # …and of the page, back at its start as its root has no box (Chrome 159; Firefox 162 reads 0 meanwhile, tells of nothing, and
+  # has it where it was once the root has a box again).
+  it 'tells a page whose root is display: none that it is at its start' do
+    s = session
+    s.execute_script(<<~JS)
+      window.seen = [];
+      for (const type of ['scroll', 'scrollend']) document.addEventListener(type, () => seen.push(`${type} ${scrollY}`));
+      scrollTo(0, 500);
+    JS
+    pump(s)
+    s.execute_script("document.documentElement.style.display = 'none'")
+    pump(s)
+    s.execute_script("document.documentElement.style.display = ''")
+    pump(s)
+    expect(s.evaluate_script('seen')).to eq(['scroll 500', 'scrollend 500', 'scroll 0', 'scrollend 0'])
+  end
+
   # The regression this file's `pump` helper can hide: the driver's settle loop only runs a loop
   # step when a timer, a fetch or a message is pending, so a page that just SCROLLS runs no frame
   # of its own. Every example below drives the loop by hand; a real test does not, and delivery has

@@ -99,10 +99,9 @@ pub(crate) fn settle_waiting(scope: &mut v8::PinScope<'_, '_>, cid: i32, read: O
     if ready.is_empty() {
         return;
     }
-    arena.note_observers();
-    crate::geometry::clamp_scrolls(arena, &ready);
-    for (scroller, to) in crate::scroll_anchoring::adjust_waiting(arena, &ready) {
-        crate::scroll_boxes::anchoring_move(scope, cid, scroller, to);
+    clamp_scrolls(scope, cid, &ready);
+    for (scroller, to) in crate::scroll_anchoring::adjust_waiting(realm(scope, cid), &ready) {
+        crate::scroll_boxes::layout_move(scope, cid, scroller, to);
     }
     for (container, to) in crate::scroll_snap::snap_waiting(realm(scope, cid), &ready) {
         crate::scroll_boxes::scroll_move(scope, cid, container, to.map(Some));
@@ -141,6 +140,9 @@ fn pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Result<(), 
     if let Some(rested) = rested {
         settle_scrolls(scope, cid, &rested);
     }
+    let arena = realm(scope, cid);
+    arena.scrolls_settled = arena.stirs.seen();
+    arena.turned = Default::default();
     crate::scroll_into_view::reveal_selected(scope, cid);
     crate::scroll_into_view::reveal_carets(scope, cid);
     Ok(())
@@ -152,17 +154,37 @@ fn settle_scrolls(scope: &mut v8::PinScope<'_, '_>, cid: i32, rested: &[crate::s
     let arena = realm(scope, cid);
     let waiting = Waiting::of(arena);
     let waited = std::mem::replace(&mut arena.waiting_scrollers, waiting);
-    if waited.any_far() != arena.waiting_scrollers.any_far() {
-        arena.note_observers();
-    }
-    crate::geometry::reclamp_scrolls(arena);
-    for (scroller, to) in crate::scroll_anchoring::adjust(arena) {
-        crate::scroll_boxes::anchoring_move(scope, cid, scroller, to);
+    let seen: Vec<_> = arena.scrolled_nodes.iter().copied().filter(|&id| !arena.waiting_scrollers.holds(id)).collect();
+    clamp_scrolls(scope, cid, &seen);
+    for (scroller, to) in crate::scroll_anchoring::adjust(realm(scope, cid)) {
+        crate::scroll_boxes::layout_move(scope, cid, scroller, to);
     }
     if realm(scope, cid).scroll_snaps.any() {
         for (container, to) in crate::scroll_snap::resnap(realm(scope, cid), rested, &waited) {
             crate::scroll_boxes::scroll_move(scope, cid, container, to.map(Some));
         }
+    }
+}
+// …in a rendering update: laid out where something since the last layout may move one (scroll_stirs.rs); where boxes were turned
+// alone, each clamped to the range it has with them so.
+pub(crate) fn update_scrolls(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<(), Terminated> {
+    crate::sheet_feed::styled(scope, cid)?;
+    let generation = crate::font_resolve::generation(scope, cid);
+    let stands = dom(scope).walk_reuse.get(&cid).is_some_and(|reuse| reuse.stands(generation, 0));
+    let arena = realm(scope, cid);
+    let turned = !arena.turned.moved.borrow().is_empty();
+    if !stands || arena.laid_out_at.is_none() || arena.stirs.since(arena.scrolls_settled) || turned && (arena.snap_styled.get() || crate::scroll_stirs::turned_out(arena)) {
+        return lay_out_realm(scope, cid);
+    }
+    // (…what suppresses the adjustment of this update, which has none to make)
+    arena.scroll_anchors.forget_triggers();
+    let scrollers = if turned { crate::scroll_stirs::scrollers_turned(arena) } else { Vec::new() };
+    clamp_scrolls(scope, cid, &scrollers);
+    Ok(())
+}
+fn clamp_scrolls(scope: &mut v8::PinScope<'_, '_>, cid: i32, scrollers: &[NodeId]) {
+    for (scroller, to) in crate::geometry::clamped_scrolls(realm(scope, cid), scrollers) {
+        crate::scroll_boxes::layout_move(scope, cid, scroller, to);
     }
 }
 fn settle_layout(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Result<(), Terminated> {
@@ -210,9 +232,11 @@ fn settles(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Result<b
     // page the walk declines, but an empty one)
     let unboxed = crate::style::primary_style(arena, root).is_some_and(|s| s.get_box().clone_display().is_none());
     if unboxed && arena.get(root).is_some_and(|n| n.scroll != [0.0; 2]) {
-        // (…and a page without one is scrolled over nothing, and starts over: Chrome and Firefox)
-        arena.rewind_scroll(root);
+        // (…and a page without one is scrolled over nothing: back to its start, which it is told of and stays at once the root
+        // has a box again: Chrome 159; Firefox 162 has it at 0 meanwhile, untold, and then where it was)
+        crate::scroll_boxes::layout_move(scope, cid, root, [0.0; 2]);
     }
+    let arena = realm(scope, cid);
     if unboxed || arena.window_viewport.unrendered() {
         crate::geometry::lay_out_nothing(scope, cid, root);
         return Ok(true);

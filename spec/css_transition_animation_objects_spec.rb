@@ -151,4 +151,65 @@ RSpec.describe 'the CSSTransition of a transition' do
       end
     end
   end
+
+  # A timing function past 0 or 1 takes a value out of its property's range, which nothing shows: retargeted there, a transition
+  # starts from the value shown — and there is none to where that is already.
+  {
+    ['opacity', '.2', '.9', 'cubic-bezier(.5, 3, .5, 1)']                => {'.5' => %w[1 0.5], '1' => nil},
+    ['width', '20px', '100px', 'cubic-bezier(.5, -2, .5, 1)']            => {'50px' => %w[0px 50px], '0px' => nil},
+    ['border-left-width', '20px', '100px', 'cubic-bezier(.5, 3, .5, 1)'] => {'50px' => %w[134px 50px]}
+  }.each do |(property, from, to, easing), outcomes|
+    outcomes.each do |next_value, values|
+      it "starts #{values ? "from #{values[0]}" : 'nowhere'} as an overshooting `#{property}` is changed to #{next_value}" do
+        got = page.evaluate_script(<<~JS)
+          (() => {
+            const running = () => a.getAnimations().find((t) => t.transitionProperty === '#{property}');
+            const change = (value) => { a.style.setProperty('#{property}', value); return running(); };
+            a.style.cssText = 'display: block; border: 1px solid; transition: none';
+            change('#{from}');
+            a.style.transition = '#{property} 1s #{easing}';
+            const transition = change('#{to}');
+            transition.pause();
+            transition.currentTime = 300;
+            const next = change('#{next_value}');
+            return next ? next.effect.getKeyframes().map((frame) => frame[#{property.gsub(/-(.)/) { $1.upcase }.inspect}]) : null;
+          })()
+        JS
+        expect(got).to eq(values)
+      end
+    end
+  end
+
+  # One a script took the effect from is over: reversed, it runs all the way back, and it has its `transitionend`, of no time run
+  # (css-transitions-2 §6.1; Firefox 162, and Chrome 159 but for the time) — with a current time before its start too, where
+  # the text has it in the before phase.
+  describe 'with its effect taken away' do
+    it 'takes the whole duration back' do
+      got = page.evaluate_script(<<~JS)
+        (() => {
+          const transition = start('transition: opacity 1s linear');
+          transition.pause();
+          transition.currentTime = 300;
+          transition.effect = null;
+          a.classList.remove('on');
+          const [back] = a.getAnimations();
+          return [back.effect.getTiming().duration, back.effect.getKeyframes().map((frame) => frame.opacity)];
+        })()
+      JS
+      expect(got).to eq([1000, %w[0 1]])
+    end
+
+    [300, -50].each do |time|
+      it "ends in the next rendering update, at #{time}ms" do
+        got = page.evaluate_async_script(<<~JS)
+          const done = arguments[0], log = [], transition = start('transition: opacity 1s linear');
+          for (const type of ['transitionend', 'transitioncancel']) a.addEventListener(type, (event) => log.push(type, event.elapsedTime));
+          transition.pause();
+          setTimeout(() => { transition.effect = null; transition.currentTime = #{time}; }, 50);
+          setTimeout(() => done(log), 200);
+        JS
+        expect(got).to eq(['transitionend', 0])
+      end
+    end
+  end
 end

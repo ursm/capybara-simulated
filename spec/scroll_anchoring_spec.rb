@@ -61,6 +61,50 @@ RSpec.describe 'scroll anchoring' do
     expect(s.evaluate_script('seen')).to eq(['scroll 250', 'scrollend 250'])
   end
 
+  # …which makes the adjustment itself where nothing reads the page: told of in the next (Chrome 159, Firefox 162).
+  it 'adjusts in the rendering update where no script reads the page' do
+    s = simulated_session(page_app(<<~HTML))
+      <div id="a" class="row"></div>
+      <div class="row"></div>
+      <script>
+        window.seen = [];
+        for (const type of ['scroll', 'scrollend']) addEventListener(type, () => seen.push(type));
+        const frames = (left) => requestAnimationFrame(() => { seen.push('frame'); if (left > 1) frames(left - 1); });
+      </script>
+    HTML
+    s.visit '/'
+    s.execute_script('scrollTo(0, 150)')
+    s.driver.browser.advance_virtual_clock_ms(100)
+    s.execute_script("seen.length = 0; document.getElementById('a').style.height = '200px'; frames(3)")
+    s.driver.browser.advance_virtual_clock_ms(100)
+
+    expect(s.evaluate_script('seen')).to eq(%w[frame scroll scrollend frame frame])
+  end
+
+  # …and one taken back before it was told of is none (Chrome 159; Firefox 162 fires both, and stops anchoring after a few in a
+  # row): a listener that measures a box above the anchor is not called for it at every frame.
+  it 'tells nothing of an adjustment undone in the same frame' do
+    s = simulated_session(page_app(<<~HTML))
+      <div class="row"></div>
+      <div id="a" style="height:60px;display:none"></div>
+      <div id="b" class="row"></div>
+      <div class="row"></div>
+      <script>
+        window.told = 0;
+        const measure = () => { a.style.display = 'block'; b.offsetTop; a.style.display = 'none'; };
+        addEventListener('scroll', () => { if (++told < 20) measure(); });
+      </script>
+    HTML
+    s.visit '/'
+    s.execute_script('scrollTo(0, 150)')
+    s.driver.browser.advance_virtual_clock_ms(400)
+    expect(s.evaluate_script('[told, scrollY]')).to eq([1, 150])
+
+    s.execute_script('measure()')
+    s.driver.browser.advance_virtual_clock_ms(100)
+    expect(s.evaluate_script('[told, scrollY]')).to eq([1, 150])
+  end
+
   # An anchor that stops generating a box — `display: none` — is out of the selection (§2.1): the next is selected, as
   # it was before the change, and kept in place. Chrome: the row after it stays at 100, `scrollY` 100.
   it 'selects the next anchor where the one kept goes display: none' do
@@ -245,12 +289,90 @@ RSpec.describe 'scroll anchoring' do
       expect(session.evaluate_script('s.scrollTop')).to eq(150)
     end
 
+    # …its anchor gone, by the next box of the layout last seen, by all that moved it since (Chrome 159).
+    {
+      'is gone'         => 's.children[1].remove()',
+      'has no box'      => "s.children[1].style.display = 'none'",
+      'goes to the end' => 's.append(s.children[1])'
+    }.each do |what, change|
+      it "goes by the next box where the anchor #{what}" do
+        step change
+        step 'd.open = true; beside.offsetTop'
+        expect(session.evaluate_script('s.scrollTop')).to eq(80)
+      end
+    end
+
+    # …whatever happened to that box and those after it since, one change at a time: the first box of what was last seen that is
+    # there as it opens, by how far it is from where it was seen (Chrome 159).
+    {
+      'grew and is gone'                        => [["s.children[1].style.height = '150px'", 's.children[1].remove()'], 80],
+      'is gone, and the box before it grew'     => [['s.children[1].remove()', "a.style.height = '150px'"], 100],
+      'is there, the scroller gone for a while' => [["s.style.display = 'none'", "s.style.display = ''"], 180]
+    }.each do |what, (changes, top)|
+      it "goes by what was last seen where the anchor #{what}" do
+        changes.each {|change| step "#{change}; beside.offsetTop" }
+        step 'd.open = true; beside.offsetTop'
+        expect(session.evaluate_script('s.scrollTop')).to eq(top)
+      end
+    end
+
     it 'is where it was after its content was gone and back' do
       step "s.style.overflowAnchor = 'none'; rows = [...s.children]; s.replaceChildren(); beside.offsetTop"
       step 's.append(...rows); beside.offsetTop'
       step 'd.open = true; beside.offsetTop'
       expect(session.evaluate_script('s.scrollTop')).to eq(150)
     end
+  end
+
+  # …several boxes gone one after the other, and others grown between (Chrome 159; Firefox 162 adjusts none of it, as above).
+  it 'goes by the boxes last seen in contents skipped through several changes' do
+    session = simulated_session(page_app(<<~HTML))
+      <style>.row { height: 50px }</style>
+      <div id="c"><div id="s" style="height:200px;overflow:auto">#{(1..12).map {|i| %(<div class="row" id="r#{i}"></div>) }.join}</div></div>
+    HTML
+    step = ->(script) {
+      session.execute_script(script)
+      session.driver.browser.advance_virtual_clock_ms(100)
+    }
+    {
+      ["r5.style.height = '80px'", 'r5.remove()']                                              => 170,
+      ['r5.remove()', 'r6.remove()']                                                           => 120,
+      ["r1.style.height = '80px'", 'r5.remove()', "r2.style.height = '90px'", 'r6.remove()'] => 190
+    }.each do |changes, top|
+      session.visit '/'
+      ['s.scrollTop = 220', "c.style.contentVisibility = 'hidden'", *changes, "c.style.contentVisibility = ''"].each(&step)
+      expect(session.evaluate_script('s.scrollTop')).to eq(top), changes.join('; ')
+    end
+  end
+
+  # …and one whose range its layout turned the other way has no offset left to adjust (Chrome 159, Firefox 162).
+  it 'leaves a scroller of the other direction at its start' do
+    session = simulated_session(page_app(<<~HTML))
+      <div id="s" style="height:200px;overflow:auto;display:flex;flex-direction:column-reverse">
+        #{'<div style="flex:none;height:50px"></div>' * 12}
+      </div>
+    HTML
+    session.visit '/'
+    ['s.scrollTop = -270', "s.style.display = 'block'"].each do |script|
+      session.execute_script(script)
+      session.driver.browser.advance_virtual_clock_ms(100)
+    end
+    expect(session.evaluate_script('s.scrollTop')).to eq(0)
+  end
+
+  # …nor does one moved back to where its content ends now keep the anchor it had: it selects another there (CSS Scroll
+  # Anchoring 1 §2.1.1, "The scroll position of the scrolling box changes"; Firefox 162, where Chrome 159 keeps it: 290).
+  it 'selects another anchor where its content ends' do
+    session = simulated_session(page_app(<<~HTML))
+      <style>.row { height: 50px }</style>
+      <div id="s" style="height:200px;overflow:auto">#{(1..12).map {|i| %(<div class="row" id="r#{i}"></div>) }.join}</div>
+    HTML
+    session.visit '/'
+    ['s.scrollTop = 350', 'r12.remove(); r11.remove(); r10.remove(); s.offsetTop', "r7.style.height = '90px'"].each do |script|
+      session.execute_script(script)
+      session.driver.browser.advance_virtual_clock_ms(100)
+    end
+    expect(session.evaluate_script('s.scrollTop')).to eq(250)
   end
 
   # …and in a `content-visibility: auto` box far away, by the rendering update that shows it: no script reads a thing.

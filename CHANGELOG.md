@@ -120,6 +120,10 @@
 - A transition that takes the place of a canceled one has its `transitionrun` and `transitionstart` after the `cancel`, however soon
   it is over itself.
 - `updatePlaybackRate()` on a running animation of a frame that is gone leaves it `pending`, with the rate it had.
+- A transition changed while its timing function has it past its property's range starts from the value shown: an `opacity` of 1, not
+  of 1.6.
+- A transition whose `effect` a script set to null takes its whole duration when it is reversed, and it, as a CSS animation, has its
+  `transitionend` or `animationend` in the next frame.
 - `document.timeline.currentTime` begins at 0 on the blank page of a session that was reset.
 - **`:has()` with a sibling in its argument is matched again** as an element that argument tells by its tag, a class or an attribute
   alone is inserted or removed: `:has(div + .a)` was not, for the `<div>`.
@@ -180,6 +184,15 @@
   shown, as one of them grows — whether or not a script asks where it is; and an adjustment of scroll anchoring fires `scrollend`.
   Either, in a closed `<details>` or in another box whose contents are skipped, does as it is shown, or read by a script.
   Nothing moves it before that: its content emptied and filled again meanwhile, it is where it was.
+- **A scroller left past its end as its content shrinks fires `scroll` and `scrollend`** as it is moved back, the page and a
+  `<textarea>` too, whether or not a script asks where it is; one that was empty for a frame starts from 0 as it is filled again, and
+  so does a page whose root was `display: none`. The adjustment of scroll anchoring does not wait for a script to read the page
+  either, and one undone in the same frame fires nothing.
+- **The `scrollend` of one scroller comes before the `scroll` of the next** scrolled in the same frame.
+- A scroller in a closed `<details>`, or in other skipped contents, is adjusted as it is shown by what was last seen of it, however
+  much was changed, removed or hidden meanwhile.
+- A scroller moved back to the end of content that shrank keeps in place what it shows there as the content changes again, and one whose
+  content runs the other way from now on is at its start.
 - **A range is slid by the pointer**: a click on the track of an `<input type=range>` brings its thumb there, and `drag_to` from it takes
   the thumb along, with an `input` for each value and a `change` at the release. A click on the thumb leaves it where it is. A thumb the
   page draws (`::-webkit-slider-thumb` of `appearance: none`) is as wide as its style has it.
