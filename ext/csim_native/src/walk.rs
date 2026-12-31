@@ -614,7 +614,7 @@ impl Traits {
         if !crate::geometry::margin_box_applies(arena, id, style) {
             flags |= TRAIT_NO_MARGINS;
         }
-        if crate::rendered::skips_in(arena, id, Some(style)) {
+        if crate::content_visibility::skips(arena, id, style) {
             flags |= TRAIT_SKIPS;
         }
         if matches!(b.clone_display().inside(), DisplayInside::Flex | DisplayInside::Grid | DisplayInside::WebkitBox) {
@@ -1716,6 +1716,29 @@ fn multicol(style: &ComputedValues) -> bool {
     let col = style.get_column();
     (!col.column_count.is_auto() || !col.column_width.is_auto())
         && !matches!(style.get_box().clone_display().inside(), DisplayInside::Table | DisplayInside::Flex | DisplayInside::Grid)
+}
+// The content size a multi-column container has with nothing in it, `[width, height]`: its columns' declared widths and the
+// gaps between them, a percentage of no size nothing (CSS Multi-column 1 §3.4; Chrome and Firefox).
+fn empty_columns(style: &ComputedValues) -> [f64; 2] {
+    use style::values::generics::{column::GenericColumnCount, length::{GenericLengthPercentageOrAuto, GenericLengthPercentageOrNormal}};
+    if !multicol(style) {
+        return [0.0; 2];
+    }
+    let col = style.get_column();
+    let count = match col.column_count {
+        GenericColumnCount::Integer(n) => f64::from(n.0.max(1)),
+        GenericColumnCount::Auto => 1.0,
+    };
+    let width = match &col.column_width {
+        GenericLengthPercentageOrAuto::LengthPercentage(w) => f64::from(w.0.px()),
+        GenericLengthPercentageOrAuto::Auto => 0.0,
+    };
+    let gap = match &style.get_position().column_gap {
+        GenericLengthPercentageOrNormal::Normal => font_size(style).into(),
+        GenericLengthPercentageOrNormal::LengthPercentage(gap) => f64::from(gap.0.resolve(style::values::computed::Length::new(0.0)).px()),
+    };
+    let inline = count * width + (count - 1.0) * gap;
+    if style.writing_mode.is_vertical() { [0.0, inline] } else { [inline, 0.0] }
 }
 fn spans_columns(style: &ComputedValues) -> bool {
     style.get_column().column_span == style::computed_values::column_span::T::All && !matches!(style.get_box().clone_display().outside(), DisplayOutside::Inline)
@@ -2872,11 +2895,13 @@ impl<'a> Walk<'a> {
         }
     }
     // An element no UA renders though its style says it is there (`uaNotRendered`): an `<embed>` with no resource, which
-    // Chrome gives no box at all while its computed `display` stays `inline` — so it is no child of any box here; and an
-    // SVG element outside an `<svg>`'s content.
+    // Chrome gives no box at all while its computed `display` stays `inline` — so it is no child of any box here; an
+    // SVG element outside an `<svg>`'s content; and one of the top layer in contents that are hidden.
     fn not_rendered(&self, c: NodeId) -> bool {
         let n = self.node(c);
-        n.rendering_tag() == "embed" && n.get_attr("src").is_none() || crate::svg_geometry::unrendered(self.arena, n)
+        n.rendering_tag() == "embed" && n.get_attr("src").is_none()
+            || crate::svg_geometry::unrendered(self.arena, n)
+            || crate::content_visibility::hidden_from_top_layer(self.arena, c)
     }
     // The `white-space` a text node collapses by: the box-less element's it is spliced out of where it is (the one
     // inherited property it takes from there that decides whether its white space is content), else `ws_mode`, its box's.
@@ -3442,7 +3467,7 @@ impl<'a> Walk<'a> {
             rec.stretch = if rec.orthogonal { [down, across] } else { [across, down] };
         }
         if intrinsic.is_none() && crate::geometry::takes_size_containment(self.arena, id, &style.get_box().clone_display()) {
-            rec.contain_size = contained_size(&style, [0.0; 2]);
+            rec.contain_size = contained_size(self.arena, id, &style, empty_columns(&style));
         }
         rec.legacy_align = legacy_align(&style);
         rec.legend_align = self.legend_align(id, &style);
@@ -4065,7 +4090,7 @@ impl<'a> Walk<'a> {
             _ if sized_by_content(self.node(id), &*self.style(id)?) => [0.0; 2],
             _ => [content.w, content.h],
         };
-        let contained = contained_size(&*self.style(id)?, empty);
+        let contained = contained_size(self.arena, id, &*self.style(id)?, empty);
         if contained.iter().all(|v| v.is_nan()) || sized_by_style(self.node(id)) {
             return Ok(Some(content));
         }
@@ -7700,27 +7725,27 @@ pub(crate) fn contains_out_of_flow(style: &ComputedValues, arena: &RealmArena, i
     b.will_change.bits.intersects(WillChangeBits::TRANSFORM | WillChangeBits::PERSPECTIVE | WillChangeBits::CONTAIN)
 }
 
-// The content size SIZE CONTAINMENT gives a box of `style` that takes it, `[width, height]`: its
-// `contain-intrinsic-size`, `empty` where it names none, NaN in an axis its contents size (`Input::contain_size`) — in
-// both under `contain: size`, `container-type: size` and `content-visibility: hidden`, in its inline one under
-// `inline-size` (CSS Contain 2 §3.2, 3 §3.2, CSS Conditional 5 §4.1).
-pub(crate) fn contained_size(style: &ComputedValues, empty: [f64; 2]) -> [f64; 2] {
-    use style::computed_values::content_visibility::T as ContentVisibility;
+// The content size SIZE CONTAINMENT gives box `id`, of `style`, that takes it, `[width, height]`: the size it remembers
+// where it skips its contents, else its `contain-intrinsic-size`, `empty` where it names none, NaN in an axis its contents
+// size (`Input::contain_size`) — in both under `contain: size`, `container-type: size` and where it skips its contents, in its
+// inline one under `inline-size` (CSS Contain 2 §3.2, 3 §3.2, CSS Conditional 5 §4.1, CSS Sizing 4 §5.2).
+pub(crate) fn contained_size(arena: &RealmArena, id: NodeId, style: &ComputedValues, empty: [f64; 2]) -> [f64; 2] {
     use style::values::computed::{Contain, ContainerType};
     use style::values::generics::box_::ContainIntrinsicSize as Cis;
     let b = style.get_box();
-    let both = b.contain.contains(Contain::SIZE) || b.container_type.intersects(ContainerType::SIZE) || b.content_visibility == ContentVisibility::Hidden;
+    let both = b.contain.contains(Contain::SIZE) || b.container_type.intersects(ContainerType::SIZE) || crate::content_visibility::skips(arena, id, style);
     let inline = both || b.contain.contains(Contain::INLINE_SIZE) || b.container_type.intersects(ContainerType::INLINE_SIZE);
     if !inline {
         return [f64::NAN; 2];
     }
-    let px = |c: &style::values::computed::ContainIntrinsicSize, empty: f64| match c {
+    let [width, height] = crate::content_visibility::size_skipped(arena, id, style);
+    let px = |remembered: Option<f64>, c: &style::values::computed::ContainIntrinsicSize, empty: f64| remembered.unwrap_or(match c {
         Cis::Length(l) | Cis::AutoLength(l) => f64::from(l.px()),
         Cis::None | Cis::AutoNone => empty,
-    };
+    });
     // (…inline-size containment its frame's width's)
     let p = style.get_position();
-    [px(&p.contain_intrinsic_width, empty[0]), if both { px(&p.contain_intrinsic_height, empty[1]) } else { f64::NAN }]
+    [px(width, &p.contain_intrinsic_width, empty[0]), if both { px(height, &p.contain_intrinsic_height, empty[1]) } else { f64::NAN }]
 }
 
 // The PREFERRED ASPECT RATIO a box's `aspect-ratio` gives it (CSS Sizing 4 §4.1), width over height, and whether it is

@@ -1,16 +1,18 @@
-// What a rendering update lays a page out for where some box of it is scrolled (observations.rs `show_post_layout`): a change
-// since the last layout that may move a scroller — shorten what it scrolls, or move its anchor. Any change a layout walk reads
-// is taken for one (dom.rs `stamp_change`), but those that are known to move none:
+// What a rendering update lays a page out for where some box of it is scrolled (observations.rs `show_post_layout`) or skips its
+// contents away from the viewport (content_visibility.rs): a change since the last layout that may move a scroller — shorten
+// what it scrolls, or move its anchor — or a box that skips. Any change a layout walk reads is taken for one (dom.rs
+// `stamp_change`), but those that are known to move none:
 //
 // - in a subtree that has no box, of a `display: none` element — a `<title>`, a `<script>` — or out of the document;
 // - in a box fixed to the viewport, which nothing scrolls to (geometry.rs `extent`): where no box in it is scrolled, or in the
-//   top layer and the page's to scroll to, and nothing outside it is numbered or quoted by what is in it (`pinned`);
+//   top layer and the page's to scroll to, or skips its contents, and nothing outside it is numbered or quoted by what is in
+//   it (`pinned`);
 // - of an `opacity`, a `z-index` or what a `filter` does;
 // - of a transform, which moves the box it is on where it is drawn alone: the range is measured again on the boxes there
 //   are (`Turned`).
 //
 // The last two are most of what an animation does, at every frame of it. The next layout is owed all of them the same. And where
-// nothing scrolls, no update asks, and any change is taken for one that does.
+// nothing scrolls or skips, no update asks, and any change is taken for one that does.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::{Cell, RefCell};
@@ -85,7 +87,7 @@ impl RealmArena {
         });
     }
     fn stir_unless(&self, still: impl FnOnce() -> bool) {
-        if self.stirs.fresh.get() || self.settles_scrollers() && still() {
+        if self.stirs.fresh.get() || (self.settles_scrollers() || self.content_visibility.any()) && still() {
             return;
         }
         self.stirs.fresh.set(true);
@@ -113,14 +115,15 @@ impl RealmArena {
         }
         true
     }
-    // Whether `id` was laid out fixed to the viewport, and what is in it is seen of nothing that scrolls: none of it is scrolled,
-    // nor in the top layer and not fixed itself, which the page scrolls to (a menu, a modal dialog), and no text outside reads
-    // the counters or the quotes it may have a part in.
+    // Whether `id` was laid out fixed to the viewport, and what is in it is seen of nothing that scrolls: none of it is scrolled
+    // or skips its contents, nor in the top layer and not fixed itself, which the page scrolls to (a menu, a modal dialog), and
+    // no text outside reads the counters or the quotes it may have a part in.
     fn pinned(&self, id: NodeId) -> bool {
         let fixed = |id: NodeId| self.get(id).and_then(|n| laid(self, n)).is_some_and(is_fixed);
         let within = |n: NodeId| flat_inclusive_ancestor(self, id, n);
         fixed(id)
             && !self.scrolled_nodes.iter().any(|&s| within(s))
+            && !self.content_visibility.is_around(id)
             && !self.top_layer.iter().any(|&t| !fixed(t) && within(t))
             && !self.counted.borrow().as_ref().is_some_and(|counted| counted.texts.keys().any(|&(of, _)| !within(of)))
     }

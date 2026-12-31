@@ -1262,6 +1262,32 @@ css/css-conditional/container-queries/style-query-custom-attr-nested-name-change
 - 'unnamed: Changing the attribute newly named by var(--name) toggles matching'
 - 'unnamed: Changing var(--name) and the newly named attribute without a flush in
   between'
+css/css-contain/content-visibility/content-visibility-048.html:
+- Fragment navigation with content-visibility; range across blocks
+- Fragment navigation with content-visibility; single text
+css/css-contain/content-visibility/content-visibility-anchor-positioning-007.html:
+- 'CSS Content Visibility: auto not skipped due to being an indirect influence on
+  anchoring'
+css/css-contain/content-visibility/content-visibility-animation-with-scroll-timeline-in-auto-subtree.html:
+- Animation with scroll-timeline should be affected c-v
+- "[harness] TIMEOUT"
+css/css-contain/content-visibility/content-visibility-animation-with-scroll-timeline-in-hidden-subtree.html:
+- Animation with scroll-timeline should be affected c-v
+css/css-contain/content-visibility/content-visibility-auto-text-fragment.html:
+- Fragment navigation with content-visibility; range across blocks
+- Fragment navigation with content-visibility; single text
+css/css-contain/content-visibility/content-visibility-containment-eligibility.html:
+- 'content-visibility: hidden does not skip contents of display: ruby base-select'
+- 'content-visibility: hidden inside anchored fallback container applies to replaced
+  <span>'
+- 'content-visibility: hidden tracks ::scroll-marker box eligibility on layout'
+css/css-contain/content-visibility/content-visibility-svg-gradient-unlock.html:
+- "== css/reference/ref-filled-green-100px-square-only.html"
+css/css-contain/content-visibility/content-visibility-svg-path.html:
+- checkEnclosure() should return true in a c-v:hidden subtree.
+- checkIntersection() should return true in a c-v:hidden subtree.
+- getEnclosureList() should return items in a c-v:hidden subtree.
+- getIntersectionList() should return items in a c-v:hidden subtree.
 css/css-flexbox/align-content-rounding.html:
 - The last item should match the end edge.
 css/css-flexbox/balance/balance-negative-margin-002.html:
@@ -3173,9 +3199,6 @@ css/css-view-transitions/auto-name-get-animations.html:
 - Generated view-transition-names should be prefixed with -ua- in script
 css/css-view-transitions/caret-position-from-point-pseudo-element.html:
 - Bidi adjustment next to inline-block ::view-transition-group
-css/css-view-transitions/content-visibility-auto-ancestor-skipped-after-finish.html:
-- "[harness] TIMEOUT"
-- content-visibility:auto ancestor is skipped again once the transition finishes
 css/css-view-transitions/input-targets-root-while-render-blocked.html:
 - Input in render-blocked subframe targets subframe root
 # Rendering is not held for a `blocking=render` script, here and in skip-outbound-vt-before-reveal.html.

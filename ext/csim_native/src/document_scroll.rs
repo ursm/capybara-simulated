@@ -25,6 +25,7 @@ pub(crate) fn scroll_to_fragment(scope: &mut v8::PinScope<'_, '_>, cid: i32, top
     match fragment_target(arena, cid) {
         Some(target) => {
             reveal(scope, target)?;
+            crate::content_visibility::open_target(scope, cid, target);
             scroll_into_view(scope, cid, target, Align::Start, Align::Nearest);
             crate::focus_update::fragment_focus(scope, cid)
         }

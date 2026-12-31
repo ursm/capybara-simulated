@@ -162,7 +162,7 @@ impl TreeOrder {
         let style = if plain { None } else { box_style(arena, id) };
         // (…a generated box skips none of its own: its text is no box)
         let element = || arena.get(id).is_some_and(|n| n.generated_of.is_none() || n.is_element_backed());
-        let skipped = skipped || !plain && element() && crate::rendered::skips_in(arena, id, style.as_deref());
+        let skipped = skipped || !plain && element() && style.as_deref().is_some_and(|style| crate::content_visibility::skips(arena, id, style));
         for c in box_children_in(arena, id, style.as_deref()) {
             on_deep_stack(|| self.visit(arena, c, skipped));
         }
@@ -856,9 +856,10 @@ impl<'a> Painting<'a> {
         let at = self.tree.place(id)?;
         Some(at..self.tree.ends[at])
     }
-    // The elements in the top layer that have a box, whose `::backdrop` is a layer of the page, bottom first.
+    // The elements in the top layer that have a box, whose `::backdrop` is a layer of the page, bottom first — none in contents
+    // the page skips, which generate none (CSS Contain 2 §4).
     pub(crate) fn backdrops(&self) -> Vec<NodeId> {
-        self.arena.top_layer.iter().copied().filter(|&e| self.has_box(e)).collect()
+        self.arena.top_layer.iter().copied().filter(|&e| self.has_box(e) && !crate::content_visibility::in_skipped_contents(self.arena, e)).collect()
     }
     // A layer the point hits, with its key: one more of them where `all`, else the topmost so far.
     fn offer(&self, found: &mut Vec<(Layer, Key)>, layer: Layer, key: Key, all: bool) {
@@ -1297,9 +1298,7 @@ pub(crate) fn painting_in<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask: im
         let arena = d.arena.enter_known(cid)?;
         let engine = d.styles.get_mut(&cid);
         let engine = engine.map(|engine| {
-            if engine.web_animations.timeline_time != Some(now) {
-                engine.web_animations_op(|model| model.set_timeline_time(now));
-            }
+            engine.timeline_to(arena, now);
             &*engine
         });
         Some(on_deep_stack(|| ask(&mut Painting::new(arena, engine))))

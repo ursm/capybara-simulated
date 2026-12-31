@@ -172,12 +172,13 @@ impl Animations {
     // on so for good); one in the task a script finished it in — `finish()`, a `currentTime` or `startTime` past its end, a
     // shorter `updateTiming()` (Chrome and Firefox `fin tcancel`, where it ended with no event at all: csim-bench wk65 `S6`).
     // (…not one the timeline took to its end unseen: a frame that would have seen it was owed, a busy worker's message
-    // having led the timeline past it — timers.rs `EventLoop::led` — whose events its `let_go` sends.)
+    // having led the timeline past it — timers.rs `EventLoop::led` — whose events its `let_go` sends — but one that ended in
+    // skipped contents, which is owed none until they are shown.)
     pub(crate) fn transition_state(&self, id: AnimationId) -> PlayState {
         let state = self.play_state(id);
         let running = self.animations[&id].css.as_ref().is_some_and(|css| match css.last_phase() {
             Phase::After => self.ended_transitions.contains(&id),
-            _ => css.seeked,
+            _ => css.seeked || self.skipped.contains(&id),
         });
         if state == PlayState::Finished && running {
             return PlayState::Running;

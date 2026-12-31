@@ -1911,16 +1911,15 @@ impl RealmArena {
         out
     }
 
-    // Is `node` in `root`'s flat tree, `root` itself included?
+    // Is `node` in `root`'s flat tree, `root` itself included — and in no contents skipped, `root`'s or of what is in it (Chrome
+    // and Firefox)?
     fn holds(&self, root: NodeId, node: NodeId) -> bool {
+        let skipping = self.content_visibility.may_skip();
         let mut at = Some(node);
-        while let Some(n) = at {
-            if n == root {
-                return true;
-            }
-            at = crate::geometry::flat_parent(self, n);
+        while let Some(n) = at.filter(|&n| n != root) {
+            at = crate::geometry::flat_parent(self, n).filter(|&p| !skipping || !crate::rendered::skips(self, p));
         }
-        false
+        at.is_some()
     }
 
     // …on a line of its own: no control's in it, whose value is on lines of the control's.

@@ -61,10 +61,20 @@ impl SelectionHandle {
     }
     // The range is `range` now (none: the selection is empty), selected in `direction`.
     fn select(&self, scope: &mut v8::PinScope<'_, '_>, range: Option<v8::Local<'_, v8::Object>>, direction: u8) {
+        let doc = self.document.get();
+        for (range, doc) in [(self.range(scope), None), (range, doc)] {
+            if let Some(range) = range {
+                crate::ranges::select_in(scope, range.into(), doc);
+            }
+        }
         // SAFETY: as `range`.
         unsafe { (*self.range.get()).reset(scope, range) };
         self.direction.set(direction);
         self.forget_overrides(scope);
+        if let Some(doc) = doc {
+            let range = range.and_then(|range| points(scope, range.into()));
+            crate::content_visibility::hold_selection(scope, doc, range);
+        }
     }
 }
 

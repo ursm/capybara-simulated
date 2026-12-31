@@ -6,7 +6,8 @@ require_relative 'support/engine_global'
 
 # A page some box of which is scrolled is laid out in a rendering update for a change that may move the box (scroll_stirs.rs): one
 # that moves none costs it nothing. A spinner or a toast is on many a page a test has scrolled, and waits on: laid out at every
-# frame for it, one of 2000 rows took twenty times as long to wait a second.
+# frame for it, one of 2000 rows took twenty times as long to wait a second. So it is of one with a box that skips its contents
+# away from the viewport.
 RSpec.describe 'the layouts of a scrolled page', engine_global: true do
   def page(body)
     html = %(<!DOCTYPE html><meta charset="utf-8"><title>page</title>#{body})
@@ -23,6 +24,13 @@ RSpec.describe 'the layouts of a scrolled page', engine_global: true do
   end
 
   def scrolled(at = 500)
+    changing.tap {|session| session.execute_script("scrollTo(0, #{at})") }
+  end
+
+  # …or one with a box that skips its contents away from the viewport (content_visibility.rs), scrolled nowhere.
+  def skipping = changing('<div style="content-visibility:auto">far</div>')
+
+  def changing(rest = '')
     session = page(<<~HTML)
       <style>
         @keyframes spin { to { transform: rotate(360deg) } }
@@ -35,8 +43,9 @@ RSpec.describe 'the layouts of a scrolled page', engine_global: true do
       <i id="inline">x</i>
       <div id="contents" style="display:contents">x</div>
       <div id="rows">#{'<p>row</p>' * 100}</div>
+      #{rest}
     HTML
-    session.execute_script("scrollTo(0, #{at}); window.tick = (step) => { let n = 0; setInterval(() => step(++n), 16) }")
+    session.execute_script("window.tick = (step) => { let n = 0; setInterval(() => step(++n), 16) }")
     session
   end
 
@@ -45,18 +54,20 @@ RSpec.describe 'the layouts of a scrolled page', engine_global: true do
     'one that is inline, and does not turn' => "inline.style.animation = 'spin 1s linear infinite'",
     'one that is no box'                    => "contents.style.animation = 'spin 1s linear infinite'",
     'an opacity pulse'                      => "spinner.style.animation = 'pulse 1s linear infinite'",
+    'a tooltip'                             => 'tick((n) => { spinner.title = n })',
     'the title'                             => 'tick((n) => { document.title = `page ${n}` })',
     'the text of a toast'                   => 'tick((n) => { toast.textContent = `saved ${n}` })',
     'a toast that slides in'                => 'tick((n) => { toast.style.transform = `translateY(${n % 50}px)` })'
   }.each do |what, script|
     it "are none for #{what}" do
-      expect(layouts(scrolled, script)).to eq(0)
+      expect([scrolled, skipping].map {|session| layouts(session, script) }).to eq([0, 0])
     end
   end
 
   it 'are made for what may move it' do
-    expect(layouts(scrolled, "spinner.style.animation = 'widen 1s linear infinite'")).to be > 5
-    expect(layouts(scrolled, 'tick((n) => { rows.lastElementChild.textContent = n })')).to be > 5
+    ["spinner.style.animation = 'widen 1s linear infinite'", 'tick((n) => { rows.lastElementChild.textContent = n })'].each do |script|
+      expect([scrolled, skipping].map {|session| layouts(session, script) }).to all(be > 5), script
+    end
   end
 
   # (…a box translated is as far as the page scrolls: one back in it leaves the page past its end, and tells it so — Chrome 159,

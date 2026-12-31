@@ -1,15 +1,14 @@
-// The scrollers in contents nobody sees — skipped ones (a closed `<details>`'s, a `content-visibility: hidden` box's), or a
-// `content-visibility: auto` box's far from the viewport. Chrome and Firefox lay those out as they are shown, or as a script
+// The scrollers in contents nobody sees: skipped ones, a closed `<details>`'s, a `content-visibility: hidden` box's or an `auto`
+// one's away from the viewport (content_visibility.rs). Chrome and Firefox lay those out as they are shown, or as a script
 // asks for the geometry of something in them; the layout here has them all along, so what it would do to a scroller there
 // waits until then: the clamp of its offset to its range (geometry.rs `clamped_scrolls`), its adjustment by its anchor
 // (scroll_anchoring.rs) and the way back to its snap position (scroll_snap.rs), by the last of the layouts it waited
 // through. (Firefox 162 drops the adjustment of an anchor in a closed `<details>`, where Chrome 159 makes it as it opens.)
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use style::computed_values::content_visibility::T as ContentVisibility;
 
 use crate::dom::{NodeId, RealmArena};
-use crate::geometry::{flat_inclusive_ancestor, flat_parent, rendered_box};
+use crate::geometry::flat_parent;
 
 // …of a realm's last layout, each with the innermost box that hides it: those scrolled, and the snap containers.
 #[derive(Default)]
@@ -26,7 +25,7 @@ impl Waiting {
     }
     // `scrollers` that are hidden made to wait, once each, and the others told.
     fn hidden_of(&mut self, arena: &RealmArena, scrollers: impl Iterator<Item = NodeId>) -> Vec<NodeId> {
-        let mut hiders = Hiders { hides, known: FxHashMap::default() };
+        let mut hiders = Hiders { hides: crate::rendered::skips, known: FxHashMap::default() };
         let mut shown = Vec::new();
         for scroller in scrollers {
             match hiders.of(arena, scroller) {
@@ -100,21 +99,7 @@ impl Hiders {
     }
 }
 
-// Whether nobody sees the contents of box `id`.
-fn hides(arena: &RealmArena, id: NodeId) -> bool {
-    may_hide(arena, id) && (crate::style::primary_style(arena, id).is_some_and(|style| crate::style::skips_contents(&style)) || !near(arena, id))
-}
-// …or may, as its style is: a `content-visibility: auto` box's near the viewport are seen.
+// Whether box `id` may skip its contents, wherever the user looks.
 fn may_hide(arena: &RealmArena, id: NodeId) -> bool {
-    let Some(style) = crate::style::primary_style(arena, id) else { return false };
-    crate::style::skips_contents(&style)
-        || style.get_box().content_visibility == ContentVisibility::Auto && crate::style::takes_size_containment(&style.get_box().clone_display())
-}
-// Whether box `id` is within half a viewport of the viewport (Firefox's margin; Chrome's is one and a half, which css-contain-2
-// leaves to the UA), or holds the focus.
-fn near(arena: &RealmArena, id: NodeId) -> bool {
-    let port = arena.layout_root.and_then(|root| crate::scroll_into_view::scrollport(arena, root, true));
-    let (Some([x, y, w, h]), Some([_, _, vw, vh])) = (rendered_box(arena, id), port) else { return true };
-    let within = |at: f64, size: f64, port: f64| at <= port * 1.5 && at + size >= -port * 0.5;
-    within(x, w, vw) && within(y, h, vh) || arena.focus.is_some_and(|f| flat_inclusive_ancestor(arena, id, f))
+    crate::style::primary_style(arena, id).is_some_and(|style| crate::content_visibility::may_skip(arena, id, &style))
 }

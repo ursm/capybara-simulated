@@ -31,6 +31,8 @@ pub(crate) struct RangeHandle {
     dead: RefCell<Weak<Dead>>,
     // The boundary containers' objects, start and end. Written on the main thread only.
     containers: [UnsafeCell<v8::TracedReference<v8::Object>>; 2],
+    // The document it is the selection's range of.
+    selected_in: Cell<Option<NodeId>>,
 }
 
 unsafe impl GarbageCollected for RangeHandle {
@@ -196,6 +198,7 @@ fn construct(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         id: Cell::new(None),
         dead: RefCell::new(dead),
         containers: [UnsafeCell::new(v8::TracedReference::empty()), UnsafeCell::new(v8::TracedReference::empty())],
+        selected_in: Cell::new(None),
     };
     let heap = scope.get_cpp_heap().expect("RangeBase is installed only on an isolate with a C++ heap");
     // SAFETY: the handle is moved onto the cppgc heap and its pointer straight into the wrapper, which traces it.
@@ -364,6 +367,17 @@ fn place(scope: &mut v8::PinScope<'_, '_>, ptr: &v8::cppgc::UnsafePtr<RangeHandl
         if which == w || which == BOTH {
             set_point(scope, h, w, node);
         }
+    }
+    if let Some(doc) = h.selected_in.get() {
+        let points = ranges(scope).entries.get(id as usize).and_then(|e| e.as_ref()).map(|e| e.points.map(|b| (b.node, b.offset)));
+        crate::content_visibility::hold_selection(scope, doc, points);
+    }
+}
+// `range` is what is selected in document `doc` (none: in no document any more).
+pub(crate) fn select_in(scope: &mut v8::PinScope<'_, '_>, range: v8::Local<'_, v8::Value>, doc: Option<NodeId>) {
+    if let Some(ptr) = handle_of(scope, range) {
+        // SAFETY: the handle lives while its object does, which the caller holds.
+        unsafe { ptr.as_ref() }.selected_in.set(doc);
     }
 }
 
@@ -656,29 +670,32 @@ fn range_rects(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     let Some([s, e]) = entry_points(scope, args.get(0)) else { return };
     let cid = realm_id(scope);
     // (…a read of each node it selects, in contents nobody sees too: Chrome 159; Firefox 162 of what is where it starts alone)
-    if !crate::dom::realm(scope, cid).waiting_scrollers.is_empty() {
-        for part in selected(crate::dom::realm(scope, cid), s, e) {
-            let (Selected::Element(read) | Selected::Text(read, ..)) = part;
-            crate::walk_ops::settle_waiting(scope, cid, Some(read));
+    let parts = selected(crate::dom::realm(scope, cid), s, e);
+    let kept = crate::clip_path::Clips::default();
+    for part in &parts {
+        let &(Selected::Element(read) | Selected::Text(read, ..)) = part;
+        if crate::dom::realm(scope, cid).in_skipped_contents(read, &kept) {
+            crate::walk_ops::measured(scope, cid, read);
         }
     }
-    let rects = crate::text_geometry::with_text(scope, cid, |arena, g| rects_of(arena, g, s, e).concat()).unwrap_or_default();
+    let rects = crate::text_geometry::with_text(scope, cid, |arena, g| rects_of(arena, g, &parts).concat()).unwrap_or_default();
     let rects = if args.get(1).boolean_value(scope) { bounding_rect(&rects).to_vec() } else { rects };
     rv.set(crate::dom::f64_array(scope, &rects).into());
 }
-// …between two points, the first of them not after the second, by the text geometry `g`.
-fn rects_of(arena: &RealmArena, g: &crate::text_geometry::TextView, s: Boundary, e: Boundary) -> Vec<[f64; 4]> {
+// …of what a range selects, by the text geometry `g`.
+fn rects_of(arena: &RealmArena, g: &crate::text_geometry::TextView, parts: &[Selected]) -> Vec<[f64; 4]> {
     let mut rects = Vec::new();
-    for part in selected(arena, s, e) {
+    for part in parts {
         rects.extend(match part {
-            Selected::Element(el) => crate::geometry::client_rects(arena, el).unwrap_or_default(),
-            Selected::Text(t, from, to) => crate::svg_text::text_rects(arena, t, from, to).unwrap_or_else(|| arena.text_rects(g, t, from, to)),
+            &Selected::Element(el) => crate::geometry::client_rects(arena, el).unwrap_or_default(),
+            &Selected::Text(t, from, to) => crate::svg_text::text_rects(arena, t, from, to).unwrap_or_else(|| arena.text_rects(g, t, from, to)),
         });
     }
     rects
 }
+// …between two points, the first of them not after the second.
 pub(crate) fn rects_between(arena: &RealmArena, g: &crate::text_geometry::TextView, (s, so): (NodeId, u32), (e, eo): (NodeId, u32)) -> Vec<[f64; 4]> {
-    rects_of(arena, g, Boundary { node: s, offset: so }, Boundary { node: e, offset: eo })
+    rects_of(arena, g, &selected_between(arena, (s, so), (e, eo)))
 }
 // …and what they select.
 pub(crate) fn selected_between(arena: &RealmArena, (s, so): (NodeId, u32), (e, eo): (NodeId, u32)) -> Vec<Selected> {

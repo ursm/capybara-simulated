@@ -628,6 +628,7 @@ RSpec.describe 'the Rust walk puts back what did not change', engine_global: tru
     'a class that restyles no box' => 't.className = "red"',
     'a data attribute'             => 't.dataset.controller = "x"',
     'an ARIA attribute'            => 't.setAttribute("aria-expanded", "true"); t.removeAttribute("aria-expanded")',
+    'a title'                      => 't.title = "x"',
     'a style that moves no box'    => 't.style.color = "red"',
     'a focus, and such a class'    => 'k.focus(); t.className = "red"'
   }.freeze
@@ -635,6 +636,10 @@ RSpec.describe 'the Rust walk puts back what did not change', engine_global: tru
     it "lays nothing out for #{what}" do
       expect(passes_of(%(<style>.red, #k:focus { color: red }</style><button id="k">k</button><div id="t">text</div>), write)).to eq([0, false])
     end
+  end
+
+  it 'lays an image button out for its title, which it is labelled by' do
+    expect(passes_of('<input type="image" id="t">', 't.title = "a long label of it"')).to match([be > 0, true])
   end
 
   it 'lays nothing out for a class of a control no rule names' do

@@ -208,6 +208,7 @@ RSpec.describe 'layout reuse across dynamic style state', engine_global: true do
   # a refusal does not concern still got its reuse — refusing categorically instead measured 2-7 % slower across
   # Discourse / Redmine / Avo. Each was first found in an earlier layout's reuse; the shapes are what any reuse has to
   # get right, and the Rust walk's (`walk_reuse.rs`) is held to them.
+  # (`touched` is an attribute that says nothing, whose write has its element walked again.)
   describe 'the reuse refusals' do
     # `script`'s value, how many records the Rust walk spliced back across it rather than built (`Walk::splice`), and
     # how many it walked.
@@ -248,7 +249,7 @@ RSpec.describe 'layout reuse across dynamic style state', engine_global: true do
       s.evaluate_script(read)                  # (…the first layout, outside what is counted)
       value, _, walked = reused_around(s, <<~JS)
         const before = #{read};
-        document.getElementById('pad').setAttribute('title', '1');
+        document.getElementById('pad').setAttribute('touched', '1');
         return [before, #{read}];
       JS
       expect(value).to eq([floated, floated])
@@ -277,7 +278,7 @@ RSpec.describe 'layout reuse across dynamic style state', engine_global: true do
         (() => {
           const y = () => #{read};
           const before = y();
-          document.getElementById('mid').setAttribute('title', '1');   // generation 1
+          document.getElementById('mid').setAttribute('touched', '1');   // generation 1
           const gen1 = y();
           document.getElementById('pad').style.height = '30px';         // generation 2, a different site
           return [before, gen1, y()];
@@ -301,7 +302,7 @@ RSpec.describe 'layout reuse across dynamic style state', engine_global: true do
         (() => {
           const y = () => document.getElementById('i').getBoundingClientRect().y;
           const out = [y()];
-          for (let k = 1; k < 6; k++) { document.getElementById('t').setAttribute('title', String(k)); out.push(y()); }
+          for (let k = 1; k < 6; k++) { document.getElementById('t').setAttribute('touched', String(k)); out.push(y()); }
           return out;
         })()
       JS
@@ -317,7 +318,7 @@ RSpec.describe 'layout reuse across dynamic style state', engine_global: true do
         (() => {
           const y = () => document.getElementById('i').getBoundingClientRect().y;
           const out = [y()];
-          for (let k = 1; k < 4; k++) { document.getElementById('t').setAttribute('title', String(k)); out.push(y()); }
+          for (let k = 1; k < 4; k++) { document.getElementById('t').setAttribute('touched', String(k)); out.push(y()); }
           return out;
         })()
       JS
@@ -331,7 +332,7 @@ RSpec.describe 'layout reuse across dynamic style state', engine_global: true do
           (() => {
             const y = () => document.getElementById('i').getBoundingClientRect().y;
             const out = [y()];
-            for (let k = 1; k < 4; k++) { document.getElementById('t').setAttribute('title', String(k)); out.push(y()); }
+            for (let k = 1; k < 4; k++) { document.getElementById('t').setAttribute('touched', String(k)); out.push(y()); }
             return out;
           })()
         JS
@@ -515,7 +516,7 @@ RSpec.describe 'layout reuse across dynamic style state', engine_global: true do
       value, spliced = reused_around(c, <<~JS)
         const x = () => document.getElementById('main').getBoundingClientRect().x;   // …laid out once BEFORE the mutation
         const before = x();
-        document.getElementById('hdr').setAttribute('title', '1');
+        document.getElementById('hdr').setAttribute('touched', '1');
         return [before, x()];
       JS
       expect(value[0]).to eq(value[1])

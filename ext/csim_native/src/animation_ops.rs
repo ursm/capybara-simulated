@@ -51,12 +51,7 @@ fn timeline_now(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArg
 
 // The document timeline at its time (`RealmArena::timeline_time`), before an op reads or moves an animation.
 fn at_time(engine: &mut StyleEngine, arena: &RealmArena) {
-    at_clock(engine, arena.timeline_time(arena.cur()));
-}
-fn at_clock(engine: &mut StyleEngine, now: f64) {
-    if engine.web_animations.timeline_time != Some(now) {
-        engine.web_animations_op(|model| model.set_timeline_time(now));
-    }
+    engine.timeline_to(arena, arena.timeline_time(arena.cur()));
 }
 
 // The time to the next frame an animation the style engine of realm `realm` runs is due one at — waiting on a frame (0),
@@ -78,7 +73,9 @@ fn frame_delay(scope: &mut v8::PinScope<'_, '_>, realm: i32, iterations: bool) -
         if engine.web_animations.idle_at(now) || d.arena.realm_state(realm).is_none() || d.arena.rendering_held(realm) {
             return;
         }
-        at_clock(engine, now);
+        let Some(arena) = d.arena.enter_known(realm) else { return };
+        engine.timeline_to(arena, now);
+        engine.find_skipped_animations(arena);
         delay = engine.web_animations.next_frame_delay(iterations);
     });
     let event_loop = &dom(scope).arena.event_loop;
@@ -821,6 +818,8 @@ fn anim_adopt(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         let model = &mut engine.web_animations;
         let Some(a) = model.animations.get_mut(&id) else { return };
         a.handled = true;
+        model.read(id);
+        let Some(a) = model.animations.get(&id) else { return };
         let effect = a.effect;
         let (name, kind) = match &a.css {
             Some(css) => (Some(css.name()), if css.transition().is_some() { "transition" } else { "animation" }),

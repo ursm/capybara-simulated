@@ -302,6 +302,7 @@ pub(crate) static ELEMENT_EVENT_HANDLERS: &[&str] = &[
     "onclick",
     "onclose",
     "oncommand",
+    "oncontentvisibilityautostatechange",
     "oncontextlost",
     "oncontextmenu",
     "oncontextrestored",

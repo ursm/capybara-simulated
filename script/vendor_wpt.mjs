@@ -375,6 +375,10 @@ const TREES = [
                                        // changes, `overflow-anchor`, the suppression triggers (scroll_anchoring.rs)
                                        // — what keeps a lazy frame growing above the fold from pushing the
                                        // content a test just scrolled to out of the viewport.
+  'css/css-contain/content-visibility', // `content-visibility`: what a box that skips its contents measures, paints, hits and
+                                       // answers, and when an `auto` one skips them.
+  'css/css-sizing/contain-intrinsic-size', // `contain-intrinsic-size`: the size a box of size containment is given for its
+                                       // contents', and the one it remembers of them (`auto`).
   'css/css-sizing/aspect-ratio',       // `aspect-ratio`: a box's preferred aspect ratio, a replaced element's
                                        // natural one overridden or kept (`auto`) — the box layout sizes an
                                        // `aspect-video` / `aspect-square` card from it. Reftests and
@@ -630,6 +634,7 @@ const SUPPORT_FILES = [
   // reference is missing can only be reported as a failure — see
   // WptRunner#run_reftest.
   'css/reference/blank.html',
+  'css/reference/green.html',
   'css/reference/nothing.html',
   'css/reference/ref-filled-green-100px-square-only.html',
   'css/reference/ref-filled-green-100px-square.xht',

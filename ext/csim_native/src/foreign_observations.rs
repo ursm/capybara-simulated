@@ -12,6 +12,8 @@ use crate::dom::{NodeId, RealmArena};
 // Which kind of observer holds the foreign target, a bit each.
 pub(crate) const RESIZE: u8 = 1;
 pub(crate) const INTERSECTION: u8 = 2;
+// …or, no observer, that its boxes are near the viewport through the documents it is nested in (content_visibility.rs).
+pub(crate) const CONTENT_VISIBILITY: u8 = 4;
 
 #[derive(Default)]
 pub(crate) struct ForeignObservations {
@@ -69,9 +71,9 @@ impl RealmArena {
         fo.asked.extend(&ask);
         ask
     }
-    // …and those whose IntersectionObservers do.
-    pub(crate) fn foreign_intersection_observers(&self) -> Vec<i32> {
-        self.foreign_observations.realms.iter().filter(|&&(_, kinds)| kinds & INTERSECTION != 0).map(|&(r, _)| r).collect()
+    // …and those that do by where it is in the viewport.
+    pub(crate) fn foreign_viewport_observers(&self) -> Vec<i32> {
+        self.foreign_observations.realms.iter().filter(|&&(_, kinds)| kinds & (INTERSECTION | CONTENT_VISIBILITY) != 0).map(|&(r, _)| r).collect()
     }
     // …realm `cid`'s update ran: a change after it asks it again.
     pub(crate) fn foreign_observations_ran(&mut self, cid: i32) {

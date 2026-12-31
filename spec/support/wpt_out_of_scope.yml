@@ -139039,6 +139039,42 @@ css/css-conditional/container-queries/scroll-state/scroll-state-stuck-snapshot.t
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+css/css-contain/content-visibility/content-visibility-099.html:
+- name: "== css/css-contain/content-visibility/content-visibility-099-ref.html (both renderings blank)"
+  reason: 'The correct rendering IS blank: the element is `visibility: hidden` by the end. The runner''s blank-comparison guard (WptRunner::REFTEST_BLANK_SUFFIX) cannot tell that from a painter that drew nothing, and no driver fix can ever clear it.'
+css/css-contain/content-visibility/content-visibility-on-root-svg.html:
+- name: "== css/css-contain/content-visibility/content-visibility-on-root-svg-ref.html (both renderings blank)"
+  reason: 'The correct rendering IS blank: the `<svg>` skips all it holds. The runner''s blank-comparison guard (WptRunner::REFTEST_BLANK_SUFFIX) cannot tell that from a painter that drew nothing, and no driver fix can ever clear it.'
+css/css-contain/content-visibility/content-visibility-paint-containment-004.html:
+- name: "== css/css-contain/content-visibility/content-visibility-paint-containment-004-ref.html (both renderings blank)"
+  reason: 'The correct rendering IS blank: what is written is in contents that are hidden. The runner''s blank-comparison guard (WptRunner::REFTEST_BLANK_SUFFIX) cannot tell that from a painter that drew nothing, and no driver fix can ever clear it.'
+css/css-contain/content-visibility/content-visibility-size-containment-001.html:
+- name: "content-visibility: auto, after being focused/unfocused"
+  reason: 'The test has a box that was shown go back to no size as it is skipped again. Chrome 159 and Firefox 162 both keep the size it had, so it is not 0 wide (measured 2026-12-31: both fail these three), and so does WPT contain-intrinsic-size/auto-013.html, "content-visibility: auto forces contain-intrinsic-size to gain an auto value", where css-sizing-4 §5.2.1 has a size remembered for "a contain-intrinsic-size/auto keyword" alone. The driver does what they do (CLAUDE.md rule 1, case 4).'
+- name: "content-visibility: auto, after being selected/unselected"
+  reason: 'The test has a box that was shown go back to no size as it is skipped again. Chrome 159 and Firefox 162 both keep the size it had, so it is not 0 wide (measured 2026-12-31: both fail these three), and so does WPT contain-intrinsic-size/auto-013.html, "content-visibility: auto forces contain-intrinsic-size to gain an auto value", where css-sizing-4 §5.2.1 has a size remembered for "a contain-intrinsic-size/auto keyword" alone. The driver does what they do (CLAUDE.md rule 1, case 4).'
+- name: "content-visibility: auto, changing proximity to the viewport"
+  reason: 'The test has a box that was shown go back to no size as it is skipped again. Chrome 159 and Firefox 162 both keep the size it had, so it is not 0 wide (measured 2026-12-31: both fail these three), and so does WPT contain-intrinsic-size/auto-013.html, "content-visibility: auto forces contain-intrinsic-size to gain an auto value", where css-sizing-4 §5.2.1 has a size remembered for "a contain-intrinsic-size/auto keyword" alone. The driver does what they do (CLAUDE.md rule 1, case 4).'
+css/css-contain/content-visibility/content-visibility-svg-forced-layout.html:
+- name: "== css/reference/blank.html (both renderings blank)"
+  reason: 'The correct rendering IS blank: the text is on a path in contents that are hidden. The runner''s blank-comparison guard (WptRunner::REFTEST_BLANK_SUFFIX) cannot tell that from a painter that drew nothing, and no driver fix can ever clear it.'
+css/css-contain/content-visibility/content-visibility-svg-gradient.html:
+- name: "== css/reference/blank.html (both renderings blank)"
+  reason: 'The correct rendering IS blank: the gradient is in contents that are hidden, so it paints nothing. The runner''s blank-comparison guard (WptRunner::REFTEST_BLANK_SUFFIX) cannot tell that from a painter that drew nothing, and no driver fix can ever clear it.'
+css/css-contain/content-visibility/content-visibility-svg-resources.html:
+- name: "== css/reference/blank.html (both renderings blank)"
+  reason: 'The correct rendering IS blank: what is drawn is by resources in contents that are hidden. The runner''s blank-comparison guard (WptRunner::REFTEST_BLANK_SUFFIX) cannot tell that from a painter that drew nothing, and no driver fix can ever clear it.'
+css/css-contain/content-visibility/content-visibility-vs-scrollIntoView-002.html:
+- name: "== css/css-contain/content-visibility/content-visibility-vs-scrollIntoView-002-ref.html (both renderings blank)"
+  reason: 'The correct rendering IS blank: the text is past the edge its box clips it at. The runner''s blank-comparison guard (WptRunner::REFTEST_BLANK_SUFFIX) cannot tell that from a painter that drew nothing, and no driver fix can ever clear it.'
+css/css-contain/content-visibility/media-events-deferred-in-skipped-iframe.html:
+- name: "An iframe skipped by content-visibility: hidden defers media events in its document"
+  reason: 'Chrome 159 and Firefox 162 both fire the events as they come while the element is skipped (measured 2026-12-31: both fail with the same events told), where css-contain-2 §4 has "Events queued by the media element while skipped" wait. The driver does what they do (CLAUDE.md rule 1, case 4).'
+css/css-contain/content-visibility/media-events-deferred-while-skipped.html:
+- name: "Leaving a skipped subtree dispatches the deferred media events"
+  reason: 'Chrome 159 and Firefox 162 both fire the events as they come while the element is skipped (measured 2026-12-31: both fail with the same events told), where css-contain-2 §4 has "Events queued by the media element while skipped" wait. The driver does what they do (CLAUDE.md rule 1, case 4).'
+- name: "content-visibility: hidden defers media events until the element stops being skipped"
+  reason: 'Chrome 159 and Firefox 162 both fire the events as they come while the element is skipped (measured 2026-12-31: both fail with the same events told), where css-contain-2 §4 has "Events queued by the media element while skipped" wait. The driver does what they do (CLAUDE.md rule 1, case 4).'
 css/css-flexbox/fieldset-as-container-justify-center.tentative.html:
 - name: ".item 1"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux

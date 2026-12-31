@@ -8,7 +8,7 @@
 
 use crate::close_watchers::{OrTerminated, Owner, Stop};
 use crate::toggle_tasks::Tracker;
-use crate::dom::{dom, nid_arg, realm_id, NodeId, NodeKind, RealmArena, STATE_ACTIVE, STATE_FOCUSED, STATE_FULLSCREEN, STATE_HOVERED, STATE_MODAL, STATE_POPOVER_OPEN};
+use crate::dom::{dom, nid_arg, realm_id, NodeId, NodeKind, RealmArena, STATE_ACTIVE, STATE_FOCUSED, STATE_FULLSCREEN, STATE_HOVERED, STATE_MODAL, STATE_POPOVER_OPEN, STATE_TOP_LAYER};
 
 // What a request to close a dialog holds until its close watcher closes it (HTML "request to close the dialog"): whether
 // it enables the watcher, whatever the dialog's `closedby` ("enable close watcher for request close"), and the return
@@ -78,9 +78,13 @@ impl RealmArena {
         const LEAVING: u32 = STATE_MODAL | STATE_FOCUSED | STATE_HOVERED | STATE_ACTIVE;
         let mut stack = vec![root];
         let (mut leave, mut dialogs, mut popovers, mut fullscreen) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let sizes = self.content_visibility.any();
+        let (mut sized, mut topmost) = (false, false);
         while let Some(id) = stack.pop() {
+            sized |= sizes && self.content_visibility.removed(id);
             let Some(n) = self.get(id) else { continue };
             if n.kind == NodeKind::Element {
+                topmost |= n.state & STATE_TOP_LAYER != 0;
                 if n.state & STATE_POPOVER_OPEN != 0 {
                     popovers.push(id);
                 }
@@ -98,6 +102,13 @@ impl RealmArena {
             // (…in shadow-including tree order, as DOM's remove runs them)
             stack.extend(n.children.iter().rev().copied());
             stack.extend(n.shadow_root);
+        }
+        if sized {
+            self.owe_content_visibility();
+        }
+        // (…what was in the top layer keeps showing what it was in until the next rendering update)
+        if let Some(parent) = parent.filter(|_| topmost) {
+            self.release_content(parent);
         }
         let changed = !leave.is_empty() || !popovers.is_empty() || !fullscreen.is_empty();
         for el in fullscreen {

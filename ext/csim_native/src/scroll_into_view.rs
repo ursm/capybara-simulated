@@ -6,6 +6,7 @@
 use style::values::computed::{Length, NonNegativeLengthPercentageOrAuto};
 use style::values::generics::length::GenericLengthPercentageOrAuto;
 
+use crate::content_visibility::open_around;
 use crate::dom::{dom, nid_arg, realm, realm_id, NodeId, RealmArena};
 use crate::geometry::{
     box_style, edges, inverse_homography, is_fixed, is_table_box, laid, laid_out_box, rendered_box, scroll_range, scrolled_by, scrollport_edges, scrolls_content, transform_chain, transformed_rect,
@@ -394,14 +395,16 @@ fn make(scope: &mut v8::PinScope<'_, '_>, cid: i32, moves: Vec<(NodeId, [f64; 2]
 // …And on out through the documents of the navigables this one's is in, to the first not of its origin ("If the Document
 // associated with the element is not same origin with the Document associated with the scrolling box, terminate these
 // steps"): each with the box where it then is in the last one's viewport (`frame_plan`).
-// …And nothing scrolled for an element in contents its page skips — a `hidden=until-found`'s, a closed `<details>`' — which
-// are measured but not shown (Chrome, Firefox): a fragment navigation reveals its target first (document_scroll.rs). What
+// …And nothing scrolled for an element in contents its page hides — a `hidden=until-found`'s, a closed `<details>`' — which
+// are measured but not shown (Chrome, Firefox), where those an `auto` box skips are shown first (content_visibility.rs
+// `open_around`): a fragment navigation reveals its target first (document_scroll.rs). What
 // waited in them to be moved is, as by a read there (`lay_out_for`; Chrome 159, and Firefox 162 in contents far away alone,
 // which snaps a closed `<details>`' as it opens).
 pub(crate) fn scroll_into_view(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, block: Align, inline: Align) {
     if lay_out_for(scope, cid, id).is_err() {
         return;
     }
+    open_around(scope, cid, id);
     let arena = realm(scope, cid);
     if Skipped::default().node(arena, id) {
         return;
@@ -480,7 +483,8 @@ fn scroll_frames(scope: &mut v8::PinScope<'_, '_>, cid: i32, mut target: Option<
         if by == By::Page && !crate::realm_location::same_origin(scope, cid, outer) || lay_out_realm(scope, outer).is_err() {
             break;
         }
-        // (…none for a frame in contents its page skips, nor what waited in them moved: Chrome 159, Firefox 162)
+        open_around(scope, outer, container);
+        // (…none for a frame in contents its page hides, nor what waited in them moved: Chrome 159, Firefox 162)
         if Skipped::default().node(realm(scope, outer), container) {
             break;
         }
@@ -535,6 +539,7 @@ pub(crate) fn scroll_if_needed(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: N
     if lay_out_for(scope, cid, id).is_err() {
         return false;
     }
+    open_around(scope, cid, id);
     let plan = planned(scope, cid, |arena| if_needed_plan(arena, id, nearest));
     let moved = make(scope, cid, plan);
     // (…and what goes with it, as the user is then to find it)
