@@ -1940,10 +1940,11 @@ impl KeyGesture {
                     // restores, left as it is — cut at `maxlength`, the caret after it, as typing leaves it: Tribute /
                     // inline-autocomplete read `selectionStart` to find the trigger character before the cursor)
                     SET_TYPE => self.tell(Step::Type(n, text, crate::text_selection::TYPE_WHOLE)),
-                    // (…a number field keeps what the user typed: out of its range or off its step is a constraint it
+                    // (…a number field keeps what the user typed, of it what one takes key by key — `1,234` is 1234, as Selenium
+                    // with Chrome has it; with Firefox, and Cuprite, '' — : out of its range or off its step is a constraint it
                     // now suffers, text that is no number sanitizing to "" with badInput — flatpickr's minute input,
                     // `type=number step=5`, keeps a typed 17)
-                    SET_LIVE => self.tell(Step::Write(n, text, WRITE_LIVE)),
+                    SET_LIVE => self.tell(Step::Write(n, crate::text_selection::number_takes(&[], &text, &[]), WRITE_LIVE)),
                     SET_SANITIZED => self.tell(Step::Write(n, text, WRITE_SANITIZED)),
                     // (…an attribute write, recorded for MutationObserver and a context change for `[value=…]` rules)
                     SET_VALUE_ATTRIBUTE => self.tell(Step::Write(n, text, WRITE_ATTRIBUTE)),
