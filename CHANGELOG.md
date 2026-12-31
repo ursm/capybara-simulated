@@ -147,6 +147,7 @@
 - **`:muted`, `:seeking` and `:buffering`** match a `<video>` or an `<audio>` by its state (`:stalled` and `:volume-locked` are known, and
   match none).
 - `font-variant-emoji` is a property, and `font` and `font-variant` reset it.
+- A shadow root keeps its `adoptedStyleSheets` as its host is moved into a `<template>`'s contents and out of them.
 
 ### Canvas
 
