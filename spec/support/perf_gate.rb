@@ -30,7 +30,7 @@ require_relative 'instruction_counter'
 #      its workers or keeps them as the moment has it, and only the sum stays put. Held within INSTRUCTIONS_TOLERANCE
 #      either way, for one figure per architecture.
 #
-#      Where no counter runs — GitHub's runners may have none, macOS has none — the WALL RATIO stands in, and only
+#      Where no counter runs — GitHub's runners have none, nor has macOS — the WALL RATIO stands in, and only
 #      WARNS: the workload's wall time over a fixed pure-V8 arithmetic loop's, measured on the SAME machine in the SAME
 #      run. The loop only ROUGHLY normalizes machine speed: it does no host calls, allocation or GC, while the workload
 #      crosses the Ruby-V8 boundary, allocates DOM and triggers GC, so contention / JIT tier-up touch the two
