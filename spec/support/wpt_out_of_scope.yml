@@ -168711,6 +168711,86 @@ dom/nodes/Document-createEvent.https.html:
     APIs is the UA''s choice, which a desktop with no touch screen — headless Chrome
     and Firefox, measured — makes as this driver does (no ontouch* anywhere, createEvent(''touchevent'')
     NotSupportedError).'
+dom/nodes/Document-insertion-mutated-in-unload.https.html:
+- name: Document after() when an unload handler appends an element to the document
+  reason: >-
+    The test's frame hears `unload` as it is removed from the page, which no frame
+    does here: HTML's removing steps fire none ("destroy a document and its descendants"),
+    and CLAUDE.md keeps to the text there, against Chrome 159 and Firefox 162, as
+    Chromium is trying it (whatwg/html#10194; 2026-12-24). What the test is about,
+    the validity asked again once the frame is gone, is held by spec/insertion_validity_spec.rb
+    through `navigateerror`.
+- name: Document append() when an unload handler appends an element to the document
+  reason: >-
+    The test's frame hears `unload` as it is removed from the page, which no frame
+    does here: HTML's removing steps fire none ("destroy a document and its descendants"),
+    and CLAUDE.md keeps to the text there, against Chrome 159 and Firefox 162, as
+    Chromium is trying it (whatwg/html#10194; 2026-12-24). What the test is about,
+    the validity asked again once the frame is gone, is held by spec/insertion_validity_spec.rb
+    through `navigateerror`.
+- name: Document appendChild() when an unload handler appends an element to the document
+  reason: >-
+    The test's frame hears `unload` as it is removed from the page, which no frame
+    does here: HTML's removing steps fire none ("destroy a document and its descendants"),
+    and CLAUDE.md keeps to the text there, against Chrome 159 and Firefox 162, as
+    Chromium is trying it (whatwg/html#10194; 2026-12-24). What the test is about,
+    the validity asked again once the frame is gone, is held by spec/insertion_validity_spec.rb
+    through `navigateerror`.
+- name: Document before() when an unload handler appends an element to the document
+  reason: >-
+    The test's frame hears `unload` as it is removed from the page, which no frame
+    does here: HTML's removing steps fire none ("destroy a document and its descendants"),
+    and CLAUDE.md keeps to the text there, against Chrome 159 and Firefox 162, as
+    Chromium is trying it (whatwg/html#10194; 2026-12-24). What the test is about,
+    the validity asked again once the frame is gone, is held by spec/insertion_validity_spec.rb
+    through `navigateerror`.
+- name: >-
+    Document insertBefore() when an unload handler appends an element to the document
+  reason: >-
+    The test's frame hears `unload` as it is removed from the page, which no frame
+    does here: HTML's removing steps fire none ("destroy a document and its descendants"),
+    and CLAUDE.md keeps to the text there, against Chrome 159 and Firefox 162, as
+    Chromium is trying it (whatwg/html#10194; 2026-12-24). What the test is about,
+    the validity asked again once the frame is gone, is held by spec/insertion_validity_spec.rb
+    through `navigateerror`.
+- name: >-
+    Document insertBefore() with a null child when an unload handler appends an element
+    to the document
+  reason: >-
+    The test's frame hears `unload` as it is removed from the page, which no frame
+    does here: HTML's removing steps fire none ("destroy a document and its descendants"),
+    and CLAUDE.md keeps to the text there, against Chrome 159 and Firefox 162, as
+    Chromium is trying it (whatwg/html#10194; 2026-12-24). What the test is about,
+    the validity asked again once the frame is gone, is held by spec/insertion_validity_spec.rb
+    through `navigateerror`.
+- name: Document prepend() when an unload handler appends an element to the document
+  reason: >-
+    The test's frame hears `unload` as it is removed from the page, which no frame
+    does here: HTML's removing steps fire none ("destroy a document and its descendants"),
+    and CLAUDE.md keeps to the text there, against Chrome 159 and Firefox 162, as
+    Chromium is trying it (whatwg/html#10194; 2026-12-24). What the test is about,
+    the validity asked again once the frame is gone, is held by spec/insertion_validity_spec.rb
+    through `navigateerror`.
+- name: >-
+    Document replaceChildren() when an unload handler appends an element to the document
+  reason: >-
+    The test's frame hears `unload` as it is removed from the page, which no frame
+    does here: HTML's removing steps fire none ("destroy a document and its descendants"),
+    and CLAUDE.md keeps to the text there, against Chrome 159 and Firefox 162, as
+    Chromium is trying it (whatwg/html#10194; 2026-12-24). What the test is about,
+    the validity asked again once the frame is gone, is held by spec/insertion_validity_spec.rb
+    through `navigateerror`.
+dom/nodes/ParentNode-replaceChildren-mutated-in-unload.https.html:
+- name: >-
+    ParentNode.replaceChildren() when an unload handler moves the parent into the
+    new child
+  reason: >-
+    The test's frame hears `unload` as it is removed from the page, which no frame
+    does here: HTML's removing steps fire none ("destroy a document and its descendants"),
+    and CLAUDE.md keeps to the text there, against Chrome 159 and Firefox 162, as
+    Chromium is trying it (whatwg/html#10194; 2026-12-24). What the test is about,
+    the validity asked again once the frame is gone, is held by spec/insertion_validity_spec.rb
+    through `navigateerror`.
 dom/nodes/moveBefore/moveBefore-into-disconnecting-subtree-iframe.tentative.html:
 - name: "[harness] ERROR"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux

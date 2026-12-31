@@ -3541,19 +3541,6 @@ dom/idlharness.window.js:
 - XSLTProcessor must be primary interface of new XSLTProcessor()
 dom/lists/DOMTokenList-coverage-for-attributes.html:
 - a.relList in http://www.w3.org/1998/Math/MathML namespace should be DOMTokenList.
-dom/nodes/Document-insertion-mutated-in-unload.https.html:
-- Document after() when an unload handler appends an element to the document
-- Document append() when an unload handler appends an element to the document
-- Document appendChild() when an unload handler appends an element to the document
-- Document before() when an unload handler appends an element to the document
-- Document insertBefore() when an unload handler appends an element to the document
-- Document insertBefore() with a null child when an unload handler appends an element
-  to the document
-- Document prepend() when an unload handler appends an element to the document
-- Document replaceChildren() when an unload handler appends an element to the document
-dom/nodes/ParentNode-replaceChildren-mutated-in-unload.https.html:
-- ParentNode.replaceChildren() when an unload handler moves the parent into the new
-  child
 dom/nodes/ParentNode-replaceChildren.html:
 - Document.replaceChildren() with a DocumentFragment containing a single element,
   replacing an existing doctype and element.

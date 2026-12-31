@@ -1282,6 +1282,9 @@ pub(crate) struct RealmArena {
     pub(crate) child_entries_moved: u64,
     // …and what the last change of a parent's children said of itself as it returned (mutation.rs `CHANGE_*`).
     pub(crate) change_flags: SharedWord,
+    // …and whether a removal has discarded a frame, which may run script, since the last insertion that asked (mutation.rs
+    // `insertion_undone`).
+    pub(crate) frames_discarded: bool,
     // The event types a node has ever had a listener of, and how often a node has gained a store or a type one
     // (node_handle.rs).
     pub(crate) listener_types: crate::node_handle::ListenerTypes,

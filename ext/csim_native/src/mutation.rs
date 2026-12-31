@@ -39,6 +39,8 @@ pub(crate) enum Refusal {
     MoveText,
     // …an element where the Document has another.
     MoveElement,
+    // The node is in another tree by the time it goes into its parent (`insertion_undone`).
+    Taken,
     // Range `insertNode`: a ProcessingInstruction or Comment start node, a parentless Text one, or the node an
     // inclusive ancestor of it.
     RangeStart,
@@ -62,6 +64,7 @@ impl Refusal {
             Refusal::MoveKind { node } => format!("A {} node cannot be moved", type_name(node)),
             Refusal::MoveText => "A Text node cannot be a child of a Document".into(),
             Refusal::MoveElement => "Document can contain only one element child".into(),
+            Refusal::Taken => "The new child has been inserted elsewhere".into(),
             Refusal::RangeStart => "The node may not be inserted at the start of the range".into(),
         };
         (name, message)
@@ -277,16 +280,18 @@ const STEP_REMOVED_FROM: u32 = 3;
 const STEP_SOURCE_INSERTED: u32 = 4;
 
 // What a change of children says of itself as it returns, in the flags every realm's bindings read with no call
-// (`changeFlags`): whether the parent was connected as it began, whether it was refused — a replacement whose reference
-// child the removal's own steps took out (a frame's unload): its removal stands, and it throws — and whether what it
-// inserted asks a select for a reset (validity.rs `affects_selectedness`), which the bindings do once its connection steps ran.
-// An engine algorithm's changes say the first and the last of each (`changes_value`).
+// (`changeFlags`): whether the parent was connected as it began, whether its insertion was refused — the steps of its own
+// removals (a frame's discarding) having left it invalid: its removals stand, and it throws — and whether what it inserted
+// asks a select for a reset (validity.rs `affects_selectedness`), which the bindings do once its connection steps ran. An
+// engine algorithm's changes say the first and the last of each (`changes_value`).
 const CHANGE_CONNECTED: u32 = 1;
 const CHANGE_REFUSED: u32 = 1 << 1;
 const CHANGE_ASKS_RESET: u32 = 1 << 2;
 // …and whether a change of a `<picture>`'s `<source>`s left images owed "update the image data", which the bindings take
 // (image_requests.rs `takePictureImages`).
 const CHANGE_PICTURE_SOURCES: u32 = 1 << 3;
+// …and whether a refused one is a HierarchyRequestError, where a reference child gone from the parent is a NotFoundError.
+const CHANGE_MISPLACED: u32 = 1 << 4;
 
 // What `removing` names: no child (an insertion), every child (replace all), or the one.
 #[derive(Clone, Copy)]
@@ -336,6 +341,8 @@ fn removing_steps(scope: &mut v8::PinScope<'_, '_>, steps: v8::Local<'_, v8::Arr
         let cid = cid.unwrap_or_default();
         let list = nodes_value(scope, cid, &frames);
         step(scope, steps, STEP_DISCARD_FRAMES, &[list])?;
+        // (…past what its handlers inserted themselves, which asked)
+        crate::dom::dom(scope).arena.frames_discarded = true;
     }
     if let Some(cid) = cid {
         let (arena, engine) = crate::dom::arena_and_engine(scope, cid);
@@ -351,15 +358,28 @@ fn removing_steps(scope: &mut v8::PinScope<'_, '_>, steps: v8::Local<'_, v8::Arr
     Some(())
 }
 
+// Why `nodes`, out of every tree by now, can no longer go into `parent` before `child`, a frame having been discarded since
+// the last insertion: a `navigateerror` listener of its Navigation, whose navigation that ends, may have put one of them into
+// another tree, the parent into one of them or an element into the Document, or taken `child` out. The DOM's text checks
+// once, before the removals, and Chrome and Firefox again after them (a node that has a parent again a NotFoundError in
+// Chrome, a HierarchyRequestError in Firefox).
+pub(crate) fn insertion_undone(arena: &mut RealmArena, nodes: &[NodeId], parent: NodeId, child: Option<NodeId>) -> Option<Refusal> {
+    if nodes.is_empty() || !std::mem::take(&mut arena.frames_discarded) {
+        return None;
+    }
+    let taken = |n: NodeId| arena.parent_of(n).is_some().then_some(Refusal::Taken);
+    nodes.iter().find_map(|&n| taken(n).or_else(|| insertion_refusal_of(arena, Some(n), parent, child)))
+}
+
 // DOM §4.2.3's mutation algorithms — "insert", "remove", "replace", "replace all" — are one change of a parent's
 // children, made here: the children `removing` names taken out, and `nodes` (out of any fragment, and adopted into the
 // parent's node document — but replace all's, adopted here once the children are out: its insertion's step 6.1)
 // inserted before `child` (none: last). One childList record says what it took out and put in. What follows is the
 // change's steps: the removed subtrees' removing steps and disconnections, then the inserted ones' insertion steps, the
 // parent's children changed steps, and their connection and post-connection steps (a script among them runs there, after
-// every insertion step: DOM "insert" steps 7, 9 and 11). The steps of one removal may take `child` out too (a frame's
-// unload): an insertion then goes last, a replacement is refused — its removal standing — with the NotFoundError Chrome
-// throws (`CHANGE_REFUSED`). The removed nodes, `REMOVED_NOT_A_CHILD`, or None where a step threw.
+// every insertion step: DOM "insert" steps 7, 9 and 11). The steps of a removal — the adoption's, before this, too — may
+// leave the insertion invalid (a frame's discarding): it is refused, the removals standing (`CHANGE_REFUSED`). The removed
+// nodes, `REMOVED_NOT_A_CHILD`, or None where a step threw.
 fn change_children(
     scope: &mut v8::PinScope<'_, '_>,
     cid: i32,
@@ -407,10 +427,8 @@ fn change_children(
         let parent_object = node_value(scope, Some(parent));
         step(scope, steps, STEP_ADOPT, &[parent_object, node_list.into()])?;
     }
-    // (…the child the nodes go before taken out by the removal's steps: an insertion goes last, a replacement is refused)
-    let gone = child.is_some_and(|c| realm(scope, cid).parent_of(c) != Some(parent));
-    let refused = gone && !matches!(removing, Removing::None);
-    let added: &[NodeId] = if refused { &[] } else { nodes };
+    let refused = insertion_undone(realm(scope, cid), nodes, parent, child);
+    let added: &[NodeId] = if refused.is_some() { &[] } else { nodes };
     if !added.is_empty() {
         // (…each a node of the parent's realm's trees from now on — one another realm made, with all it holds; and the
         // parent itself, kept in this realm where the realm it was in is gone)
@@ -421,7 +439,7 @@ fn change_children(
                 step(scope, steps, STEP_SHADOW_HOSTED, &[parent_object])?;
             }
         }
-        crate::dom::insert_nodes(scope, cid, parent, added, if gone { None } else { child });
+        crate::dom::insert_nodes(scope, cid, parent, added, child);
         crate::text_tracks::children_inserted(scope, parent, added);
         let arena = realm(scope, cid);
         let sources: Vec<NodeId> = added.iter().copied().filter(|&n| arena.get(n).is_some_and(|d| d.is_html_named("source"))).collect();
@@ -441,7 +459,7 @@ fn change_children(
     let asks = arena.affects_selectedness(parent, added);
     arena.owe_images_of_change(parent, added, &removed, siblings.and_then(|(_, next)| next));
     let flags = (if connected { CHANGE_CONNECTED } else { 0 })
-        | (if refused { CHANGE_REFUSED } else { 0 })
+        | refused.map_or(0, |refusal| if refusal == Refusal::NotAChild { CHANGE_REFUSED } else { CHANGE_REFUSED | CHANGE_MISPLACED })
         | (if asks { CHANGE_ASKS_RESET } else { 0 })
         | (if arena.picture_images_owed.is_empty() { 0 } else { CHANGE_PICTURE_SOURCES });
     crate::dom::dom(scope).arena.change_flags.set(flags);
@@ -452,43 +470,37 @@ fn change_children(
 // finish as its op returns, in order (`changeFinished`): the parent, the nodes it added and removed, and whether the
 // parent was connected as it began.
 pub(crate) type Change = (NodeId, Vec<NodeId>, Vec<NodeId>, bool);
-// …`nodes` inserted into `parent` before `child` (none: last)…
-pub(crate) fn insert(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, parent: NodeId, nodes: &[NodeId], child: Option<NodeId>, steps: v8::Local<'_, v8::Array>) -> Option<Change> {
+// …made by `change_children` — with none added where it refused them (`insertion_undone`)…
+fn changed(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, parent: NodeId, removing: Removing, nodes: &[NodeId], child: Option<NodeId>, steps: v8::Local<'_, v8::Array>) -> Option<Change> {
     let connected = realm(scope, cid).is_connected(parent);
     let empty = v8::Array::new(scope, 0);
-    change_children(scope, cid, caller, parent, Removing::None, nodes, empty, child, false, steps)?.ok()?;
-    Some((parent, nodes.to_vec(), Vec::new(), connected))
+    let removed = change_children(scope, cid, caller, parent, removing, nodes, empty, child, false, steps)?.ok()?;
+    let flags = crate::dom::dom(scope).arena.change_flags.get();
+    let added = if flags & CHANGE_REFUSED != 0 { Vec::new() } else { nodes.to_vec() };
+    Some((parent, added, removed, connected))
+}
+// …`nodes` inserted into `parent` before `child` (none: last)…
+pub(crate) fn insert(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, parent: NodeId, nodes: &[NodeId], child: Option<NodeId>, steps: v8::Local<'_, v8::Array>) -> Option<Change> {
+    changed(scope, cid, caller, parent, Removing::None, nodes, child, steps)
 }
 // …`node` taken out of its parent…
 pub(crate) fn remove(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, node: NodeId, steps: v8::Local<'_, v8::Array>) -> Option<Change> {
     let parent = realm(scope, cid).parent_of(node)?;
-    let connected = realm(scope, cid).is_connected(parent);
-    let empty = v8::Array::new(scope, 0);
-    let removed = change_children(scope, cid, caller, parent, Removing::Child(node), &[], empty, None, false, steps)?.ok()?;
-    Some((parent, Vec::new(), removed, connected))
+    changed(scope, cid, caller, parent, Removing::Child(node), &[], None, steps)
 }
 // …`old` replaced by `new`, nodes in no tree, in one change…
 pub(crate) fn replace(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, old: NodeId, new: &[NodeId], steps: v8::Local<'_, v8::Array>) -> Option<Change> {
     let arena = realm(scope, cid);
     let (parent, next) = (arena.parent_of(old)?, arena.sibling(old, 1));
-    let connected = arena.is_connected(parent);
-    let empty = v8::Array::new(scope, 0);
-    let removed = change_children(scope, cid, caller, parent, Removing::Child(old), new, empty, next, false, steps)?.ok()?;
-    Some((parent, new.to_vec(), removed, connected))
+    changed(scope, cid, caller, parent, Removing::Child(old), new, next, steps)
 }
 // …every child of `parent` taken out…
 pub(crate) fn remove_all(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, parent: NodeId, steps: v8::Local<'_, v8::Array>) -> Option<Change> {
-    let connected = realm(scope, cid).is_connected(parent);
-    let empty = v8::Array::new(scope, 0);
-    let removed = change_children(scope, cid, caller, parent, Removing::All, &[], empty, None, false, steps)?.ok()?;
-    Some((parent, Vec::new(), removed, connected))
+    changed(scope, cid, caller, parent, Removing::All, &[], None, steps)
 }
 // …and every child of `parent` replaced by `nodes`, nodes in no tree of its node document (DOM "replace all")…
 pub(crate) fn replace_all(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, parent: NodeId, nodes: &[NodeId], steps: v8::Local<'_, v8::Array>) -> Option<Change> {
-    let connected = realm(scope, cid).is_connected(parent);
-    let empty = v8::Array::new(scope, 0);
-    let removed = change_children(scope, cid, caller, parent, Removing::All, nodes, empty, None, false, steps)?.ok()?;
-    Some((parent, nodes.to_vec(), removed, connected))
+    changed(scope, cid, caller, parent, Removing::All, nodes, None, steps)
 }
 // …and the changes as the page has them: their count, then each `[parent, added, removed, flags]` (`CHANGE_*`) — cut short where
 // a node factory threw (`factory_threw`, which the caller asks).

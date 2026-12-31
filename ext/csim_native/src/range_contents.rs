@@ -328,9 +328,9 @@ enum Stop {
     Threw,
 }
 
-// __dom.rangeInsertNode(range, node, steps) -> [changes…] — the changes made, as `[parent, added, removed, flags]`, for
-// the bindings to finish in order (mutation.rs `changes_value`); the insertion's refusal thrown (mutation.rs
-// `Refusal`), nothing changed: Range `insertNode(node)` (DOM §5.5), the engine's whole. `steps` the bindings' steps of
+// __dom.rangeInsertNode(range, node, steps) -> [refusal, changes…] — the changes made, as `[parent, added, removed, flags]`,
+// for the bindings to finish in order (mutation.rs `changes_value`), and why the insertion was refused (mutation.rs
+// `Refusal`), theirs to throw then, or null: Range `insertNode(node)` (DOM §5.5), the engine's whole. `steps` the bindings' steps of
 // a change of children (mutation.rs `change_children`).
 fn range_insert_node(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let range = args.get(0);
@@ -338,12 +338,16 @@ fn range_insert_node(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     let Ok(steps) = v8::Local::<v8::Array>::try_from(args.get(2)) else { return };
     let cid = crate::dom::realm_id(scope);
     let mut changes = Vec::new();
-    match insert_node(scope, cid, range, node, steps, &mut changes) {
-        Ok(()) => {}
-        Err(Stop::Refused(refusal)) => return refusal.throw(scope),
+    let refusal = match insert_node(scope, cid, range, node, steps, &mut changes) {
+        Ok(()) => v8::null(scope).into(),
+        Err(Stop::Refused(refusal)) => {
+            let Some(exception) = refusal.exception(scope) else { return };
+            exception
+        }
         Err(Stop::Threw) => return,
-    }
-    let out = crate::mutation::changes_value(scope, cid, &changes);
+    };
+    let mut out = vec![refusal];
+    out.extend(crate::mutation::changes_value(scope, cid, &changes));
     if crate::dom::factory_threw(scope) {
         return;
     }
@@ -352,7 +356,7 @@ fn range_insert_node(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
 // …the node (None: an Attr) inserted at the range's start — before the second half of a Text start node split at its
 // offset, else before the start node's child at it — out of its parent first, a fragment's children in its place, each
 // adopted into the parent's node document; a collapsed range's end after what went in. The changes it made in
-// `changes`; a refusal comes before any.
+// `changes`; a refusal comes before any, but that of a node whose own removal left it nowhere to go.
 fn insert_node(
     scope: &mut v8::PinScope<'_, '_>,
     cid: i32,
@@ -396,8 +400,6 @@ fn insert_node(
     }
     let arena = realm(scope, cid);
     let fragment = arena.get(node).is_some_and(|n| n.kind == NodeKind::Fragment);
-    let at = reference.map_or_else(|| node_length(arena, parent), |r| arena.child_index(r) as u32);
-    let end = at + if fragment { node_length(arena, node) } else { 1 };
     let nodes = if fragment { arena.get(node).map_or_else(Vec::new, |n| n.children.to_vec()) } else { vec![node] };
     if fragment && !nodes.is_empty() {
         changes.push(crate::mutation::remove_all(scope, cid, cid, node, steps).ok_or(Stop::Threw)?);
@@ -406,6 +408,15 @@ fn insert_node(
         if foreign {
             crate::mutation::adopt(scope, cid, parent, &nodes, steps).ok_or(Stop::Threw)?;
         }
+        // (…validated again, as DOM's "pre-insert" does here, after what its own removal ran)
+        if let Some(refusal) = crate::mutation::insertion_undone(realm(scope, cid), &nodes, parent, reference) {
+            return Err(Stop::Refused(refusal));
+        }
+    }
+    let arena = realm(scope, cid);
+    let at = reference.map_or_else(|| node_length(arena, parent), |r| arena.child_index(r) as u32);
+    let end = at + nodes.len() as u32;
+    if !nodes.is_empty() {
         changes.push(crate::mutation::insert(scope, cid, cid, parent, &nodes, reference, steps).ok_or(Stop::Threw)?);
     }
     if crate::ranges::points(scope, range).is_some_and(|[a, b]| a == b) {
