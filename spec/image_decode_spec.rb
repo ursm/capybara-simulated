@@ -580,4 +580,36 @@ RSpec.describe 'image decode' do
     JS
     expect(got).to eq([3, 3, 3])
   end
+
+  # (…the pixels of 24 images of 8 MB, each its own: a page that shows other photos on every visit has other pixels)
+  it 'keeps 128 MB of decoded pixels, however few images they are of' do
+    png = lambda {|n|
+      chunk = ->(type, data) { [data.bytesize].pack('N') + type + data + [Zlib.crc32(type + data)].pack('N') }
+      rows  = ("\0".b + [n].pack('C') * 2000) * 1000
+      "\x89PNG\r\n\x1a\n".b + chunk.call('IHDR', [2000, 1000, 8, 0, 0, 0, 0].pack('NNC5')) + chunk.call('IDAT', Zlib.deflate(rows)) + chunk.call('IEND', '')
+    }
+    session = simulated_session(lambda {|env|
+      next [200, {'content-type' => 'image/png'}, [png.call(env['PATH_INFO'][1..].to_i)]] if env['PATH_INFO'] != '/'
+
+      [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset=utf-8>']]
+    })
+    session.visit '/'
+    got = session.evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      (async () => {
+        let loaded = 0;
+        for (let n = 1; n <= 24; n++) {
+          const img = new Image();
+          img.src = '/' + n;
+          await img.decode();
+          loaded += img.naturalWidth === 2000;
+        }
+        done(loaded);
+      })();
+    JS
+    session.visit '/'
+    GC.start
+    held = ObjectSpace.each_object(String).count {|s| s.bytesize == 8_000_000 }
+    expect([got, held]).to match([24, be_between(8, 19)])
+  end
 end

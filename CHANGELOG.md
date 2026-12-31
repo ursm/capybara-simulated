@@ -393,6 +393,14 @@
 - `link.as` is `''` for a worker's or a worklet's destination, as in Chrome and Firefox.
 - A `fatal` `TextDecoder` starts anew after a decode that threw, a streaming one too.
 
+### Memory
+
+- What a session keeps past a reset is bounded: the room a page of tens of thousands of nodes took goes back after 16 to 32
+  visits that don't need it, and the HTTP cache keeps 16 MB at most of the pages and JSON the app is asked for again at each use,
+  where it kept up to 256 MB of them.
+- The process keeps 128 MB of decoded images, where it kept 512 of any size, and 64 MB of compiled scripts, the others read from
+  disk again: a big inline script with a request's own data in it added one per visit.
+
 ### Installation
 
 - The platform gems' extension is optimized by a profile of what it runs: the driver's own work — a visit, a click — takes about a

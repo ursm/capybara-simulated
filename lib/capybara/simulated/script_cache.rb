@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'fileutils'
+require_relative 'bytes_lru'
 require_relative 'env'
 
 module Capybara
@@ -31,9 +32,12 @@ module Capybara
       # snapshot cache's do (V8Runtime::SNAPSHOT_STALE_S). Age, not version: the directory is shared by every tree and
       # every process on the machine, each of which may run another V8.
       STALE_S = 7 * 24 * 3600
+      # The blobs a process holds: an app's bundles many times over. A big inline script that carries a request's own data
+      # is another source, and another blob, on every visit; one let go of is read from disk again.
+      MEM_BYTES = 64 << 20
 
       @lock     = Mutex.new
-      @mem      = {}
+      @mem      = BytesLru.new(MEM_BYTES)
       @pending  = {}
       @writer_q = nil
       @writer_t = nil
@@ -61,13 +65,13 @@ module Capybara
           return nil unless blob
           # (…its use marked, once a process — `@mem` answers it after — so `prune` keeps a blob that is read and never written)
           File.utime(nil, nil, path) rescue nil
-          @lock.synchronize { @mem[key] ||= blob }
+          @lock.synchronize { @mem[key] || @mem.store(key, blob, blob.bytesize) }
         end
 
         def store(sha, version_tag, blob, kind: :script)
           return unless enabled? && blob
           key = cache_key(sha, version_tag, kind)
-          @lock.synchronize { @mem[key] = blob }
+          @lock.synchronize { @mem.store key, blob, blob.bytesize }
           enqueue_disk_write(disk_path_for(sha, version_tag, kind), blob)
         end
 

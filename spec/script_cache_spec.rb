@@ -45,4 +45,15 @@ RSpec.describe Capybara::Simulated::ScriptCache do
     expect(described_class.lookup(sha, 'tag')).to eq('x')
     expect(Time.now - File.mtime(path)).to be < 60
   end
+
+  # (…a big inline script that carries a request's own data is a source, and a blob, of its own on every visit)
+  it 'holds 64 MB of blobs, the others on disk' do
+    size = (1 << 20) + 4321
+    80.times {|n| described_class.store(format('%064d', n), 'tag', n.chr * size) }
+    described_class.flush!
+    GC.start
+    held = ObjectSpace.each_object(String).count {|s| s.bytesize == size }
+    expect(held).to be_between(50, 70)
+    expect(described_class.lookup(format('%064d', 0), 'tag')).to eq("\0" * size)
+  end
 end
