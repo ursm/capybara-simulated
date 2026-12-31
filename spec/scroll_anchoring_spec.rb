@@ -245,11 +245,59 @@ RSpec.describe 'scroll anchoring' do
       expect(session.evaluate_script('s.scrollTop')).to eq(150)
     end
 
+    # …its anchor gone, by the next box of the layout last seen, by all that moved it since (Chrome 159).
+    {
+      'is gone'         => 's.children[1].remove()',
+      'has no box'      => "s.children[1].style.display = 'none'",
+      'goes to the end' => 's.append(s.children[1])'
+    }.each do |what, change|
+      it "goes by the next box where the anchor #{what}" do
+        step change
+        step 'd.open = true; beside.offsetTop'
+        expect(session.evaluate_script('s.scrollTop')).to eq(80)
+      end
+    end
+
+    # …whatever happened to that box and those after it since, one change at a time: the first box of what was last seen that is
+    # there as it opens, by how far it is from where it was seen (Chrome 159).
+    {
+      'grew and is gone'                        => [["s.children[1].style.height = '150px'", 's.children[1].remove()'], 80],
+      'is gone, and the box before it grew'     => [['s.children[1].remove()', "a.style.height = '150px'"], 100],
+      'is there, the scroller gone for a while' => [["s.style.display = 'none'", "s.style.display = ''"], 180]
+    }.each do |what, (changes, top)|
+      it "goes by what was last seen where the anchor #{what}" do
+        changes.each {|change| step "#{change}; beside.offsetTop" }
+        step 'd.open = true; beside.offsetTop'
+        expect(session.evaluate_script('s.scrollTop')).to eq(top)
+      end
+    end
+
     it 'is where it was after its content was gone and back' do
       step "s.style.overflowAnchor = 'none'; rows = [...s.children]; s.replaceChildren(); beside.offsetTop"
       step 's.append(...rows); beside.offsetTop'
       step 'd.open = true; beside.offsetTop'
       expect(session.evaluate_script('s.scrollTop')).to eq(150)
+    end
+  end
+
+  # …several boxes gone one after the other, and others grown between (Chrome 159; Firefox 162 adjusts none of it, as above).
+  it 'goes by the boxes last seen in contents skipped through several changes' do
+    session = simulated_session(page_app(<<~HTML))
+      <style>.row { height: 50px }</style>
+      <div id="c"><div id="s" style="height:200px;overflow:auto">#{(1..12).map {|i| %(<div class="row" id="r#{i}"></div>) }.join}</div></div>
+    HTML
+    step = ->(script) {
+      session.execute_script(script)
+      session.driver.browser.advance_virtual_clock_ms(100)
+    }
+    {
+      ["r5.style.height = '80px'", 'r5.remove()']                                              => 170,
+      ['r5.remove()', 'r6.remove()']                                                           => 120,
+      ["r1.style.height = '80px'", 'r5.remove()', "r2.style.height = '90px'", 'r6.remove()'] => 190
+    }.each do |changes, top|
+      session.visit '/'
+      ['s.scrollTop = 220', "c.style.contentVisibility = 'hidden'", *changes, "c.style.contentVisibility = ''"].each(&step)
+      expect(session.evaluate_script('s.scrollTop')).to eq(top), changes.join('; ')
     end
   end
 

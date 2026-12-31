@@ -28,7 +28,7 @@ impl Waiting {
     }
     // `scrollers` that are hidden made to wait, once each, and the others told.
     fn hidden_of(&mut self, arena: &RealmArena, scrollers: impl Iterator<Item = NodeId>) -> Vec<NodeId> {
-        let mut hiders = Hiders::default();
+        let mut hiders = Hiders { hides, known: FxHashMap::default() };
         let mut shown = Vec::new();
         for scroller in scrollers {
             match hiders.of(arena, scroller) {
@@ -77,35 +77,43 @@ impl Waiting {
 }
 
 // The innermost box that hides each node asked of, if any does, the answers kept for what is around several.
-#[derive(Default)]
-struct Hiders(FxHashMap<NodeId, Option<NodeId>>);
+pub(crate) struct Hiders {
+    hides: fn(&RealmArena, NodeId) -> bool,
+    known: FxHashMap<NodeId, Option<NodeId>>,
+}
 impl Hiders {
-    fn of(&mut self, arena: &RealmArena, id: NodeId) -> Option<NodeId> {
+    // …or may, wherever the next layout puts it.
+    pub(crate) fn that_may() -> Hiders {
+        Hiders { hides: may_hide, known: FxHashMap::default() }
+    }
+    pub(crate) fn of(&mut self, arena: &RealmArena, id: NodeId) -> Option<NodeId> {
         let mut passed = Vec::new();
         let mut at = flat_parent(arena, id);
         let hider = loop {
             let Some(around) = at else { break None };
-            if let Some(&known) = self.0.get(&around) {
+            if let Some(&known) = self.known.get(&around) {
                 break known;
             }
             passed.push(around);
-            if hides(arena, around) {
+            if (self.hides)(arena, around) {
                 break Some(around);
             }
             at = flat_parent(arena, around);
         };
-        self.0.extend(passed.into_iter().map(|id| (id, hider)));
+        self.known.extend(passed.into_iter().map(|id| (id, hider)));
         hider
     }
 }
 
 // Whether nobody sees the contents of box `id`.
 fn hides(arena: &RealmArena, id: NodeId) -> bool {
+    may_hide(arena, id) && (crate::style::primary_style(arena, id).is_some_and(|style| crate::style::skips_contents(&style)) || !near(arena, id))
+}
+// …or may, as its style is: a `content-visibility: auto` box's near the viewport are seen.
+fn may_hide(arena: &RealmArena, id: NodeId) -> bool {
     let Some(style) = crate::style::primary_style(arena, id) else { return false };
     crate::style::skips_contents(&style)
-        || style.get_box().content_visibility == ContentVisibility::Auto
-            && crate::style::takes_size_containment(&style.get_box().clone_display())
-            && !near(arena, id)
+        || style.get_box().content_visibility == ContentVisibility::Auto && crate::style::takes_size_containment(&style.get_box().clone_display())
 }
 // Whether box `id` is within half a viewport of the viewport (Firefox's margin; Chrome's is one and a half, which css-contain-2
 // leaves to the UA), or holds the focus.
