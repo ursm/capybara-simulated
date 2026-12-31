@@ -1051,7 +1051,8 @@ pub(crate) fn text_of(scope: &mut v8::PinScope<'_, '_>, answer: Option<v8::Globa
 // that is a style sheet too, whose sheet's is this one's)
 // a `data:` or `blob:` URL carries its own body, judged by its MIME type — a style sheet's `text/css` — one that does not
 // parse, or names no blob, a network error (Fetch), the link's load an `error` whatever it obtains;
-// its verdict the engine's (`judge`: what the link obtains, its integrity) and its entry filed.
+// its verdict the engine's (`judge`: what the link obtains, its integrity) and its entry filed. (`blob`: what its `blob:`
+// URL named as its fetch was planned, where that was read then)
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn link_obtain(
     scope: &mut v8::PinScope<'_, '_>,
@@ -1062,6 +1063,7 @@ pub(crate) fn link_obtain(
     kind: u32,
     (plan, integrity): (u32, String),
     module_destination: &str,
+    blob: Option<&Option<SchemeBody>>,
 ) -> Result<Option<bool>, Terminated> {
     use crate::link_resource::{OBTAINS_PRELOAD, OBTAINS_STYLESHEET};
     let obtains = kind >> 8;
@@ -1080,7 +1082,11 @@ pub(crate) fn link_obtain(
     if scheme {
         let preload_destination = if obtains & OBTAINS_PRELOAD != 0 { crate::script::preload_destination(&preload_as(scope, el, cid)).unwrap_or("") } else { "" };
         let integrity = if obtains & OBTAINS_STYLESHEET != 0 { crate::sheet_fetch::owner_integrity(realm(scope, cid), el) } else { r.integrity.clone() };
-        link_scheme(scope, host, &Request { integrity, ..r }, (module_destination, preload_destination)).map(Some)
+        let answer = match blob {
+            Some(blob) => blob.clone(),
+            None => scheme_response(scope, host, &r.url)?,
+        };
+        Ok(Some(answer.is_some_and(|answer| link_scheme(scope, &Request { integrity, ..r }, answer, (module_destination, preload_destination)))))
     } else if obtains & OBTAINS_STYLESHEET != 0 {
         let integrity = crate::sheet_fetch::owner_integrity(realm(scope, cid), el);
         link_sheet(scope, host, &Request { integrity, ..r }).map(Some)
@@ -1465,14 +1471,13 @@ fn link_sheet(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function
 
 // …a `data:` or a `blob:` URL's: its body, as its MIME type makes it what the link obtains (`link_verdict`) — no entry,
 // as no network scheme files one.
-fn link_scheme(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: &Request, destinations: (&str, &str)) -> Result<bool, Terminated> {
-    let Some((body, content_type)) = scheme_response(scope, host, &r.url)? else { return Ok(false) };
+fn link_scheme(scope: &mut v8::PinScope<'_, '_>, r: &Request, (body, content_type): SchemeBody, destinations: (&str, &str)) -> bool {
     let stylesheet = (r.kind >> 8) & crate::link_resource::OBTAINS_STYLESHEET != 0;
     if stylesheet && crate::fetch_rules::fetch_route(&r.url, 0, "") == crate::fetch_rules::ROUTE_DATA && crate::mime::parse(&content_type).is_none_or(|m| m.essence != "text/css") {
-        return Ok(false);
+        return false;
     }
     let body = if r.integrity.is_empty() { Vec::new() } else { body };
-    Ok(link_verdict_of(scope, r, &scheme_facts(content_type), crate::subresource_judge::SRC_SCHEME, &body, "no-cors", destinations))
+    link_verdict_of(scope, r, &scheme_facts(content_type), crate::subresource_judge::SRC_SCHEME, &body, "no-cors", destinations)
 }
 
 // A classic script's source text: the host's own (its response read as UTF-8, which it is), or decoded.
@@ -1535,7 +1540,8 @@ pub(crate) enum Leg {
 // What a `data:` or a `blob:` URL's scheme fetch makes (Fetch "scheme fetch"): its body and its Content-Type — a data:
 // URL's MIME type, a blob's type as it was given — None for a network error (no comma, a body that is no base64, a
 // blob: URL that names none).
-pub(crate) fn scheme_response(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, url: &str) -> Result<Option<(Vec<u8>, String)>, Terminated> {
+pub(crate) type SchemeBody = (Vec<u8>, String);
+pub(crate) fn scheme_response(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, url: &str) -> Result<Option<SchemeBody>, Terminated> {
     if crate::fetch_rules::fetch_route(url, 0, "") == crate::fetch_rules::ROUTE_DATA {
         return Ok(crate::data_url::process(url).map(|(mime, body)| (body, mime)));
     }

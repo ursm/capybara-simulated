@@ -10,6 +10,7 @@ use rustc_hash::FxHashMap;
 use crate::dom::{nid_arg, realm, realm_id, NodeId};
 use crate::font_files::Terminated;
 use crate::link_resource::{Plan, OBTAINS_MODULEPRELOAD, OBTAINS_PREFETCH, OBTAINS_STYLESHEET, PLAN_FAIL, PLAN_FETCH};
+use crate::subresource_obtain::SchemeBody;
 use crate::subresource_plan::PLAN_REQUEST;
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
@@ -131,6 +132,9 @@ struct LinkLoad {
     preload_plan: Option<u32>,
     // (…the fetch of a style sheet begun as it was planned, its URL and request plan then)
     fetch: Option<(String, u32)>,
+    // (…what the `blob:` URL of a link named as it was planned — its request's blob URL entry, whatever is revoked since —
+    // none in it for a URL that named nothing)
+    blob: Option<Option<SchemeBody>>,
 }
 
 fn loads_of(arena: &mut crate::dom::RealmArena, cid: i32) -> Option<&mut LinkLoads> {
@@ -238,6 +242,13 @@ fn link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8
     } else {
         None
     };
+    let blob = if fetches && (stylesheet || !modulepreload) {
+        let url = url_of(scope, doc, href.as_deref());
+        let named = crate::fetch_rules::fetch_route(&url, 0, "") == crate::fetch_rules::ROUTE_BLOB;
+        if named { Some(crate::subresource_obtain::scheme_response(scope, host, &url)?) } else { None }
+    } else {
+        None
+    };
     let due = match &fetch {
         Some((url, request)) => {
             for other in crate::sheet_fetch::fetches_elsewhere_cancel(scope, cid, el)? {
@@ -250,6 +261,10 @@ fn link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8
         }
         None => 0.0,
     };
+    // (…a `blob:` URL's style sheet made now, of what it names now)
+    if stylesheet && blob.is_some() {
+        crate::sheet_feed::owner_sheet(scope, cid, host, el)?;
+    }
     // (…as late as its server took: `due`)
     let delay = due;
     // (…a modulepreload's fetch begun now, as the link is processed — HTML "fetch and process the linked resource" — its
@@ -281,7 +296,7 @@ fn link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8
     // `r3_mpreload`; a style sheet's holding it however late it is — one whose server takes its time too: HTML "delay the
     // load event" until it is processed, WPT html/dom/render-blocking/remove-attr-stylesheet-link-keeps-blocking.html)
     let holds = fetch.is_some();
-    let load = LinkLoad { plan, kind, planned, href, integrity, preload_plan, fetch };
+    let load = LinkLoad { plan, kind, planned, href, integrity, preload_plan, fetch, blob };
     let owned = load.fetch.is_some();
     if owned {
         crate::render_blocking::sheet_under_way(scope, cid, el);
@@ -516,7 +531,7 @@ fn link_task(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8:
                 match doc {
                     Some(doc) => {
                         let module_destination = load.plan.module_destination.unwrap_or("");
-                        crate::subresource_obtain::link_obtain(scope, cid, host, (el, doc), url, load.kind, (request, load.integrity.clone()), module_destination)?
+                        crate::subresource_obtain::link_obtain(scope, cid, host, (el, doc), url, load.kind, (request, load.integrity.clone()), module_destination, load.blob.as_ref())?
                     }
                     None => Some(false),
                 }
@@ -551,9 +566,10 @@ fn href_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, plan: &Plan) 
     }
     n.plain_attr("href").map(str::to_owned)
 }
-// Whether `href`, of a link of node document `doc`, names a URL.
+// Whether `href`, of a link of node document `doc`, names a URL — none does where the `imagesrcset` of one with no `href`
+// left no candidate.
 fn names_a_url(scope: &mut v8::PinScope<'_, '_>, doc: Option<NodeId>, href: Option<&str>) -> bool {
-    doc.is_none_or(|doc| crate::dom::dom(scope).arena.parse_document_url(doc, href.unwrap_or("")).is_some())
+    href.is_some_and(|href| doc.is_none_or(|doc| crate::dom::dom(scope).arena.parse_document_url(doc, href).is_some()))
 }
 // The URL a link's `href` names, parsed relative to its node document `doc` — the value as it is where it parses to none.
 fn url_of(scope: &mut v8::PinScope<'_, '_>, doc: Option<NodeId>, href: Option<&str>) -> String {

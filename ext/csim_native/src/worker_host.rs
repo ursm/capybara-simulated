@@ -10,7 +10,7 @@
 //   client's stream and lets go of what each held;
 // - a race-network-and-fetch-handler route's network leg, fetched before the fetch event is dispatched, which wins where
 //   the time its server took (its counted sleeps) is shorter than the handler's dispatch took (Service Workers "race-network-and-fetch-
-//   handler": the first to answer);
+//   handler": the first to answer), if its status is ok, and where the handler answers nothing whatever its status;
 // - the replies a thread waits for in place, off the event loop — a controlled worker's main script's fetch, a
 //   navigation's (`await_reply`), which the worker's thread hands over as it answers;
 // - the client ids this window's realms adopted — each a navigation's reserved client's (Service Workers: the reserved
@@ -131,6 +131,7 @@ impl State {
 
 struct Leg {
     response: String,
+    ok: bool,
     server_ms: f64,
     started: Instant,
 }
@@ -282,27 +283,27 @@ impl WorkerHost {
     }
 
     // ── Race legs ──
-    // #race_leg(realm, fetch_id, response, server_ms) — the network leg of that fetch, fetched as its event is
-    // dispatched: its response (the respondWith wire) and the delay the server modeled.
+    // #race_leg(realm, fetch_id, response, ok, server_ms) — the network leg of that fetch, fetched as its event is
+    // dispatched: its response (the respondWith wire), whether its status is an ok one, and the delay the server modeled.
     // (…none kept for a navigation no thread waits for any more: its race was decided as its wait ended, and a leg the
     // worker got to only after would linger until the page is made again — a client fetch's leg is always in first, the
     // worker fetching it before it dispatches the event its handler answers)
-    fn race_leg(&self, realm: i64, fetch_id: i64, response: String, server_ms: f64) {
+    fn race_leg(&self, realm: i64, fetch_id: i64, response: String, ok: bool, server_ms: f64) {
         let mut state = self.lock();
         if fetch_id < 0 && !state.replies.contains_key(&fetch_id) {
             return;
         }
-        state.raced.insert((realm, fetch_id), Leg { response, server_ms, started: Instant::now() });
+        state.raced.insert((realm, fetch_id), Leg { response, ok, server_ms, started: Instant::now() });
     }
     // #race_winner(realm, fetch_id, handler_response) -> `[the network leg's response, the time its server took]` where it wins
-    // over the handler's — the handler fell through, or that time is shorter than the handler's dispatch took — nil where
-    // the handler's stands or no leg ran. The leg is let go of either way: the race is decided once.
+    // over the handler's — the handler fell through, or its status is ok and that time shorter than the handler's dispatch
+    // took — nil where the handler's stands or no leg ran. The leg is let go of either way: the race is decided once.
     fn race_winner(&self, realm: i64, fetch_id: i64, handler_response: Option<String>) -> Option<(String, f64)> {
         let leg = self.lock().raced.remove(&(realm, fetch_id))?;
         let handler_ms = leg.started.elapsed().as_secs_f64() * 1000.0;
         // (…a mark that may have its times beside it: `WireReply`)
         let fell_through = || handler_response.and_then(|r| crate::sw_request::WireReply::parsed(r.as_bytes())).is_some_and(|r| r.given("fallthrough"));
-        (leg.server_ms < handler_ms || fell_through()).then_some((leg.response, leg.server_ms))
+        (leg.ok && leg.server_ms < handler_ms || fell_through()).then_some((leg.response, leg.server_ms))
     }
     // #races_clear — every leg let go of: a realm's fetch ids begin again with a new document.
     fn races_clear(&self) {
@@ -464,7 +465,7 @@ pub(crate) fn define(native: magnus::RModule, ruby: &magnus::Ruby) -> Result<(),
     class.define_method("workers_doomed", method!(WorkerHost::workers_doomed, 2))?;
     class.define_method("stream_framed", method!(WorkerHost::stream_framed, 4))?;
     class.define_method("streams_gone", method!(WorkerHost::streams_gone, 1))?;
-    class.define_method("race_leg", method!(WorkerHost::race_leg, 4))?;
+    class.define_method("race_leg", method!(WorkerHost::race_leg, 5))?;
     class.define_method("race_winner", method!(WorkerHost::race_winner, 3))?;
     class.define_method("races_clear", method!(WorkerHost::races_clear, 0))?;
     class.define_method("await_direct", method!(WorkerHost::await_direct, 0))?;
@@ -562,17 +563,22 @@ mod tests {
     #[test]
     fn a_race_is_decided_once() {
         let host = WorkerHost::new(String::new());
-        host.race_leg(0, 1, "net".into(), 0.0);
+        host.race_leg(0, 1, "net".into(), true, 0.0);
         std::thread::sleep(Duration::from_millis(2));
         let won = |id, handler: &str| host.race_winner(0, id, Some(handler.into())).map(|(response, _)| response);
         assert_eq!(won(1, "handler").as_deref(), Some("net"));
         assert_eq!(won(1, "handler"), None);
         // (…a slower server loses to the handler, but not to one that fell through)
-        host.race_leg(0, 2, "net".into(), 60_000.0);
+        host.race_leg(0, 2, "net".into(), true, 60_000.0);
         assert_eq!(won(2, "handler"), None);
         for (id, reply) in [(3, FALLTHROUGH), (4, r#"{"took":1,"fallthrough":true,"t":[0,0,0]}"#)] {
-            host.race_leg(0, id, "net".into(), 60_000.0);
+            host.race_leg(0, id, "net".into(), true, 60_000.0);
             assert_eq!(won(id, reply).as_deref(), Some("net"));
+        }
+        // (…nor does one that found nothing, however fast)
+        for (id, reply, winner) in [(5, "handler", None), (6, FALLTHROUGH, Some("net"))] {
+            host.race_leg(0, id, "net".into(), false, 0.0);
+            assert_eq!(won(id, reply).as_deref(), winner);
         }
     }
 
@@ -580,10 +586,10 @@ mod tests {
     fn a_navigation_leg_after_its_wait_is_let_go_of() {
         let host = WorkerHost::new(String::new());
         let id = host.await_navigation();
-        host.race_leg(0, id, "net".into(), 0.0);
+        host.race_leg(0, id, "net".into(), true, 0.0);
         host.forget_reply(id);
         assert_eq!(host.race_winner(0, id, Some(FALLTHROUGH.into())), Some(("net".into(), 0.0)));
-        host.race_leg(0, id, "late".into(), 0.0);
+        host.race_leg(0, id, "late".into(), true, 0.0);
         assert!(host.lock().raced.is_empty());
     }
 

@@ -128,4 +128,22 @@ RSpec.describe 'XHR event phases' do
     JS
     expect(got).to eq(['text/plain;charset=UTF-8 [object ReadableStream]'])
   end
+
+  # XHR's upload listener flag is set by send(): a listener added after it hears nothing (Chrome 159, Firefox 162) — but
+  # one the request's own `loadstart` handler added does, both engines asking again for a request to its own origin.
+  it 'fires the events of an upload its listeners were there for' do
+    got = run(<<~JS)
+      const post = (when) => new Promise((resolve) => {
+        const x = new XMLHttpRequest();
+        const listen = () => { for (const t of ['loadstart', 'progress', 'load', 'loadend']) x.upload.addEventListener(t, () => __log.push(when + ' ' + t)); };
+        x.open('POST', '/ok');
+        x.onloadend = resolve;
+        if (when === 'loadstart') x.onloadstart = listen;
+        x.send('abc');
+        if (when === 'late') listen();
+      });
+      post('late').then(() => post('loadstart')).then(() => { __done = true; });
+    JS
+    expect(got).to eq(['loadstart loadstart', 'loadstart progress', 'loadstart load', 'loadstart loadend'])
+  end
 end

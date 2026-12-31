@@ -6197,8 +6197,9 @@ module Capybara
       # not raced.
       # The leg is Handle Fetch's "fetch given request": `request` the request itself as the network takes it
       # (fetch_request.rs `fetchRequest` of the worker's `event.request`) — its method, headers, credentials, mode,
-      # referrer, and no body: only a GET is raced (sw_router.rs `route`) — and a response of no ok status records nothing:
-      # the handler serves alone ("server faster, but not found" uses the handler's 200). Its client the request's
+      # referrer, and no body: only a GET is raced (sw_router.rs `route`) — and a response of no ok status wins no race:
+      # the handler serves ("server faster, but not found" uses the handler's 200), unless it answers nothing, where that is
+      # the response there is, asked for once. Its client the request's
       # (`client`: the page's URL, origin and ancestors, which its cookies and Fetch Metadata are judged by —
       # sw_request.rs), not the worker realm the request was described in; a navigation's none, whose verdicts it carries.
       # A navigation's redirect (its mode `manual`, Fetch hands it to the navigation) is no ok status: the handler's answer
@@ -6218,9 +6219,9 @@ module Capybara
             nil
           end
         }
-        return unless r && (200..299).cover?(r['status'].to_i)
+        return unless r
 
-        @worker_host.race_leg(fid.negative? ? 0 : realm_id.to_i, fid, Native.race_leg_wire(r), slept)
+        @worker_host.race_leg(fid.negative? ? 0 : realm_id.to_i, fid, Native.race_leg_wire(r), (200..299).cover?(r['status'].to_i), slept)
         nil
       end
 
