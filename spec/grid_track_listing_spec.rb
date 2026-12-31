@@ -11,9 +11,10 @@ require_relative 'support/engine_global'
 #
 # Chrome 159 and Firefox 162 (headless, with spec/fonts/fonts.conf) give every longhand figure here — but where a
 # fraction of a px is concerned: Chrome's layout units are 1/64 px (`83.3281px`), Firefox's 1/60 (`83.3333px`), and the
-# driver's are not rounded at all. The SHORTHANDS are the serialization of the longhands' resolved values (CSSOM
-# `getPropertyValue`), which neither engine gives: Firefox serializes the computed values, and Chrome the computed value of
-# a longhand that is not `none` (`grid-template: 16px / 1fr 2fr` for the first case below).
+# driver's are not rounded at all. Of the SHORTHANDS, `grid-template` has the tracks of an axis that lists some as they
+# are listed (`repeat(2, 1fr)`), in both engines (2027-01-01); the rest is the serialization of the longhands' resolved
+# values (CSSOM §9), an axis with no list its implicit tracks' sizes, as in Chrome (Firefox has `none`), and `grid`, of
+# which Chrome gives the longhands' resolved values and Firefox the computed ones.
 RSpec.describe 'the resolved value of a grid track listing', engine_global: true do
   def listings(body, ids, props = %w[grid-template-columns grid-template-rows])
     html = '<!DOCTYPE html><html><head><meta charset="utf-8"><style>body { margin: 0; font: 16px/1 monospace } ' \
@@ -142,7 +143,7 @@ RSpec.describe 'the resolved value of a grid track listing', engine_global: true
     HTML
     expect(listings(body, %w[a b], %w[grid-template grid])).to eq(
       [
-        ['16px / 100px 200px', '16px / 100px 200px'],
+        ['16px / 1fr 2fr', '16px / 100px 200px'],
         ['"a b" 0px "c d" 0px / 150px 150px', '"a b" 0px "c d" 0px / 150px 150px']
       ]
     )
