@@ -503,6 +503,9 @@ struct Flow {
     raised_tops: Vec<[f64; 2]>,
     // The boxes in it, and around it, whose edges each column repeats.
     clones: Clones,
+    // The boxes in it that are as tall as what is in them up to a `max-height`: by record, where each starts and ends, and the
+    // most it may come to (`Strip::past_bounds`).
+    bounded: Vec<(usize, [f64; 2], f64)>,
     // The out-of-flow boxes in it that are placed against a box on the strip, which balanced columns are long enough for.
     hung: Vec<Hung>,
     // The multi-column container it is the content of, if it is one's: which of the strip's, and whether that has more columns
@@ -525,9 +528,11 @@ struct Fork {
     // piece with it above.
     top: f64,
     push: f64,
-    // Where what follows waits for all of them to end, and how far down that is at the least; none where it goes on beside.
+    // Where what follows waits for all of them to end, and how far down that is at the least and at the most; none where it goes
+    // on beside.
     then: Option<f64>,
     least: f64,
+    most: f64,
     // Where a float ends, its margin with it,
     float: Option<f64>,
     // the end of a box that shows nothing past it,
@@ -626,6 +631,7 @@ impl Flow {
         self.avoided[0].reach(at, -2.0 * EPS) > at + EPS || self.avoided[1].reach(at, EPS) >= at - EPS
     }
 }
+type Capped = rustc_hash::FxHashSet<usize>;
 // The strip of container `of` as it is read: the flow it is at, and what is known of all of them by record.
 struct Strip<'a> {
     of: usize,
@@ -635,6 +641,8 @@ struct Strip<'a> {
     // in another where that is too many, or cutting them takes too long (`NESTED_WORK`).
     nests: Vec<(usize, Strip<'a>)>,
     depth: usize,
+    // The boxes the breaks took past their `max-height` when it was cut before.
+    capped: &'a Capped,
     inputs: &'a [Cell<Input>],
     children: &'a [Vec<usize>],
     boxes: &'a [Box],
@@ -681,12 +689,12 @@ struct Asked {
 // The last box or row of a flow so far: where it ended, and what it says of a break after it.
 type Before = Option<(f64, u8)>;
 impl<'a> Strip<'a> {
-    fn of(i: usize, asked: Asked, depth: usize, inputs: &'a [Cell<Input>], children: &'a [Vec<usize>], boxes: &'a [Box]) -> Strip<'a> {
+    fn of(i: usize, asked: Asked, depth: usize, capped: &'a Capped, inputs: &'a [Cell<Input>], children: &'a [Vec<usize>], boxes: &'a [Box]) -> Strip<'a> {
         // ("…user agents must attempt to preserve the table rows unfragmented if … their height is at least twice smaller than
         // both the fragmentainer height and width": CSS Tables 3 §6.1. Firefox keeps every row, and Chrome none)
         let whole_row = asked.plan.width.min(asked.most) / 2.0;
         let n = inputs[i].get();
-        let mut strip = Strip { of: i, n, asked, nests: Vec::new(), depth, inputs, children, boxes, flow: Flow::default(), lines: Vec::new(), lanes: 0, keys: Vec::new(), spanners: Vec::new(), across: Vec::new(), raised: Vec::new(), above: f64::NEG_INFINITY, beyond: Vec::new(), cloned: Vec::new(), whole_row };
+        let mut strip = Strip { of: i, n, asked, nests: Vec::new(), depth, capped, inputs, children, boxes, flow: Flow::default(), lines: Vec::new(), lanes: 0, keys: Vec::new(), spanners: Vec::new(), across: Vec::new(), raised: Vec::new(), above: f64::NEG_INFINITY, beyond: Vec::new(), cloned: Vec::new(), whole_row };
         (strip.flow.start, strip.flow.waited) = (strip.top(), f64::NEG_INFINITY);
         strip.contents(i, 0.0, Some(strip.flow.start));
         strip.flow = std::mem::take(&mut strip.flow).done();
@@ -723,10 +731,10 @@ impl<'a> Strip<'a> {
         let forces = fork.lanes.iter().any(|l| l.flow.forces());
         // (…at the start of the flow at the least, wherever a negative margin takes it: what is above that takes no room)
         let [top, push] = [fork.top, fork.push].map(|y| y.max(self.flow.start));
-        let least = (fork.least - (top - fork.top)).max(0.0);
+        let [least, most] = [fork.least, fork.most].map(|down| (down - (top - fork.top)).max(0.0));
         let waited = self.flow.waited;
         self.flow.waited = fork.then.map_or(waited, |then| then.max(waited));
-        self.flow.forks.push(Fork { top, push, least, reach, forces, waited, row: self.spanners.len(), ..fork });
+        self.flow.forks.push(Fork { top, push, least, most, reach, forces, waited, row: self.spanners.len(), ..fork });
     }
     // Box `c`, `top` down the strip, is after the last wait though it is above where that ends.
     fn raise(&mut self, c: usize, top: f64) {
@@ -766,6 +774,47 @@ impl<'a> Strip<'a> {
         let lines = if n.display == DISPLAY_TEXT_BLOCK { lines_of(c).last().map(|l| [l[1]; 2]) } else { None };
         ends.chain(lines).reduce(|a, b| [a[0].max(b[0]), a[1].max(b[1])])
     }
+    // The least and the most the border box of `c`, which is as tall as what is in it, may come to: its `min-height` and its
+    // `max-height`, or that `min-height` over it.
+    fn height_range(&self, c: usize, n: &Input) -> [f64; 2] {
+        let [least, most] = n.height_bounds(self.boxes[c].h);
+        let least = if is_auto(least) { 0.0 } else { least }.max(n.least_height());
+        [least, if is_auto(most) || n.content_height_bound(1) { f64::INFINITY } else { most.max(least) }]
+    }
+    // Whether a break is forced anywhere in box `c`.
+    fn forces_in(&self, c: usize) -> bool {
+        let mut boxes = self.children[c].clone();
+        while let Some(k) = boxes.pop() {
+            if self.inputs[k].get().breaks & (BREAK_BEFORE | BREAK_AFTER) != 0 {
+                return true;
+            }
+            boxes.extend(&self.children[k]);
+        }
+        false
+    }
+    // The boxes that the breaks took past their `max-height` in the columns it was cut into, `used`: what is in one goes on
+    // beside it then, which ends there (`apart`).
+    fn past_bounds(&self, used: &UsedColumns, past: &mut Vec<usize>) {
+        fn within(course: Course, flow: &Flow, cuts: &rustc_hash::FxHashMap<usize, usize>, past: &mut Vec<usize>) {
+            past.extend(flow.bounded.iter().filter(|&&(_, ends, most)| course.length(ends) > most + EPS).map(|b| b.0));
+            for lane in flow.forks.iter().flat_map(|f| &f.lanes) {
+                let course = cuts.get(&lane.id).map_or(course, |&k| Course { rows: &course.used.lanes[k].rows, ..course });
+                on_deep_stack(|| within(course, &lane.flow, cuts, past));
+            }
+        }
+        let cuts = self.keys.iter().filter_map(|&(key, id, _)| Some((id, used.lane(key)?.0))).collect();
+        within(used.course(), &self.flow, &cuts, past);
+        for lane in self.spanners.iter().filter_map(|s| s.lane.as_ref()) {
+            if let Some(&k) = cuts.get(&lane.id) {
+                within(Course { rows: &used.lanes[k].rows, ..used.course() }, &lane.flow, &cuts, past);
+            }
+        }
+        for (record, used) in &used.nested {
+            if let Some((_, strip)) = self.nests.iter().find(|(of, _)| of == record) {
+                on_deep_stack(|| strip.past_bounds(used, past));
+            }
+        }
+    }
     // Box `c`, its border edge `top` down the strip — `glue` where the box around it starts, if nothing in that comes before
     // it: no break goes between the two.
     fn block(&mut self, c: usize, top: f64, glue: Option<f64>) {
@@ -787,21 +836,29 @@ impl<'a> Strip<'a> {
         if rigid(&n) || n.multicol() {
             return self.flow.solid(glue.unwrap_or(top), bottom);
         }
-        let (inner_top, mut inner_bottom) = (top + n.bt + n.pt, bottom - n.bb - n.pb);
+        let (inner_top, inner_bottom) = (top + n.bt + n.pt, bottom - n.bb - n.pb);
         // (A box a spanner is in is cut with what is around it, in the rows that makes, and a table's height is its rows' and
         // the spacing around them: the height of neither is one to go on beside.)
         let rows = matches!(n.display, DISPLAY_TABLE | DISPLAY_TABLE_ROW_GROUP);
         let natural = self.natural(c, &n).filter(|_| !rows && spanned(c, self.inputs, self.children, self.boxes).1 == f64::NEG_INFINITY);
         let given = !n.height_is_floor && n.display != DISPLAY_TABLE_ROW && (n.border_height(n.height) - self.boxes[c].h).abs() <= EPS;
         let given = given || natural.is_some_and(|[_, end]| top + end > inner_bottom + EPS);
-        let beside = natural.map(|[end, _]| top + end).filter(|&end| given || end < inner_bottom - EPS);
+        // (…nor is that of one whose content the breaks take past its `max-height`, or that a negative margin takes above where
+        // the flow starts, which knows of no break there)
+        let range = natural.filter(|_| !given && n.display != DISPLAY_TABLE_ROW).map(|_| self.height_range(c, &n));
+        let grown = range.filter(|_| self.capped.contains(&c) || top < self.flow.start - EPS && self.forces_in(c));
+        if let Some([_, most]) = range.filter(|range| grown.is_none() && range[1].is_finite()) {
+            self.flow.bounded.push((c, [top, bottom], most));
+        }
+        let ends = |&end: &f64| given || grown.is_some() || end < inner_bottom - EPS;
+        let beside = natural.map(|[end, _]| top + if grown.is_some() { end.min(inner_bottom - top) } else { end }).filter(ends);
         if clones && n.border_box && !rows && (beside.is_some() || natural.is_none()) {
             if let Some(cloned) = self.flow.clones.0.last_mut() {
                 cloned.counted = [n.height, n.min_h, n.max_h].iter().any(|h| (h - self.boxes[c].h).abs() <= EPS);
             }
         }
         if let Some(natural) = beside {
-            return self.apart(c, &n, [top, inner_top, inner_bottom, bottom], glue, natural, given);
+            return self.apart(c, &n, [top, inner_top, inner_bottom, bottom], glue, natural, given, grown);
         }
         // Its first border and padding go with what comes first in it, and its last with what comes last, where nothing of the
         // box is between the two: a break is not "between a box edge and its content" (CSS Fragmentation 3 §4.1).
@@ -817,33 +874,12 @@ impl<'a> Strip<'a> {
         // (…what overflows it in it too, a float)
         let beside = flow.forks[known[7]..].iter().filter(|f| f.float.is_some()).map(|f| f.reach);
         let reach = flow.solids[known[0]..].iter().map(|s| s[1]).chain(beside).fold(bottom, f64::max);
-        let last = flow.margins[known[1]..].last().copied().filter(|m| (m[1] - inner_bottom).abs() <= EPS);
-        if inner_bottom < bottom {
-            let edge = inner_bottom;
-            // (…with the margin before it: no break is between that and the edge either, but one before the two drops it)
-            if let Some([ended, _]) = last {
-                flow.solid(inner_bottom, bottom);
-                inner_bottom = ended;
-            }
-            let mut held = false;
-            for s in flow.solids[known[0]..].iter_mut().chain(flow.raised.iter_mut().map(|r| &mut r.0).filter(|s| s[0] >= top - EPS)).filter(|s| (s[1] - inner_bottom).abs() <= EPS) {
-                (s[1], held) = (bottom, true);
-            }
-            if !held {
-                flow.solid(inner_bottom, bottom);
-                // (…a box in it, or a float, that goes to its end one that may be broken, a bad place to break all the same)
-                let kids = self.children[c].iter().filter(|&&k| in_flow(&self.inputs[k].get()));
-                let floats = flow.forks[known[7]..].iter().filter_map(|f| f.float);
-                let mut ends = kids.map(|&k| top + self.boxes[k].y + self.boxes[k].h).chain(floats);
-                if ends.any(|end| (end - inner_bottom).abs() <= EPS) {
-                    flow.avoid_at.push([inner_bottom, edge]);
-                }
-            }
-        }
+        self.end_edges(c, top, [inner_bottom, bottom], known);
+        let flow = &mut self.flow;
         if n.breaks & AVOID_INSIDE != 0 && reach > top {
             flow.avoid_in.push([top, reach]);
             // (…the last margin in one is at no break after it)
-            if last.is_some() && inner_bottom == bottom {
+            if inner_bottom == bottom && flow.margins[known[1]..].last().is_some_and(|m| (m[1] - bottom).abs() <= EPS) {
                 flow.margins.pop();
             }
         }
@@ -852,14 +888,47 @@ impl<'a> Strip<'a> {
             flow.waited = flow.waited.max(bottom);
         }
     }
-    // …one whose height is not what its content comes to, which ends `natural`: the two go on side by side, and what follows the
-    // box waits for the height it is `given` alone — or for the content too, where that is only the least it is.
-    fn apart(&mut self, c: usize, n: &Input, [top, inner_top, inner_bottom, bottom]: [f64; 4], glue: Option<f64>, natural: f64, given: bool) {
+    // The last border and padding of box `c`, `top` down the strip, from `inner_bottom` to `bottom`: they go with what comes last
+    // in it, of what the flow has had to say since `known`.
+    fn end_edges(&mut self, c: usize, top: f64, [mut inner_bottom, bottom]: [f64; 2], known: [usize; 8]) {
+        if inner_bottom >= bottom {
+            return;
+        }
+        let (flow, edge) = (&mut self.flow, inner_bottom);
+        // (…with the margin before it: no break is between that and the edge either, but one before the two drops it)
+        if let Some(&[ended, _]) = flow.margins[known[1]..].last().filter(|m| (m[1] - inner_bottom).abs() <= EPS) {
+            flow.solid(inner_bottom, bottom);
+            inner_bottom = ended;
+        }
+        let mut held = false;
+        for s in flow.solids[known[0]..].iter_mut().chain(flow.raised.iter_mut().map(|r| &mut r.0).filter(|s| s[0] >= top - EPS)).filter(|s| (s[1] - inner_bottom).abs() <= EPS) {
+            (s[1], held) = (bottom, true);
+        }
+        if !held {
+            flow.solid(inner_bottom, bottom);
+            // (…a box in it, or a float, that goes to its end one that may be broken, a bad place to break all the same)
+            let kids = self.children[c].iter().filter(|&&k| in_flow(&self.inputs[k].get()));
+            let floats = flow.forks[known[7]..].iter().filter_map(|f| f.float);
+            let mut ends = kids.map(|&k| top + self.boxes[k].y + self.boxes[k].h).chain(floats);
+            if ends.any(|end| (end - inner_bottom).abs() <= EPS) {
+                flow.avoid_at.push([inner_bottom, edge]);
+            }
+        }
+    }
+    // Box `c`, one whose height is not what its content comes to, which ends `natural`: the two go on side by side, and what
+    // follows the box waits for the height it is `given` alone — or for the content too, where that is only the least it is,
+    // or, `grown` by the breaks in it, between the two it may come to.
+    #[allow(clippy::too_many_arguments)]
+    fn apart(&mut self, c: usize, n: &Input, [top, inner_top, inner_bottom, bottom]: [f64; 4], glue: Option<f64>, natural: f64, given: bool, grown: Option<[f64; 2]>) {
         let push = glue.unwrap_or(top);
         let mut lane = self.aside(top, |s| {
             s.flow.clones.0.iter_mut().for_each(|c| c.given |= given);
             if let Some(edge) = on_deep_stack(|| s.contents(c, top, Some(top))) {
                 s.flow.solid(edge, inner_top.min(bottom));
+            }
+            // (…one that is as tall as its content, but for where the breaks take that)
+            if grown.is_some() && natural >= inner_bottom - EPS {
+                s.end_edges(c, top, [inner_bottom, bottom], [0; 8]);
             }
             if clips(n) {
                 s.flow.end_at(bottom, bottom, [0; 8]);
@@ -875,7 +944,8 @@ impl<'a> Strip<'a> {
         self.keys.push((inside(c - self.of), lane.id, None));
         self.flow.solid(push, inner_top.min(bottom));
         self.flow.solid(inner_bottom, bottom);
-        self.fork(Fork { top, push, then: (!given).then_some(inner_bottom), least: inner_bottom - top, float: None, clip: clips(n).then_some(bottom), reach: 0.0, forces: false, waited: 0.0, row: 0, loose: false, lanes: vec![lane] });
+        let [least, most] = grown.map_or([inner_bottom - top, f64::INFINITY], |range| range.map(|h| h - n.bb - n.pb));
+        self.fork(Fork { top, push, then: (!given).then_some(inner_bottom), least, most, float: None, clip: clips(n).then_some(bottom), reach: 0.0, forces: false, waited: 0.0, row: 0, loose: false, lanes: vec![lane] });
     }
     // Container `c` in the columns of this one, which may end in it: its own columns are a flow beside what follows it, a row of
     // them in each of the columns around that they go through (CSS Multi-column 1 §2 "nested"; Chrome and Firefox), and that
@@ -889,8 +959,8 @@ impl<'a> Strip<'a> {
             (Asked { plan: used.plan, flow: used.flow, most: used.most }, height, used.rows.iter().any(|r| r.count > used.plan.count))
         })).flatten();
         let Some((asked, height, wraps)) = used else { return false };
-        let (inputs, children, boxes, depth) = (self.inputs, self.children, self.boxes, self.depth + 1);
-        let strip = on_deep_stack(|| Strip::of(c, asked, depth, inputs, children, boxes));
+        let (capped, inputs, children, boxes, depth) = (self.capped, self.inputs, self.children, self.boxes, self.depth + 1);
+        let strip = on_deep_stack(|| Strip::of(c, asked, depth, capped, inputs, children, boxes));
         let wraps = wraps || strip.spanners.iter().any(|s| s.forced != [false; 2] || s.lane.as_ref().is_some_and(|lane| lane.flow.forces()));
         // (…those placed against it, or further out, in these columns and not in its own)
         for &(i, k, at) in &strip.beyond {
@@ -917,7 +987,7 @@ impl<'a> Strip<'a> {
                 self.flow.avoid_at.push([inner_bottom; 2]);
             }
         }
-        self.fork(Fork { top, push, then: (!given).then_some(inner_bottom), least, float: None, clip: clips(n).then_some(bottom), reach: 0.0, forces: false, waited: 0.0, row: 0, loose: false, lanes: vec![lane] });
+        self.fork(Fork { top, push, then: (!given).then_some(inner_bottom), least, most: f64::INFINITY, float: None, clip: clips(n).then_some(bottom), reach: 0.0, forces: false, waited: 0.0, row: 0, loose: false, lanes: vec![lane] });
         true
     }
     // Box `c`, in box `i` whose border edge is `top` down the strip, where it is an out-of-flow one placed against a box on that.
@@ -1186,7 +1256,7 @@ impl<'a> Strip<'a> {
             }).collect();
             self.flow.end = self.flow.end.max(top + end);
             self.flow.solid(glue, at);
-            self.fork(Fork { top: at, push: glue, then: Some(top + end), least, float: None, clip: None, reach: 0.0, forces: false, waited: 0.0, row: 0, loose: n.display == DISPLAY_FLEX, lanes });
+            self.fork(Fork { top: at, push: glue, then: Some(top + end), least, most: f64::INFINITY, float: None, clip: None, reach: 0.0, forces: false, waited: 0.0, row: 0, loose: n.display == DISPLAY_FLEX, lanes });
         }
         glue
     }
@@ -1210,7 +1280,7 @@ impl<'a> Strip<'a> {
         lane.bottom = Some(to);
         self.keys.push((outside(c - self.of), lane.id, None));
         self.flow.end = self.flow.end.max(to);
-        self.fork(Fork { top: from, push: from, then: None, least: 0.0, float: Some(to), clip: None, reach: 0.0, forces: false, waited: 0.0, row: 0, loose: false, lanes: vec![lane] });
+        self.fork(Fork { top: from, push: from, then: None, least: 0.0, most: f64::INFINITY, float: Some(to), clip: None, reach: 0.0, forces: false, waited: 0.0, row: 0, loose: false, lanes: vec![lane] });
     }
 }
 // What a box says of a break before it, or its first child does, or that one's (CSS Fragmentation 3 §3.1: "propagated") — and
@@ -1994,6 +2064,11 @@ impl Aside<'_, '_> {
         });
         let least = heights.further(clones, at, [top, (self.fork.top + self.fork.least).max(top)]);
         self.end = ends.fold(least, |a, b| if b > a { b } else { a });
+        // (…what goes on past the most the box may be tall no part of it, wherever the breaks take that)
+        if self.fork.most.is_finite() {
+            let most = heights.further(clones, at, [top, (self.fork.top + self.fork.most).max(top)]);
+            self.end = if self.end > most { most } else { self.end };
+        }
         false
     }
 }
@@ -2442,6 +2517,9 @@ impl<'a> Section<'a> {
     }
 }
 
+// How many times a strip is cut again for the boxes the breaks took past their `max-height`: once for them all, but where
+// columns balanced anew take another past its own.
+const CAPPED_TRIES: usize = 8;
 // Cuts container `i`'s strip, just laid out — `flow` down it, its last margin with it — into `plan`'s columns, in a content
 // box that may be `most` tall (infinitely so where nothing bounds it): what the content comes to in them.
 #[cold]
@@ -2449,8 +2527,10 @@ impl<'a> Section<'a> {
 pub(super) fn break_columns(i: usize, n: &Input, plan: ColumnPlan, flow: f64, most: f64, inputs: &[Cell<Input>], children: &[Vec<usize>], boxes: &mut [Box]) -> f64 {
     let top = n.bt + n.pt;
     let mut depth = 0;
+    let mut capped = Capped::default();
+    let mut tries = 0;
     let (used, [highest, lowest]) = loop {
-        let strip = Strip::of(i, Asked { plan, flow, most }, depth, inputs, children, boxes);
+        let strip = Strip::of(i, Asked { plan, flow, most }, depth, &capped, inputs, children, boxes);
         let renewed = strip.nests.is_empty();
         let budget = Budget { left: Cell::new(if renewed { MOST_PIECES } else { NESTED_WORK }), renewed };
         let sections = Sections::of(&strip, &budget);
@@ -2461,6 +2541,15 @@ pub(super) fn break_columns(i: usize, n: &Input, plan: ColumnPlan, flow: f64, mo
         }
         let Some(cut) = cut.rows else { return 0.0 };
         let used = sections.used(&cut, None);
+        let mut past = Vec::new();
+        if tries < CAPPED_TRIES {
+            strip.past_bounds(&used, &mut past);
+        }
+        if !past.is_empty() {
+            capped.extend(past);
+            tries += 1;
+            continue;
+        }
         let cuts = cut.lanes.iter().enumerate().map(|(k, l)| (l.id, k)).collect();
         let baselines = [(used.rows.first(), false), (used.rows.last(), true)].map(|(row, last)| used.course().baseline(&strip.flow, &cuts, row, last));
         break (used, baselines);
@@ -2586,6 +2675,19 @@ impl Course<'_> {
     fn extent(&self, row: &Row, column: usize) -> f64 {
         let first = row.stretches.partition_point(|s| s.at.column < column);
         row.stretches[first..].iter().take_while(|s| s.at.column == column).map(|s| s.extent).reduce(f64::max).unwrap_or(row.height)
+    }
+    // How tall a box is that goes from `top` to `bottom` of the strip: to the end of every column it goes on from.
+    fn length(&self, [top, bottom]: [f64; 2]) -> f64 {
+        let ((first, start), (last, end)) = (self.put(self.locate(top), top), self.end(bottom));
+        if (first, start.column) >= (last, end.column) {
+            return bottom - top;
+        }
+        let full: f64 = (first..=last).filter(|&k| !self.rows[k].spanner).flat_map(|k| {
+            let r = &self.rows[k];
+            let from = if k == first { start.column } else { 0 };
+            (from..if k == last { end.column } else { r.count }).map(move |column| self.extent(r, column))
+        }).sum();
+        full - start.y + end.y
     }
     // The row what ends at `y` does in: one the flow went on in after a wait, too, right where that starts.
     fn row_ended(&self, y: f64) -> usize {

@@ -162,4 +162,12 @@ RSpec.describe 'flex axes' do
         [[0, 0, 200, 25]]
     )
   end
+
+  # The size a ratio makes is no less than the edges it holds, and grows from there. Chrome's and Firefox's figures.
+  it 'flexes an item of a column from the edges its ratio leaves no room for' do
+    expect_boxes(
+      '<div style="display:flex;flex-direction:column;align-items:flex-start;width:100px;height:200px"><div class="m" style="box-sizing:border-box;border:solid transparent;border-width:50px 0;width:40px;aspect-ratio:1;flex:1 0 auto"></div><div class="m" style="flex:1 0 0px"></div></div>' =>
+        [[0, 0, 40, 150], [0, 150, 0, 50]]
+    )
+  end
 end

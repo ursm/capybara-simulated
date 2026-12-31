@@ -80,6 +80,10 @@
 - A flex item's `max-width` limits the room it gets and not what it gives up as the row shrinks, nor does its `max-height` in a
   column, and no item is smaller than its padding and borders. An image button (`<input type=image>`) with a height and an `aspect-ratio` is as wide as that says.
 - A flex item in a column is no taller than its content for a `max-height: min-content`, whatever height it declares.
+- A box with a `max-height` in columns ends there, however much the breaks in it leave empty.
+- A box with an `aspect-ratio` is no shorter than its padding and borders, which a flex item in a column flexes from, and a table's
+  width comes of its `min-height` through its ratio.
+- An inline box of `line-height: 0` with a `vertical-align` of `top` or `bottom` moves with what is in it.
 
 ### Styles
 

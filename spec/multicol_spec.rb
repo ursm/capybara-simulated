@@ -1052,4 +1052,42 @@ RSpec.describe 'multi-column layout' do
     # …and the table's top, the break at the end of one column and the start of the next, and its bottom
     expect([[65, 1], [65, 62], [235, 0], [235, 61]].map {|x, y| image[x, y].first(3) }).to eq([[255, 0, 0], [0, 0, 255], [0, 0, 255], [255, 0, 0]])
   end
+
+  # A box of an automatic height grows with what the breaks in it leave empty, no further than its `max-height`: what is in it
+  # past that overflows, and what follows it is after that end. (Firefox takes no forced break here, so the pushed boxes are of
+  # one piece.)
+  it 'ends a box at its max-height, whatever the breaks in it leave empty' do
+    pushed  = within('', *[box(60, 'break-inside:avoid')] * 3)
+    capped  = ->(max, style = '') { columns('columns:1;column-fill:auto;height:100px;gap:0', within("max-height:#{max};#{style}", pushed) + box(10)) }
+    figures = ->(shape) {
+      got = laid_out(shape).evaluate_script(<<~JS)
+        [...document.querySelectorAll('.m .m')].map((m) => [...m.getClientRects()].map((r) => [r.x, r.y, r.height]))
+      JS
+      [got.first, got.last]
+    }
+    ['', 'display:flex;align-items:start', 'display:grid;align-content:start'].each do |style|
+      expect(figures.(capped.('none', style))).to eq([[[0, 0, 100], [400, 0, 100], [800, 0, 60]], [[800, 60, 10]]])
+      %w[1000px min-content max-content fit-content].each do |max|
+        expect(figures.(capped.(max, style))).to eq([[[0, 0, 100], [400, 0, 100], [800, 0, 60]], [[800, 60, 10]]])
+      end
+      expect(figures.(capped.('200px', style))).to eq([[[0, 0, 100], [400, 0, 100], [800, 0, 0]], [[800, 0, 10]]])
+      expect(figures.(capped.('150px', style))).to eq([[[0, 0, 100], [400, 0, 50], [800, 0, 0]], [[400, 50, 10]]])
+      expect(figures.(capped.('70px', style))).to eq([[[0, 0, 70], [400, 0, 0], [800, 0, 0]], [[0, 70, 10]]])
+    end
+    # (…its last edges with the last of what is in it: Chrome's; Firefox leaves a box of its content's height unbroken)
+    edged = within('max-height:120px;padding-bottom:20px;border-bottom:1px solid', *[box(45, 'break-inside:avoid')] * 2)
+    shape = columns('columns:1;column-fill:auto;height:100px;gap:0', edged + box(10))
+    expect(figures.(shape)).to eq([[[0, 0, 100], [400, 0, 41]], [[400, 41, 10]]])
+    # (…and one the breaks don't take that far is as if it had none: no taller than what is in it, the margin a break took left
+    # out, and moved whole where the last edges in it leave no better break; Firefox too)
+    spaced = box(90, 'break-inside:avoid') + box(40, 'break-inside:avoid;margin-top:20px')
+    nested = within('max-height:60px;border:3px solid', within('border-bottom:5px solid', box(40, 'break-inside:avoid')))
+    filled = ->(html) { figures.(columns('columns:1;column-fill:auto;height:100px;gap:0', html + box(10))) }
+    expect(filled.(within('max-height:200px', spaced))).to eq([[[0, 0, 100], [400, 0, 40]], [[400, 40, 10]]])
+    expect(filled.(nested + nested)).to eq([[[0, 0, 51]], [[400, 51, 10]]])
+    # (…however much shorter than that its content is unbroken: the edges of a cloned box are in each column again)
+    cloned = '<div class=m style="padding:40px 0;box-decoration-break:clone"><div class=m style="font-size:10px;line-height:20px">a<br>b<br>c<br>d</div></div>'
+    shape  = columns('columns:1;column-fill:auto;height:100px;gap:0', within('max-height:320px', cloned) + box(10))
+    expect(figures.(shape)).to eq([[[0, 0, 100], [400, 0, 100], [800, 0, 100], [1200, 0, 20]], [[1200, 20, 10]]])
+  end
 end

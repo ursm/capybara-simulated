@@ -384,4 +384,18 @@ RSpec.describe 'vertical-align' do
     expect(sup[3]).to be < plain[1][3]                        # `font-size: smaller`
     expect((ruler[1] - line[1])).to be > plain[1][3] - 2      # …and the line grew for the raise
   end
+
+  # What hangs from an edge of the line does so with all that is in it, however far that is raised or lowered from its own
+  # baseline: a box of no line height takes part in its aligned subtree (CSS 2 §10.8.1). Chrome and Firefox.
+  it 'hangs a box from the line by all of its aligned subtree' do
+    atom = ->(value) { %(<b style="display:inline-block;width:10px;height:10px;vertical-align:#{value}"></b>) }
+    figures = ->(inside) {
+      boxes, = measure(%(<div id="c" style="font-size:0;line-height:0">#{inside}</div>), ['#c', '#c b'])
+      [boxes[0][3], boxes[1][1] - boxes[0][1]]
+    }
+    expect(figures.(%(<span style="vertical-align:top">#{atom.('50px')}</span>))).to eq([60, 0])
+    expect(figures.(%(<span style="vertical-align:top"><span style="vertical-align:20px">#{atom.('30px')}</span></span>))).to eq([60, 0])
+    expect(figures.(%(<span style="vertical-align:bottom">#{atom.('-50px')}</span>))).to eq([50, 40])
+    expect(figures.(%(<span style="vertical-align:top">#{atom.('baseline')}<span style="vertical-align:top">#{atom.('50px')}</span></span>))).to eq([60, 0])
+  end
 end
