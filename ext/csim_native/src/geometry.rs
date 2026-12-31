@@ -711,6 +711,10 @@ pub(crate) fn scroll_range(arena: &RealmArena, id: NodeId) -> Option<[[f64; 2]; 
     };
     Some([span(w, port_w, from_left), span(h, port_h, from_top)])
 }
+// …how far that reaches, to no whole pixel.
+pub(crate) fn scroll_reach(arena: &RealmArena, id: NodeId) -> Option<[f64; 2]> {
+    region_and_port(arena, id).map(|([w, h, ..], [port_w, port_h])| [w - port_w, h - port_h])
+}
 // Whether its region reaches past its scrollport in each axis, by however little (`scroll_range` may have it nowhere to go).
 pub(crate) fn overflows_port(arena: &RealmArena, id: NodeId) -> [bool; 2] {
     region_and_port(arena, id).map_or([false; 2], |([w, h, ..], [port_w, port_h])| [exceeds_port(w, port_w), exceeds_port(h, port_h)])

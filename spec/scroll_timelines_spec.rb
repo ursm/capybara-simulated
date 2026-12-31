@@ -319,6 +319,75 @@ RSpec.describe 'scroll-driven animations' do
       expect(answer('<iframe id="f"></iframe><div id="a" style="animation:none;width:7px">a</div>', script)).to eq([true, nil, nil, 7])
     end
 
+    # Chrome 159 and Firefox 162 (2027-01-01): what the last update had, but of a scroller of the document that is gone.
+    it 'keeps the time of the timelines a document had as it goes, and the effect of an animation on one' do
+      script = <<~JS
+        const load = (html) => new Promise((done) => { f.onload = done; f.srcdoc = html; });
+        const seen = [], tens = (v) => (v === null ? null : Math.round(v.value));
+        for (const go of [() => load('<p>'), () => f.remove()]) {
+          await load('<body style="margin:0"><style>@keyframes w { to { width: 9px } } p { animation: w linear; animation-timeline: scroll() }</style><p>p</p><div style="height:3000px;margin:0">');
+          const view = f.contentWindow, doc = view.document, styled = doc.querySelector('p').getAnimations()[0];
+          const its = new view.ScrollTimeline(), ours = new ScrollTimeline({source: doc.documentElement});
+          const anim = a.animate({width: ['0px', '100px']}, {fill: 'both', timeline: its});
+          view.scrollTo(0, (doc.documentElement.scrollHeight - view.innerHeight) / 2); await frames();
+          await go(); await frames();
+          seen.push([tens(its.currentTime), tens(ours.currentTime), Math.round(width() / 10), styled.timeline.constructor.name, tens(styled.timeline.currentTime), styled.timeline.source]);
+          anim.cancel();
+        }
+        return seen;
+      JS
+      left = [50, nil, 5, 'ScrollTimeline', 50, nil]
+      expect(answer('<iframe id="f"></iframe><div id="a" style="animation:none;width:7px">a</div>', script)).to eq([left, left])
+    end
+
+    # Chrome 159 and Firefox 162 (2027-01-01).
+    it 'has no time for scroll() of an element that is not rendered' do
+      script = <<~JS
+        await sweep(100);
+        const seen = [], {timeline} = a.getAnimations()[0];
+        for (const display of ['none', '', 'contents']) { a.style.display = display; await frames(); seen.push(text(timeline.currentTime)); }
+        a.style.display = ''; await frames(); a.remove(); await frames();
+        return [...seen, timeline.currentTime, timeline.source];
+      JS
+      expect(answer(scroller(animated('animation-timeline:scroll()')), script)).to eq([nil, '25%', nil, nil, nil])
+    end
+
+    # Chrome 159 and Firefox 162 (2027-01-01): 819.75px and 819.73px.
+    it 'comes to rest where two scrollers lay out each other\'s content' do
+      one  = ->(own, other) { "<div id=\"#{own}\" style=\"height:200px;overflow:auto;scroll-timeline:--#{own}\"><div style=\"animation:h linear both;animation-timeline:--#{other}\"></div><div style=\"height:600px\"></div></div>" }
+      page = "<style>@keyframes h { from { height: 10px } to { height: 900px } }</style><div style=\"timeline-scope:--l,--r\">#{one.('l', 'r')}#{one.('r', 'l')}</div>"
+      session = open_page(page)
+      session.execute_script('l.scrollTop = r.scrollTop = 300')
+      100.times { session.driver.browser.advance_virtual_clock_ms 16 }
+      expect(session.driver.browser.steps_pending?).to be_falsy
+      expect(session.evaluate_script('l.firstChild.getBoundingClientRect().height')).to be_within(0.05).of(819.74)
+    end
+
+    it 'owes no frame for an animation that stands still, whatever put it there' do
+      page = scroller(<<~HTML)
+        <div id="a" style="height:50px;animation-fill-mode:none;animation-timeline:--x"></div>
+      HTML
+      {
+        'a shorter range, finished'       => ['s.scrollTop = 400', 'anim.finish()', "a.style.animationRange = '0% 80%'", 's.scrollTop = 380'],
+        'a shorter rangeEnd, finished'    => ['s.scrollTop = 400', 'anim.finish()', "anim.rangeEnd = '80%'", 's.scrollTop = 380'],
+        'a time past the end'             => ['s.scrollTop = 390', 'anim.currentTime = CSS.percent(120)', 's.scrollTop = 330'],
+        'a start time before the start'   => ['s.scrollTop = 400', 'anim.startTime = CSS.percent(-50)', 's.scrollTop = 300'],
+        'a time before the start'         => ['s.scrollTop = 200', 'anim.playbackRate = -1', 'anim.currentTime = CSS.percent(-20)', 's.scrollTop = 180'],
+        'a range on a timeline that went' => ['anim.pause()', "s.style.scrollTimeline = 'none'", "a.style.animationRange = '10% 90%'"],
+        'a range on no timeline there is' => ["a.style.animationTimeline = '--none'", 'anim.startTime = CSS.percent(0)', "anim.rangeStart = '10%'"]
+      }.each do |name, steps|
+        session = open_page(page)
+        frames  = -> { 10.times { session.driver.browser.advance_virtual_clock_ms 16 } }
+        session.execute_script("s.style.scrollTimeline = '--x'; window.anim = a.getAnimations()[0]")
+        frames.()
+        steps.each do |step|
+          session.execute_script(step)
+          frames.()
+        end
+        expect(session.driver.browser.steps_pending?).to be_falsy, name
+      end
+    end
+
     it 'takes an inset of any size for a sticky box' do
       page = '<div style="height:100px"></div><div id="a" style="position:sticky;top:0;animation-timeline:view(-2000000000px)">a</div><div style="height:3000px"></div>'
       expect(answer(page, 'await frames(); return a.getAnimations().length')).to eq(1)

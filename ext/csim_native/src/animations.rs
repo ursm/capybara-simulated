@@ -585,8 +585,9 @@ pub(crate) struct Animations {
 
 impl Animations {
     // The document is fully active no more — its frame removed or navigated, its window closed — while a script elsewhere may
-    // hold its animations yet: its timeline is inactive from now on (§4.3.1), its time unresolved, and nothing of it is
-    // rendered, which cancels its CSS animations and transitions, with no event, and starts none.
+    // hold its animations yet: its timeline is inactive from now on (§4.3.1), its time unresolved, its progress
+    // timelines stay as the last update had them (Chrome and Firefox), and nothing of it is rendered, which cancels its CSS
+    // animations and transitions, with no event, and starts none.
     pub(crate) fn document_inactive(&mut self) {
         let mut owned: Vec<AnimationId> = self.animations.iter().filter(|(_, a)| a.css.as_ref().is_some_and(|css| css.owner.is_some())).map(|(&id, _)| id).collect();
         owned.sort_unstable();
@@ -597,7 +598,7 @@ impl Animations {
         self.queued.clear();
         self.css_events.clear();
         self.timeline_time = None;
-        self.progress = ProgressTimelines::default();
+        self.ranged.clear();
         self.inactive = true;
     }
     // The model of the next document of a window that is kept (CLAUDE.md: v8_runtime.rb `reuse_frame_realm`), whose scripts
@@ -1804,13 +1805,15 @@ impl Animations {
         self.update_finished_state(id, false, false);
     }
 
-    // Whether `a`, held at an end of its effect on a progress timeline, has been given a playback rate that puts it short of that:
-    // the next rendering update's to see (Chrome and Firefox).
+    // Whether `a`, held at an end of its effect on a progress timeline, is short of the end it runs to by its start time — a script
+    // gave it another playback rate, or another range: the next rendering update's to see (Chrome and Firefox), which holds it
+    // no more (`update_finished_state`).
     fn runs_on(&self, a: &Animation) -> bool {
         a.on_progress()
             && a.pending.is_none()
             && a.start_time.is_some()
-            && a.hold_time.is_some_and(|hold| self.current_time_of(a, None).is_some_and(|time| (time - hold) * a.playback_rate < 0.0))
+            && a.hold_time.is_some()
+            && self.current_time_of(a, None).is_some_and(|time| a.playback_rate > 0.0 && time < self.end_of(a) || a.playback_rate < 0.0 && time > 0.0)
     }
 
     // How long (ms) until an animation next needs a frame: at once for one waiting on one (a pending task), and at

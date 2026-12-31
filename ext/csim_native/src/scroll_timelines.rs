@@ -93,18 +93,18 @@ impl Place {
         let [start, end] = self.range;
         (end > start).then(|| (self.offset - start) / (end - start) * 100.0)
     }
-    // Whether `other` is the same but for how far it is scrolled — to a thousandth of a pixel, which the layouts of a page whose
-    // animations lay it out come to differ by no more than.
+    // Whether `other` is the same — to a thousandth of a pixel, which the layouts of a page whose animations lay it out, and
+    // with those what its scroll anchoring scrolls it by, come to differ by no more than.
+    fn same(&self, other: &Place) -> bool {
+        near(&[self.offset], &[other.offset]) && self.same_extent(other)
+    }
+    // …but for how far it is scrolled.
     fn same_extent(&self, other: &Place) -> bool {
-        let near = |a: &[f64], b: &[f64]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3);
         let views = match (&self.view, &other.view) {
             (Some(a), Some(b)) => a.edges().iter().zip(&b.edges()).all(|(a, b)| near(a, b)),
             (a, b) => a.is_none() && b.is_none(),
         };
         views && near(&self.range, &other.range) && near(&[self.endmost], &[other.endmost])
-    }
-    fn same(&self, other: &Place) -> bool {
-        self.offset == other.offset && self.same_extent(other)
     }
     // The time at `offset`, in percent.
     fn percent(&self, offset: f64) -> f64 {
@@ -158,6 +158,8 @@ struct ProgressTimeline {
     // Where the start of the last update moved it, and how many in a row have found it stale after moving it there: its own
     // animations lay the page out by turns in two ways, and it stays as the second of them left it.
     turns: Option<(Place, u32)>,
+    // The realm of the timeline it is a copy of, and as which it stays as it was once that realm's document is gone.
+    copy_of: Option<i32>,
     // Whether a script holds it: a `ScrollTimeline` or a `ViewTimeline` (scroll-timelines.js).
     handled: bool,
 }
@@ -175,7 +177,7 @@ impl ProgressTimelines {
     }
     pub(crate) fn add(&mut self, follows: Follows) -> TimelineId {
         self.last += 1;
-        self.timelines.insert(self.last, ProgressTimeline { follows, place: None, last_place: None, seen: false, refreshed: false, turns: None, handled: false });
+        self.timelines.insert(self.last, ProgressTimeline { follows, place: None, last_place: None, seen: false, refreshed: false, turns: None, copy_of: None, handled: false });
         self.last
     }
     // The timeline `defined`, one whatever is on it, following `follows` from now on.
@@ -248,6 +250,10 @@ impl ProgressTimelines {
     fn look(&mut self, arena: &mut RealmArena, home: i32, stale: bool) -> (Vec<TimelineId>, bool) {
         let (mut moved, mut left) = (Vec::new(), false);
         for (&id, timeline) in &mut self.timelines {
+            if timeline.copy_of.is_some_and(|realm| arena.context_gone(realm)) {
+                timeline.seen = true;
+                continue;
+            }
             let place = timeline.follows.place(arena, home);
             timeline.refreshed &= stale;
             let stays = |was: Option<Place>| was.zip(place).map_or_else(|| was.is_none() && place.is_none(), |(was, is)| was.same(&is));
@@ -275,6 +281,10 @@ impl ProgressTimelines {
         moved.sort_unstable();
         (moved, left)
     }
+}
+
+fn near(a: &[f64], b: &[f64]) -> bool {
+    a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3)
 }
 
 // The updates in a row that show a timeline to go back and forth between two places, for good.
@@ -311,10 +321,9 @@ impl Follows {
         match self {
             Follows::Scroll { scroller: Scroller::Root, .. } => arena.layout_root,
             Follows::Scroll { scroller: Scroller::Itself(of), .. } => box_of(arena, of.as_ref()?),
-            Follows::Scroll { scroller: Scroller::Nearest(of), axis } => nearest(arena, box_of(arena, of)?, *axis),
-            Follows::View { subject, axis, .. } => {
-                let subject = box_of(arena, subject).filter(|&id| geometry::subject_box(arena, id).is_some())?;
-                nearest(arena, subject, *axis)
+            Follows::Scroll { scroller: Scroller::Nearest(inner), axis } | Follows::View { subject: inner, axis, .. } => {
+                let inner = box_of(arena, inner).filter(|&id| geometry::subject_box(arena, id).is_some())?;
+                nearest(arena, inner, *axis)
             },
         }
     }
@@ -363,8 +372,14 @@ fn place_of(arena: &RealmArena, follows: &Follows) -> Option<Place> {
         Follows::Scroll { .. } => None,
         Follows::View { subject, inset, .. } => Some(View::of(arena, box_of(arena, subject)?, source, axis, reversed, [min, max], inset)?),
     };
-    let range = view.as_ref().map_or([0.0, max - min], View::cover);
-    Some(Place { offset, range, endmost: max - min, view })
+    if let Some(view) = view {
+        return Some(Place { offset, range: view.cover(), endmost: max - min, view: Some(view) });
+    }
+    // (…of as far as the content reaches, which the whole pixels a scroller goes to are up to a half of one off
+    // (`scroll_range`): all of it where those end)
+    let reach = geometry::scroll_reach(arena, source)?[axis];
+    let offset = if offset >= max - min { reach } else { offset.min(reach) };
+    Some(Place { offset, range: [0.0, reach], endmost: reach, view: None })
 }
 
 // A box on its way through the scrollport of its scroll container along one axis: the offsets, in pixels from the scroll
@@ -445,7 +460,9 @@ impl View {
 // after its style and layout: those the update's own style made, and those whose range it moved (§5.1) — each at the time the
 // page as it is now has it, and what is on it with it.
 pub(crate) fn update(scope: &mut v8::PinScope<'_, '_>, cid: i32, stale: bool) {
-    if !in_use(scope, cid) {
+    // (…a document with none may owe an animation on no timeline there is another range)
+    let owes = dom(scope).styles.get(&cid).is_some_and(|engine| engine.web_animations.owes_a_look());
+    if !owes && !in_use(scope, cid) {
         return;
     }
     let d = dom(scope);
@@ -562,15 +579,25 @@ fn new_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
 fn copy_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let [realm, id] = [0, 1].map(|i| args.get(i).int32_value(scope).unwrap_or(0));
     let d = dom(scope);
-    let Some(mut follows) = d.styles.get(&realm).and_then(|engine| engine.web_animations.progress.follows(id as TimelineId)).cloned() else {
+    let Some(original) = d.styles.get(&realm).and_then(|engine| engine.web_animations.progress.timelines.get(&(id as TimelineId))).cloned() else {
         return rv.set_uint32(0);
     };
+    let mut follows = original.follows;
     // (…a viewport by its document's root)
     if let Follows::Scroll { scroller: scroller @ Scroller::Root, .. } = &mut follows {
         let root = d.arena.enter_known(realm).and_then(|arena| arena.layout_root);
         *scroller = Scroller::Itself(root.map(|node| Target { node, pseudo: None }));
     }
     let id = make(scope, follows);
+    let cid = crate::dom::realm_id(scope);
+    let d = dom(scope);
+    let gone = d.arena.context_gone(realm);
+    if let Some(copy) = d.styles.get_mut(&cid).and_then(|engine| engine.web_animations.progress.timelines.get_mut(&id)) {
+        copy.copy_of = Some(realm);
+        if gone {
+            copy.place = original.place;
+        }
+    }
     rv.set_uint32(id);
 }
 // __dom.timelineHeld(id, held): a script holds the timeline, or let go of it.
@@ -603,6 +630,9 @@ fn source_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     let d = dom(scope);
     let source = d.styles.get(&cid).and_then(|engine| engine.web_animations.progress.follows(id)).and_then(|follows| {
         let realm = follows.realm(&d.arena).unwrap_or(cid);
+        if d.arena.context_gone(realm) {
+            return None;
+        }
         let arena = d.arena.enter_known(realm)?;
         // (…a pseudo-element's box by its element)
         follows.source(arena).map(|id| geometry::originating_element(arena, id))
