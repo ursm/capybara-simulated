@@ -77,6 +77,31 @@ RSpec.describe 'Key gestures' do
     expect(log(s).grep(/submit|click/)).to eq([])
   end
 
+  # Whether and by which button Enter submits is what the page's `change` listeners leave (Chrome, Firefox).
+  it 'submits by the form as the change of its field leaves it' do
+    submitted = ->(change, form) {
+      s = session_of(%(<form id=f onsubmit="event.preventDefault()"><input id=a onchange="#{change}">#{form}</form>))
+      s.find('#a').send_keys('q', :enter)
+      log(s).grep(/change|click|submit/)
+    }
+    expect(submitted.('s.disabled = false', '<button id=s disabled>s</button>')).to eq(['change a', 'click s', 'submit f'])
+    expect(submitted.('s.disabled = true', '<button id=s>s</button>')).to eq(['change a'])
+    expect(submitted.('s.remove()', '<button id=s>s</button>')).to eq(['change a', 'submit f'])
+    expect(submitted.("f.append(Object.assign(document.createElement('button'), {id: 's'}))", '<input>')).to eq(['change a', 'click s', 'submit f'])
+    expect(submitted.('b.remove()', '<input id=b>')).to eq(['change a', 'submit f'])
+  end
+
+  # (Chrome, Firefox)
+  it 'commits a field and submits its form at Enter with a modifier held too' do
+    %i[control alt meta shift].each do |held|
+      s = session_of('<form id=f onsubmit="event.preventDefault()"><input id=a><button id=go>go</button></form><input id=lone>')
+      s.find('#a').send_keys('q', [held, :enter])
+      expect(log(s).grep(/change|click|submit/).map {|line| line[/\w+ \w+/] }).to eq(['change a', 'click go', 'submit f'])
+      s.find('#lone').send_keys('q', [held, :enter])
+      expect(log(s).grep(/change/)).to eq(['change lone'])
+    end
+  end
+
   # The `input` of a value the user changed other than by editing its text is a plain Event — HTML's "fire an event
   # named input", bubbling and composed: a checkbox's, a select's picked by an arrow, a number field's stepped (Chrome;
   # Firefox's stepper fires an InputEvent).
