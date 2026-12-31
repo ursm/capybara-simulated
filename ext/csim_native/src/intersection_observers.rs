@@ -355,8 +355,9 @@ impl Measured {
         self.observation.threshold_index > 0
     }
     fn entry(self, time: f64) -> Entry {
-        let rect = |r: Option<[f64; 4]>| r.unwrap_or([f64::NAN; 4]);
-        let zero = |r: Option<[f64; 4]>| r.unwrap_or([0.0; 4]);
+        // (…as a script reads them of the elements: `getBoundingClientRect()`'s of the target the same)
+        let rect = |r: Option<[f64; 4]>| crate::geometry::as_read(r.unwrap_or([f64::NAN; 4]));
+        let zero = |r: Option<[f64; 4]>| crate::geometry::as_read(r.unwrap_or([0.0; 4]));
         let o = &self.observation;
         let mut numbers = [0.0; ENTRY_NUMBERS];
         numbers[0] = time;
