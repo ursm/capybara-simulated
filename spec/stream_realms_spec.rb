@@ -44,6 +44,14 @@ RSpec.describe 'the realm of what a stream makes' do
     JS
   end
 
+  it "is the stream's, whatever its prototype is" do
+    expect(answer(<<~JS)).to eq('method')
+      const s = new M.ReadableStream();
+      Object.setPrototypeOf(s, ReadableStream.prototype);
+      return realm(s.getReader(), 'ReadableStreamDefaultReader');
+    JS
+  end
+
   it "is the method's of what refuses it" do
     expect(answer(<<~JS)).to eq(%w[method method method])
       const s = queued(1), reader = s.getReader(), RS = M.ReadableStream.prototype;
