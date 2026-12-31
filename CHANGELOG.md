@@ -410,7 +410,8 @@
 
 - An image a page has loaded from a `blob:` URL is shown again by an `<img>` of that URL after `URL.revokeObjectURL()`.
 - **A resized window, or frame, selects the images of `srcset`, `sizes` and `<picture>` again**, as a mobile layout tested with
-  `resize_to` needs: an image kept the source its page was loaded with. One whose `sizes` is `auto` follows its own width.
+  `resize_to` needs: an image kept the source its page was loaded with. One whose `sizes` is `auto` follows its own width. While
+  it is hidden it keeps the source of the width it was last shown at.
 - **A CSS background and an `<img>` of one URL are one request**, and a cacheable image a page and its frames ask for at once is
   one request to the app. An image another document of the page's origin has loaded, the page before it too, is `complete` at once
   where it is cacheable, and a copy of a loaded image in a document that loads none has no size.
