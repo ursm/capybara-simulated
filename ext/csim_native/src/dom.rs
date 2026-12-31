@@ -4672,6 +4672,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     // The layout walk's reuse counts (the pass itself, `ensureLayout`, is walk_ops.rs's).
     register(scope, ns, "layoutMeasureCounts", layout_measure_counts);
     register(scope, ns, "childEntriesMoved", child_entries_moved);
+    register(scope, ns, "ruleNodeCount", rule_node_count);
     register(scope, ns, "engineOf", engine_of);
     register(scope, ns, "functionRealm", function_realm);
     register(scope, ns, "defineLazyData", define_lazy_data);
@@ -7352,6 +7353,13 @@ pub(crate) fn write_f64s(val: v8::Local<'_, v8::Value>, vals: &[f64]) {
 fn child_entries_moved(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
     rv.set_double(realm(scope, cid).child_entries_moved as f64);
+}
+
+// __dom.ruleNodeCount() -> how many nodes the rule tree of the realm's style engine holds, for a spec
+// (`StyleEngine::rule_node_count`).
+fn rule_node_count(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
+    rv.set_double(dom(scope).styles.get(&cid).map_or(0, |engine| engine.rule_node_count()) as f64);
 }
 
 // __dom.layoutMeasureCounts() -> [put back, kept, rows held, records spliced, records walked, boxes laid out]: the Rust

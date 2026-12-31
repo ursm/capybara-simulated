@@ -500,6 +500,7 @@ dependencies = [
  "stylo",
  "stylo_atoms",
  "stylo_dom",
+ "stylo_malloc_size_of",
  "stylo_static_prefs",
  "stylo_traits",
  "typed-arena",

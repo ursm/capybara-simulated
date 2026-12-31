@@ -92,6 +92,8 @@
 - `::backdrop` is the box its own `inset`, `width`, `height`, margins, padding and borders make, drawn and clicked there, transformed
   and with its corners rounded; it always covered the viewport.
 - `getAnimations({pseudoElement: '::before'})`.
+- A page whose animations run on, or whose script writes a `style` attribute each frame, takes no more memory for it, and what a
+  page's styles took is given back after it: 200 spinners took some 90 KB more each frame, kept by the pages after them.
 - **`@container scroll-state(…)`**: a rule holds by the side a sticky container is stuck to (`stuck`), what one has to scroll to
   (`scrollable`), the way it was scrolled last (`scrolled`) and whether it is snapped (`snapped`), as of the page's last frame.
 - A `@container` condition with a feature no browser knows holds for nothing, `not (…)` of one too.

@@ -73,6 +73,7 @@ use style::shared_lock::{Locked, SharedRwLock, SharedRwLockReadGuard, Stylesheet
 use style::stylesheets::scope_rule::ImplicitScopeRoot;
 use style::stylesheets::{AllowImportRules, CssRuleType, DocumentStyleSheet, Origin, UrlExtraData};
 use style::animation::DocumentAnimationSet;
+use stylo_malloc_size_of::{MallocSizeOf, MallocSizeOfOps};
 use style::author_styles::AuthorStyles;
 use style::stylist::{RuleInclusion, Stylist};
 use style::traversal::{recalc_style_at, DomTraversal, PerLevelTraversalData};
@@ -1797,6 +1798,17 @@ impl StyleEngine {
                 style::driver::traverse_dom(&Recalc { context, way: None }, token, None);
             }
         });
+        // (…and the rule tree's nodes no style is of any more let go of, once there are some hundreds: it keeps each, and the
+        // declarations it is of, for the next element they match — which is none for a value animated in a frame gone by, or a
+        // `style` attribute written over. After the traversal, as a new page's matches many of the last one's again)
+        self.stylist.rule_tree().maybe_gc();
+    }
+    // How many nodes the rule tree holds, those no style is of any more among them: its size, each node's taken for 1.
+    pub(crate) fn rule_node_count(&self) -> usize {
+        unsafe extern "C" fn one(_node: *const std::ffi::c_void) -> usize {
+            1
+        }
+        self.stylist.rule_tree().size_of(&mut MallocSizeOfOps::new(one, None, None))
     }
     // What a traversal, or a style resolved on its own, reads of the engine.
     fn context<'a>(&'a self, guard: &'a style::shared_lock::SharedRwLockReadGuard<'a>, traversal_flags: TraversalFlags) -> SharedStyleContext<'a> {
