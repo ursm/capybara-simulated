@@ -289,4 +289,54 @@ RSpec.describe 'HTML parser custom-element construction' do
       expect(got).to eq(['in', 'a', true])
     end
   end
+
+  # HTML "create an element for the token": "If the JavaScript execution context stack is empty, then perform a microtask
+  # checkpoint" ahead of the constructor; and its construct callback is cleaned up after with another, before what it made
+  # is checked. Chrome 159 and Firefox 162 alike.
+  describe 'the microtask checkpoints round a constructor' do
+    def constructed(markup)
+      session_for(<<~HTML)
+        <script>
+          window.told = [];
+          new MutationObserver((records) => told.push(...records.flatMap((r) => [...r.addedNodes].map((n) => n.nodeName))))
+            .observe(document.body, {childList: true, subtree: true});
+          customElements.define('m-c', class extends HTMLElement {
+            constructor() { super(); told.push('constructor'); }
+          });
+          customElements.define('m-late', class extends HTMLElement {
+            constructor() { super(); Promise.resolve().then(() => this.setAttribute('late', '')); }
+          });
+        </script>#{markup}
+      HTML
+    end
+
+    it 'tells the observers of what came before it' do
+      s = constructed('<b><i>x</b><m-c>')
+      expect(s.evaluate_script('told.slice(0, told.indexOf("constructor"))')).to eq(['B', 'I', '#text', 'I'])
+    end
+
+    it 'tells them in a frame a script has just inserted too' do
+      s = session_for('')
+      s.execute_script(<<~'JS')
+        const frame = document.createElement('iframe');
+        frame.srcdoc = `<body><script>
+          var told = [];
+          new MutationObserver((records) => told.push(...records.map((r) => r.addedNodes[0].nodeName))).observe(document.body, {childList: true});
+          customElements.define('m-c', class extends HTMLElement { constructor() { super(); told.push('constructor'); } });
+        <\/script><b></b><m-c></m-c>`;
+        document.body.append(frame);
+      JS
+      expect(s.evaluate_script('frames[0].told.slice(0, 2)')).to eq(%w[B constructor])
+    end
+
+    it 'tells them of nothing as a script writes it' do
+      s = constructed('<script>document.write("<b></b><m-c></m-c>"); told.push("written")</script>')
+      expect(s.evaluate_script('told.filter((n) => /^[a-z]|^B$/.test(n))')).to eq(%w[constructor written B])
+    end
+
+    it 'refuses an element its own microtask gave an attribute' do
+      s = constructed('<m-late></m-late>')
+      expect(s.evaluate_script('[document.querySelector("m-late") instanceof HTMLUnknownElement, document.querySelector("m-late").hasAttribute("late")]')).to eq([true, false])
+    end
+  end
 end
