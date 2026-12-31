@@ -2212,6 +2212,7 @@ impl RealmArena {
     // …or what an `<svg>` draws in the box it has, which places what is anchored to it.
     fn drawing_moved(&self) {
         self.boxes_moved();
+        self.content_visibility.drawing_moved();
         self.anchors.moved();
     }
     pub(crate) fn scrolled(&self) {
@@ -2287,7 +2288,9 @@ impl RealmArena {
         if name == "form" && self.parser_form_owners.get(id).is_some() && !self.get(id).is_some_and(|n| n.is_html_named("img")) {
             self.set_parser_form_owner(id, None);
         }
-        if !attribute_reads_state(name) {
+        // (…a `title` being drawn by an image button alone: walk.rs `fallback_text`)
+        let undrawn = || name == "title" && self.get(id).is_some_and(|n| !n.is_html_named("input"));
+        if !attribute_reads_state(name) || undrawn() {
             self.get_mut_styled(id)
         } else if crate::svg_geometry::only_drawn(self, id, Some(name)) {
             self.mutations += 1;

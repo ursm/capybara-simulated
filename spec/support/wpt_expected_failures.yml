@@ -1281,8 +1281,6 @@ css/css-contain/content-visibility/content-visibility-containment-eligibility.ht
 - 'content-visibility: hidden inside anchored fallback container applies to replaced
   <span>'
 - 'content-visibility: hidden tracks ::scroll-marker box eligibility on layout'
-css/css-contain/content-visibility/content-visibility-hidden-range-bounding-rect-stays-locked.html:
-- Range.getBoundingClientRect does not leak forced updates on locked elements or slots
 css/css-contain/content-visibility/content-visibility-svg-gradient-unlock.html:
 - "== css/reference/ref-filled-green-100px-square-only.html"
 css/css-contain/content-visibility/content-visibility-svg-path.html:

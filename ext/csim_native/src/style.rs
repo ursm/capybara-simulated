@@ -3655,7 +3655,10 @@ impl StyleEngine {
             self.restyled_to.clear();
         }
         self.clock = now_ms;
-        self.stop_skipped(arena);
+        // (…with the time as it was, one to be stopped is by the next frame, which one that no more is runs on from)
+        if self.web_animations.timeline_time != Some(now_ms) || !self.web_animations.stopped.is_empty() {
+            self.stop_skipped(arena);
+        }
         self.web_animations.set_timeline_time(now_ms);
         let restyle = self.web_animations.take_targets_to_restyle();
         let Some(doc) = self.doc.filter(|_| !restyle.is_empty()) else { return };
@@ -5499,10 +5502,14 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                                 _ => Restyled::Moved,
                             };
                             match restyled {
-                                Restyled::Turned if arena.settles_scrollers() => {
-                                    arena.turned.moved.borrow_mut().extend(which.checked_sub(1).map_or(Some(el.id), |which| el.node().pseudo_box(which)));
+                                Restyled::Turned => {
+                                    let turned = which.checked_sub(1).map_or(Some(el.id), |which| el.node().pseudo_box(which));
+                                    if arena.settles_scrollers() {
+                                        arena.turned.moved.borrow_mut().extend(turned);
+                                    }
+                                    turned.into_iter().for_each(|id| arena.content_visibility.turned(id));
                                 }
-                                Restyled::Still | Restyled::Turned => {}
+                                Restyled::Still => {}
                                 Restyled::Moved => arena.stir_restyled(el.id, o.as_deref(), n.as_deref()),
                             }
                         }

@@ -1834,6 +1834,20 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
     if let Some(&e) = memo(arena).extents.get(&id) {
         return Some(e);
     }
+    let (e, escaping, contained) = measure(arena, id, false)?;
+    let mut memo = memo(arena);
+    memo.extents.insert(id, e);
+    if !escaping.is_empty() {
+        memo.escaping.insert(id, escaping);
+    }
+    if !contained.is_empty() {
+        memo.contained.insert(id, contained);
+    }
+    Some(e)
+}
+// …with the boxes in it that are content of one further out, and those deeper in it than its children that are content of its own —
+// `whole`, with the contents it skips.
+fn measure(arena: &RealmArena, id: NodeId, whole: bool) -> Option<(Extent, Vec<NodeId>, Vec<NodeId>)> {
     let _measuring = Measuring::extent(arena);
     let [x, y, w, h] = if Some(id) == arena.layout_root { root_scroll_seed(arena, id) } else { placed_box(arena, id)? };
     // (…white space that hangs being no overflow)
@@ -1866,7 +1880,7 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
     // (…an `<svg>`'s graphics, a `<foreignObject>` among them, being none of it, clipped or not: Chrome and Firefox)
     let children = if crate::svg_geometry::is_svg(node) && !crate::svg_geometry::is_foreign_object(node) { Vec::new() } else { box_children(arena, id) };
     // (…what it skips is clipped to a box of no room, paint containment, CSS Contain 2 §3.5 — where it does not scroll to it)
-    let skips = !(scrolls || children.is_empty() || laid(arena, node).is_some_and(|b| b.traits & TRAIT_SKIPS == 0)) && crate::rendered::skips(arena, id);
+    let skips = !(whole || scrolls || children.is_empty() || laid(arena, node).is_some_and(|b| b.traits & TRAIT_SKIPS == 0)) && crate::rendered::skips(arena, id);
     // (…a box wholly past the edge it scrolls FROM is no scrollable overflow in either axis: CSS Overflow 3 §2.2 — Chrome:
     // `left: -9999px; top: 3000px` makes the page no taller)
     let unreachable = |[l, t, r, b]: [f64; 4]| {
@@ -1958,15 +1972,7 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
         union(&mut e.kids, reach);
         union(&mut e.inflow, reach);
     }
-    let mut memo = memo(arena);
-    memo.extents.insert(id, e);
-    if !escaping.is_empty() {
-        memo.escaping.insert(id, escaping);
-    }
-    if !contained.is_empty() {
-        memo.contained.insert(id, contained);
-    }
-    Some(e)
+    Some((e, escaping, contained))
 }
 // How far a box `c` (laid out as `b`) reaches as the content of the box `around` it: what it holds, where its transform
 // puts it (CSS Overflow 3 §2.2, "accounting for transforms by projecting each box onto the plane of the element") — None
@@ -2059,7 +2065,12 @@ pub(crate) fn root_scroll_seed(arena: &RealmArena, root: NodeId) -> [f64; 4] {
 // viewport's, from the initial containing block. None for a box that has no scrolling area: none at all, or a
 // non-replaced inline.
 pub(crate) fn scroll_size(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
-    scroll_region(arena, id).map(|region| region.map(f64::round))
+    arena.content_visibility.measured(id).or_else(|| scroll_region(arena, id)).map(|region| region.map(f64::round))
+}
+// …with the contents it skips, where it does not scroll to them (`scroll_region` has those).
+pub(crate) fn unskipped_scroll_size(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
+    laid(arena, arena.get(id)?).filter(|b| b.clip & CLIP_SCROLLS == 0)?;
+    region_reached(arena, id, |arena, id| measure(arena, id, true).map(|(e, ..)| e))
 }
 // The SCROLLABLE CONTAINING BLOCK box `id` establishes where it is a scroll container (CSS Positioned Layout 4 §2), `[x, y,
 // width, height]` of the page as it was laid out: its padding box with all of its flow and its own end padding after that —
@@ -2097,6 +2108,10 @@ pub(crate) fn box_within(arena: &RealmArena, id: NodeId, of: NodeId, around: Opt
     Some([x + dx, y + dy, w, h])
 }
 fn scroll_region(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
+    region_reached(arena, id, extent)
+}
+// …by what `extent` has it reach.
+fn region_reached(arena: &RealmArena, id: NodeId, extent: impl Fn(&RealmArena, NodeId) -> Option<Extent>) -> Option<[f64; 4]> {
     let node = arena.get(id)?;
     let style = box_style(arena, id)?;
     if is_boxless(arena, id, &style) || non_replaced_inline(arena, id, &style) {

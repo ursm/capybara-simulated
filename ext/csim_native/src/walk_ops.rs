@@ -67,7 +67,7 @@ fn ensure_layout(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     let paints = args.get(0).integer_value(scope) == Some(RECORD_PAINT);
     if pass(scope, cid, paints).is_ok() {
         if let Some(read) = crate::dom::nid_arg(scope, &args, 1) {
-            settle_waiting(scope, cid, Some(read));
+            measured(scope, cid, read);
         }
     }
 }
@@ -77,11 +77,16 @@ pub(crate) fn lay_out_realm(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Resul
     pass_in(scope, cid, false)
 }
 // …for a read of node `id`'s geometry or a scroll of it: contents nobody sees that it is in are laid out too, as a layout
-// for anything else leaves them (`settle_waiting`).
+// for anything else leaves them (`measured`).
 pub(crate) fn lay_out_for(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> Result<(), Terminated> {
     lay_out_realm(scope, cid)?;
-    settle_waiting(scope, cid, Some(id));
+    measured(scope, cid, id);
     Ok(())
+}
+// Node `read` is measured, on the layout there is: what that lays out of the contents nobody sees that it is in.
+pub(crate) fn measured(scope: &mut v8::PinScope<'_, '_>, cid: i32, read: NodeId) {
+    settle_waiting(scope, cid, Some(read));
+    realm(scope, cid).measure_skipped(read);
 }
 // …and the scrollers in such contents settled that waited for it: with `read`, or, asked of no node, those shown by now
 // (skipped_scrollers.rs).
@@ -143,6 +148,7 @@ fn pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Result<(), 
     let arena = realm(scope, cid);
     arena.scrolls_settled = arena.stirs.seen();
     arena.turned = Default::default();
+    arena.keep_measured();
     crate::scroll_into_view::reveal_selected(scope, cid);
     crate::scroll_into_view::reveal_carets(scope, cid);
     Ok(())

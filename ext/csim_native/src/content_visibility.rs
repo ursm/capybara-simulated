@@ -13,14 +13,15 @@
 // hit, observed or in an `innerText`.
 
 use std::cell::{Cell, RefCell};
+use std::cmp::Ordering;
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use style::computed_values::content_visibility::T as Value;
 use style::properties::ComputedValues;
 use style::values::computed::ContainIntrinsicSize;
 
 use crate::dom::{realm, realm_id, NodeId, RealmArena, RealmState};
-use crate::geometry::{flat_ancestors, flat_ancestry, flat_inclusive_ancestor, flat_parent};
+use crate::geometry::{flat_ancestors, flat_ancestry, flat_children, flat_inclusive_ancestor, flat_parent, unskipped_scroll_size};
 use crate::observation_list::ObservationList;
 use crate::observations::CONTENT_VISIBILITY;
 
@@ -73,8 +74,85 @@ pub(crate) struct ContentVisibility {
     selected: Cell<Option<Range>>,
     // The layout generation the last update left (observations.rs `due`).
     last_generation: Option<u32>,
+    // Whether the next update has something to see to whatever the last one looked at, and what that was.
+    asked: Cell<bool>,
+    looked: Option<Looked>,
+    // The elements known, as the last update left them, and what they are in: a box among these moves one as it moves.
+    around: FxHashSet<NodeId>,
+    // The boxes a script has measured something in while they skipped it, by the innermost of them around that, each with its
+    // scrollable overflow region's size as it was then (`RealmArena::measure_skipped`).
+    measured: RefCell<FxHashMap<NodeId, Measured>>,
 }
 type Range = [(NodeId, u32); 2];
+
+// What tells of a rendering update that its boxes are where the last one looked at them: the changes that may have moved one
+// (scroll_stirs.rs), how far the page is scrolled, the faces its text is set in and its viewport — but amid a view transition,
+// which shows them as it goes.
+#[derive(PartialEq)]
+struct Looked {
+    stirs: u64,
+    scrolled: u32,
+    fonts: u64,
+    viewport: [f64; 2],
+    in_transition: bool,
+}
+struct Measured {
+    size: [f64; 4],
+    // …the boxes it was measured on (dom.rs `boxes_epoch`), and the size of its own.
+    boxes: u64,
+    own: [f64; 2],
+}
+
+// What a range selects, asked of many boxes: what its ends are in, and, where it is not a caret, those two ends.
+struct Selection {
+    holders: FxHashSet<NodeId>,
+    ends: Option<[End; 2]>,
+}
+// An end of a range as the flat tree has it: at `node`, all of which is in the range or, not `whole`, none of what is in it; and the
+// place of the child towards it in each node it is in.
+struct End {
+    node: NodeId,
+    whole: bool,
+    places: FxHashMap<NodeId, usize>,
+}
+impl End {
+    // The end at `offset` in `node`: before its child there, or, where the range `closes`, after the one before that — or the
+    // nearest that is shown somewhere, of a shadow host's.
+    fn of(arena: &RealmArena, (node, offset): (NodeId, u32), closes: bool) -> End {
+        // (…a shadow root's in its host)
+        let shown = arena.get(node).and_then(|n| n.host).filter(|_| !arena.is_element(node)).unwrap_or(node);
+        let children = arena.get(node).map_or(&[][..], |n| &n.children);
+        let (before, after) = children.split_at((offset as usize).min(children.len()));
+        let child = |id: &&NodeId| flat_parent(arena, **id).is_some();
+        let (at, selects) = if closes { (before.iter().rev().find(child), !before.is_empty()) } else { (after.iter().find(child), !after.is_empty()) };
+        let node = at.copied().unwrap_or(shown);
+        let ancestry: Vec<_> = flat_ancestry(arena, node).collect();
+        let places = ancestry.windows(2).map(|pair| (pair[1], flat_place(arena, pair[1], pair[0]))).collect();
+        End { node, whole: selects || children.is_empty(), places }
+    }
+    // Where `id` is against it: Equal in `node`, None where they are in no one tree.
+    fn place_of(&self, arena: &RealmArena, id: NodeId) -> Option<Ordering> {
+        let mut child = None;
+        for at in flat_ancestry(arena, id) {
+            if at == self.node {
+                return Some(Ordering::Equal);
+            }
+            if let (Some(theirs), Some(child)) = (self.places.get(&at), child) {
+                return Some(flat_place(arena, at, child).cmp(theirs));
+            }
+            child = Some(at);
+        }
+        None
+    }
+}
+// `child`'s place among the children `parent` has in the flat tree: last where it is none it lists, a `<details>`'s contents.
+fn flat_place(arena: &RealmArena, parent: NodeId, child: NodeId) -> usize {
+    let Some(node) = arena.get(parent) else { return 0 };
+    if node.shadow_root.is_none() && node.assigned.is_empty() && arena.parent_of(child) == Some(parent) {
+        return arena.child_index(child);
+    }
+    flat_children(arena, node).iter().position(|&c| c == child).unwrap_or(usize::MAX)
+}
 
 impl ContentVisibility {
     pub(crate) fn any(&self) -> bool {
@@ -92,10 +170,34 @@ impl ContentVisibility {
     }
     pub(crate) fn forget(&mut self, id: NodeId) {
         self.known.get_mut().remove(id);
+        self.measured.get_mut().remove(&id);
     }
-    // `id` was styled, with `style` (none: it is not displayed, and stays as it was).
+    // Whether one of its elements is box `id` or in it.
+    pub(crate) fn is_around(&self, id: NodeId) -> bool {
+        self.around.contains(&id)
+    }
+    // Something an SVG draws by moved, which no layout sees: a `clip-path` may be of it.
+    pub(crate) fn drawing_moved(&self) {
+        if self.any() {
+            self.asked.set(true);
+        }
+    }
+    // Box `id` was turned alone, which no layout sees (scroll_stirs.rs `Restyled::Turned`).
+    pub(crate) fn turned(&self, id: NodeId) {
+        if self.is_around(id) {
+            self.asked.set(true);
+        }
+    }
+    // The scrollable overflow region's size of box `id`, which skips its contents, where a script has measured something in them.
+    pub(crate) fn measured(&self, id: NodeId) -> Option<[f64; 4]> {
+        self.measured.borrow().get(&id).map(|measured| measured.size)
+    }
+    // `id` was styled, with `style` (none: it is not displayed, and stays as it was, but for what was measured in it).
     pub(crate) fn styled(&self, id: NodeId, style: Option<&ComputedValues>) {
-        let Some(style) = style.filter(|s| !s.get_box().clone_display().is_none()) else { return };
+        let Some(style) = style.filter(|s| !s.get_box().clone_display().is_none()) else {
+            self.measured.borrow_mut().remove(&id);
+            return;
+        };
         let visible = style.get_box().content_visibility == Value::Visible;
         if !visible {
             self.skipping.set(true);
@@ -104,8 +206,8 @@ impl ContentVisibility {
             self.restyled.borrow_mut().push(id);
         }
     }
-    // …which it is known by from now on: whether it was not before, and whether it has just become `auto`. One no longer to
-    // remember its size in an axis forgets it at once (both engines, where the text waits for the resize observations).
+    // …which it is known by from now on: whether the next update is to look at it, and whether it has just become `auto`. One no
+    // longer to remember its size in an axis forgets it at once (both engines, where the text waits for the resize observations).
     fn settle(&self, id: NodeId, style: &ComputedValues) -> [bool; 2] {
         let mut all = self.known.borrow_mut();
         let visibility = style.get_box().content_visibility;
@@ -129,12 +231,13 @@ impl ContentVisibility {
         for (size, _) in known.size.iter_mut().zip(remembers).filter(|(_, remembers)| !remembers) {
             *size = None;
         }
-        [new, became]
+        [new || auto && known.near.is_none(), became]
     }
     // `id` was taken out of its tree, and nothing in it is focused or in the top layer any more: how near the viewport it is is
     // determined anew where it is put back. Whether it remembers a size, which it forgets at the next update if it is not put
     // back by then.
     pub(crate) fn removed(&mut self, id: NodeId) -> bool {
+        self.measured.get_mut().remove(&id);
         self.known.get_mut().get_mut(id).is_some_and(|known| {
             (known.near, known.held) = (None, false);
             known.size != [None; 2]
@@ -219,6 +322,7 @@ pub(crate) fn may_skip(arena: &RealmArena, id: NodeId, style: &ComputedValues) -
 impl RealmState {
     // The next rendering update is to see to the content visibility of the document.
     pub(crate) fn owe_content_visibility(&self) {
+        self.content_visibility.asked.set(true);
         self.note_observers();
         self.owe_observations(CONTENT_VISIBILITY);
     }
@@ -252,12 +356,14 @@ impl RealmArena {
         turned.iter().for_each(|&id| self.note_restyled(id));
         !turned.is_empty()
     }
-    // The focus, the selection or the top layer moved: what it has now is relevant to the user, and what it had is no more.
-    pub(crate) fn hold_content(&self) {
-        if self.content_visibility.any() {
-            self.hold(&self.auto_elements());
+    // The focus, the selection or the top layer moved: what it has now is relevant to the user, and what it had is no more. Whether
+    // that shows or skips anything.
+    pub(crate) fn hold_content(&self) -> bool {
+        let turned = self.content_visibility.any() && self.hold(&self.auto_elements());
+        if turned {
             self.owe_content_visibility();
         }
+        turned
     }
     // …`id` leaving the top layer.
     pub(crate) fn release_content(&self, id: NodeId) {
@@ -273,8 +379,8 @@ impl RealmArena {
         let mut unheld = false;
         for id in watched.restyled.take() {
             let Some(style) = crate::style::primary_style(self, id) else { continue };
-            let [new, became] = watched.settle(id, &style);
-            if new {
+            let [unseen, became] = watched.settle(id, &style);
+            if unseen || became {
                 self.owe_content_visibility();
             }
             unheld |= became;
@@ -285,14 +391,14 @@ impl RealmArena {
         let tree = self.generations.get(crate::dom::GEN_SETTLE);
         let moved = watched.held_in.replace(Some(tree)) != Some(tree);
         if unheld || moved {
-            self.hold(&self.auto_elements());
+            self.hold_content();
         }
     }
     // Whether any of `ids` starts or stops skipping its contents, by what holds them now.
     fn hold(&self, ids: &[NodeId]) -> bool {
         let holders = self.content_holders();
-        let selected = self.content_visibility.selected.get();
-        self.change_known(ids, |id, known| known.held = holders.contains(&id) || selected.is_some_and(|range| self.selects(id, range)))
+        let selected = self.content_visibility.selected.get().map(|range| self.selection(range));
+        self.change_known(ids, |id, known| known.held = holders.contains(&id) || selected.as_ref().is_some_and(|selected| self.selects(id, selected)))
     }
     // The elements the focus or the top layer is in, that a view transition shows something of, or that a box shown elsewhere
     // is placed by something in (css-anchor-position-1 §2.5; Chrome, Firefox not yet).
@@ -310,15 +416,19 @@ impl RealmArena {
         }
         holders
     }
-    // Whether `id` or anything in it is selected by `range`: a caret in it too.
-    fn selects(&self, id: NodeId, [start, end]: Range) -> bool {
-        if flat_inclusive_ancestor(self, id, start.0) || flat_inclusive_ancestor(self, id, end.0) {
-            return true;
+    fn selection(&self, [start, end]: Range) -> Selection {
+        let ends = (start != end).then(|| [End::of(self, start, false), End::of(self, end, true)]);
+        let mut holders: FxHashSet<_> = [start.0, end.0].into_iter().flat_map(|at| flat_ancestry(self, at)).collect();
+        for end in ends.iter().flatten().filter(|end| end.whole) {
+            holders.extend(flat_ancestry(self, end.node));
         }
-        // (…or the host of the shadow tree it is in)
-        let host = |&at: &NodeId| self.get(self.root_of(at)).and_then(|root| root.host);
-        let root = self.root_of(start.0);
-        std::iter::successors(Some(id), host).find(|&at| self.root_of(at) == root).is_some_and(|at| crate::rendered::intersects(self, at, (start, end), None))
+        Selection { holders, ends }
+    }
+    // Whether `id` or anything in it is selected: a caret in it too.
+    fn selects(&self, id: NodeId, selection: &Selection) -> bool {
+        let within = |end: &End, side: Ordering| end.place_of(self, id).is_some_and(|at| at == side || end.whole && at == Ordering::Equal);
+        selection.holders.contains(&id)
+            || selection.ends.as_ref().is_some_and(|[start, end]| within(start, Ordering::Greater) && within(end, Ordering::Less))
     }
     // The size of each element that is to remember it, and that shows its contents, itself shown (CSS Sizing 4 §5.2.1) — none for
     // one that is out of the document by now, where the text has it keep the last (both engines and the WPT).
@@ -339,16 +449,57 @@ impl RealmArena {
             }
         }
     }
+    // The contents a box around `read` skips were laid out for a script to measure `read`: the scrollable overflow region of the
+    // innermost such box holds them from now on — as they are, until something in them is measured anew (Chrome; Firefox keeps
+    // the first for as long as they are skipped) — though nothing around it does.
+    pub(crate) fn measure_skipped(&self, read: NodeId) {
+        if !self.content_visibility.may_skip() {
+            return;
+        }
+        // (…by what the layout made of each, asked at every read)
+        let plain = |at: NodeId| self.get(at).and_then(|n| crate::geometry::laid(self, n)).is_some_and(|b| b.traits & crate::layout::TRAIT_SKIPS == 0);
+        let Some(around) = flat_ancestors(self, read).find(|&at| !plain(at) && crate::rendered::skips(self, at)) else { return };
+        let boxes = self.boxes_epoch.get();
+        if self.content_visibility.measured.borrow().get(&around).is_some_and(|measured| measured.boxes == boxes) {
+            return;
+        }
+        if let (Some(size), Some(own)) = (unskipped_scroll_size(self, around), self.own_size(around)) {
+            self.content_visibility.measured.borrow_mut().insert(around, Measured { size, boxes, own });
+        }
+    }
+    // …laid out again: of those that skip some contents still, in a box of the size it had (Chrome; Firefox keeps some of another
+    // width) that does not scroll to them.
+    pub(crate) fn keep_measured(&self) {
+        self.content_visibility.measured.borrow_mut().retain(|&id, measured| {
+            self.own_size(id) == Some(measured.own) && crate::rendered::skips(self, id) && !crate::geometry::box_children(self, id).is_empty()
+        });
+    }
+    // The size of box `id`, where it has one that is no scroll container.
+    fn own_size(&self, id: NodeId) -> Option<[f64; 2]> {
+        let b = crate::geometry::laid(self, self.get(id)?)?;
+        (b.clip & crate::layout::CLIP_SCROLLS == 0).then_some([b.w, b.h])
+    }
+    // The elements known and all they are in.
+    fn around_known(&self) -> FxHashSet<NodeId> {
+        let mut around = FxHashSet::default();
+        for (_, id, _) in self.content_visibility.known.borrow().iter() {
+            for at in flat_ancestry(self, id) {
+                if !around.insert(at) {
+                    break;
+                }
+            }
+        }
+        around
+    }
 }
 
 // Document `doc`'s selection moved, to `range`: `hold_content`, its page told.
 pub(crate) fn hold_selection(scope: &mut v8::PinScope<'_, '_>, doc: NodeId, range: Option<Range>) {
     let Some(cid) = crate::dom::dom(scope).arena.get(doc).map(|doc| doc.realm) else { return };
     let arena = realm(scope, cid);
-    if arena.content_visibility.any() {
-        arena.content_visibility.selected.set(range);
-        arena.hold_content();
-        crate::observations::owe(scope, cid, CONTENT_VISIBILITY);
+    arena.content_visibility.selected.set(range);
+    if arena.hold_content() {
+        crate::timers::wake(scope);
         tell(scope, cid);
     }
 }
@@ -371,10 +522,21 @@ fn open(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, from: Option<Nod
     let around: Vec<_> = arena.auto_elements().into_iter().filter(|id| around.contains(id)).collect();
     let opened = arena.change_known(&around, |_, known| (known.near, known.seen) = (Some(true), true));
     if opened {
-        crate::observations::owe(scope, cid, CONTENT_VISIBILITY);
+        ask(scope, cid);
         tell(scope, cid);
         let _ = crate::walk_ops::lay_out_for(scope, cid, id);
     }
+}
+
+// The next rendering update is to look at realm `cid`'s boxes, moved or not.
+fn ask(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
+    realm(scope, cid).owe_content_visibility();
+    crate::timers::wake(scope);
+}
+fn look(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Looked {
+    let fonts = crate::font_resolve::generation(scope, cid);
+    let arena = realm(scope, cid);
+    Looked { stirs: arena.stirs.seen(), scrolled: arena.generations.get(crate::dom::GEN_SCROLL), fonts, viewport: arena.viewport, in_transition: arena.view_transition.is_some() }
 }
 
 // __dom.updateContentVisibility(selection) — the rendering update's "update content relevancy for a document" (css-contain-2
@@ -387,23 +549,36 @@ fn update_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         return;
     }
     let (_, range) = crate::selection::caret_points(scope, cid, args.get(0));
+    let now = look(scope, cid);
     let arena = realm(scope, cid);
-    arena.content_visibility.selected.set(range);
-    arena.content_visibility.left.borrow_mut().clear();
+    let watched = &mut arena.content_visibility;
+    // (…nothing moved since the last update looked: the boxes of a frame go with the documents around it too)
+    let still = watched.looked.as_ref() == Some(&now) && watched.selected.get() == range && !watched.asked.get();
+    if still && !now.in_transition && arena.live_container(cid).is_none() {
+        return;
+    }
+    let watched = &mut arena.content_visibility;
+    watched.asked.set(false);
+    watched.selected.set(range);
+    watched.left.borrow_mut().clear();
     let mut ids = arena.watched_elements();
     arena.change_known(&ids, |_, known| known.seen = known.near.unwrap_or(known.seen));
     arena.hold(&ids);
     let framed = arena.live_container(cid).is_some() && !ids.is_empty();
     arena.note_foreign(cid, crate::foreign_observations::CONTENT_VISIBILITY, framed);
+    let mut judged = Vec::new();
     for _ in 0..MOST_ROUNDS {
         crate::geometry::lay_out_documents_around(scope, cid, ids.clone());
         // (…a box placed by what is in one, by that layout)
         let held = realm(scope, cid).hold(&ids);
         let kept = crate::clip_path::Clips::default();
-        let near: Vec<bool> = ids.iter().map(|&id| crate::intersection::is_near_viewport(scope, id, MARGIN, &kept)).collect();
-        let mut near = near.into_iter();
+        // (…those in what another skips not until that is shown, and laid out so)
         let arena = realm(scope, cid);
-        let shown = arena.change_known(&ids, |_, known| {
+        judged.clone_from(&ids);
+        judged.retain(|&id| !arena.in_skipped_contents(id, &kept));
+        let near: Vec<bool> = judged.iter().map(|&id| crate::intersection::is_near_viewport(scope, id, MARGIN, &kept)).collect();
+        let mut near = near.into_iter();
+        let shown = realm(scope, cid).change_known(&judged, |_, known| {
             let near = near.next().unwrap_or(false);
             if known.near.replace(near).is_none() {
                 known.seen = near;
@@ -413,30 +588,41 @@ fn update_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
             break;
         }
         // (…and any in those that had no box before)
-        ids = arena.watched_elements();
+        ids = realm(scope, cid).watched_elements();
     }
     let arena = realm(scope, cid);
     arena.remember_sizes();
+    arena.content_visibility.around = arena.around_known();
     // (…what that determined to take effect at the next, of those looked at: one that has lost its box meanwhile never does)
     let owed = {
         let known = arena.content_visibility.known.borrow();
-        ids.iter().filter_map(|&id| known.get(id)).any(|known| known.near.is_some_and(|near| near != known.seen))
+        judged.iter().filter_map(|&id| known.get(id)).any(|known| known.near.is_some_and(|near| near != known.seen))
     };
     if owed {
-        crate::observations::owe(scope, cid, CONTENT_VISIBILITY);
+        ask(scope, cid);
     }
+    let looked = look(scope, cid);
+    realm(scope, cid).content_visibility.looked = Some(looked);
     tell(scope, cid);
 }
 
 // Realm `cid`'s page told of each `auto` box that has started or stopped skipping its contents since it was last told, a task
-// each (css-contain-2 §4.3) — and of one first looked at, whichever it does (both engines and the WPT).
+// each (css-contain-2 §4.3) — and of one first looked at, whichever it does (both engines and the WPT), or skipped with what it is
+// in before it was (Firefox; Chrome tells nothing of that).
 fn tell(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
-    let changes: Vec<_> = realm(scope, cid).content_visibility.known.borrow_mut().iter_mut().filter_map(|(_, id, known)| {
+    let arena = realm(scope, cid);
+    let mut changes: Vec<_> = arena.content_visibility.known.borrow().iter().filter_map(|(_, id, known)| {
         let skips = !known.relevant();
-        let asked = known.auto && (known.near.is_some() || !skips) && known.told != Some(skips);
-        asked.then(|| (id, *known.told.insert(skips)))
+        let unseen = known.near.is_none() && skips;
+        (known.auto && known.told != Some(skips) && (!unseen || known.told.is_some())).then_some((id, skips, unseen))
     }).collect();
-    for (id, skips) in changes {
+    changes.retain(|&(id, _, unseen)| !unseen || in_skipped_contents(arena, id));
+    for &(id, skips, _) in &changes {
+        if let Some(known) = arena.content_visibility.known.get_mut().get_mut(id) {
+            known.told = Some(skips);
+        }
+    }
+    for (id, skips, _) in changes {
         let Some(fire) = crate::dom::host_step(scope, "fireContentVisibilityChange") else { return };
         let element = crate::dom::node_value(scope, Some(id));
         let skips = v8::Boolean::new(scope, skips).into();

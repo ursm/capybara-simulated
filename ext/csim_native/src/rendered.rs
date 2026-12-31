@@ -82,8 +82,8 @@ fn ua_not_rendered(n: &NodeData) -> bool {
 
 // What is SKIPPED (CSS Contain 2 §4, "skips its contents"): laid out and measured, but neither painted nor hit nor found —
 // the contents of a box whose `content-visibility` hides them (a `hidden=until-found`'s and those of a closed `<details>`'s
-// `::details-content` among them), or is `auto` away from the viewport (content_visibility.rs). Chrome paints none of either and measures both. Each node's
-// answer kept for as long as one pass asks.
+// `::details-content` among them), or is `auto` away from the viewport (content_visibility.rs). Chrome paints none of either and
+// measures both. Each node's answer kept for as long as one pass asks.
 #[derive(Default)]
 pub(crate) struct Skipped {
     boxes: FxHashMap<NodeId, bool>,
@@ -1472,7 +1472,7 @@ fn tree_root(arena: &RealmArena, mut id: NodeId) -> NodeId {
     id
 }
 // (…whether `id` has any of the range in it: all of a tree other than the range's, which a host the range holds renders)
-pub(crate) fn intersects(arena: &RealmArena, id: NodeId, (start, end): ((NodeId, u32), (NodeId, u32)), root: Option<NodeId>) -> bool {
+fn intersects(arena: &RealmArena, id: NodeId, (start, end): ((NodeId, u32), (NodeId, u32)), root: Option<NodeId>) -> bool {
     let Some(parent) = arena.parent_of(id) else { return true };
     if root.is_some_and(|r| tree_root(arena, parent) != r) {
         return true;

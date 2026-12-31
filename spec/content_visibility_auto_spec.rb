@@ -108,6 +108,48 @@ RSpec.describe 'content-visibility: auto' do
       expect(got).to eq([0, 0, 100])
     end
 
+    # (…though nothing is laid out for the first two: scroll_stirs.rs)
+    it 'follows a box around it: one turned, by a script or an animation, or fixed to the viewport' do
+      heights = ->(style, *steps) { <<~JS }
+        const at = [];
+        around.style.cssText = '#{style}';
+        await frames();
+        for (const step of [#{steps.join(', ')}]) { await step(); await frames(4); at.push(v.offsetHeight); }
+        return at;
+      JS
+      body   = "<div style=\"height:9000px\"></div><div id=around>#{auto(above: 0)}</div>"
+      turned = ["() => { around.style.transform = 'translateY(-9000px)' }"]
+      played = ["() => around.animate([{}, { transform: 'translateY(-9000px)' }], { duration: 100, fill: 'forwards' }).finished"]
+      fixed  = ["() => { around.style.top = '0' }", "() => { v.firstChild.style.height = '70px' }"]
+      expect(answer(body, heights.('', *turned))).to eq([100])
+      expect(answer(body, heights.('', *played))).to eq([100])
+      expect(answer(body, heights.('position:fixed;top:5000px', *fixed))).to eq([100, 70])
+    end
+
+    # Chrome, whose near boxes are those a clip leaves something of; Firefox looks at none.
+    it 'follows a clip path as what it draws by changes' do
+      page = '<svg width="0" height="0"><clipPath id="c"><rect id="r" height="500"></rect></clipPath></svg>'
+      got  = answer("#{page}<div style=\"clip-path:url(#c)\">#{auto(above: 0)}</div>", <<~JS)
+        await frames();
+        const shown = () => g.checkVisibility({ contentVisibilityAuto: true }), was = shown();
+        r.setAttribute('width', 500);
+        await frames();
+        return [was, shown()];
+      JS
+      expect(got).to eq([false, true])
+    end
+
+    # Chrome's, as in a page that holds them from the first: Firefox shows them all there.
+    it 'is of one in another as that is laid out, shown' do
+      got = answer('<style>.o, .i { content-visibility: auto }</style><div id="h"></div>', <<~JS)
+        await frames();
+        h.innerHTML = '<div class="o"><div style="height:900px"></div><div class="i"><div style="height:200px"></div></div></div>'.repeat(4);
+        await frames(6);
+        return [...h.children].map((o) => [o.offsetHeight, o.lastChild.offsetHeight]);
+      JS
+      expect(got).to eq([[1100, 200], [900, 0], [900, 0], [900, 0]])
+    end
+
     it 'is none before the first frame, which has it before its resize observations' do
       got = answer('<div id="around"></div>', <<~JS)
         await frames();
@@ -177,6 +219,25 @@ RSpec.describe 'content-visibility: auto' do
         return at;
       JS
       expect(got).to eq([100, 100, 0])
+    end
+
+    # (…all three of a selection of the first child alone, in Chrome)
+    it 'shows it at once: the selection, of what is slotted into it or lies between, as the flat tree has them' do
+      page = <<~HTML
+        <p id="m">m</p><div style="height:9000px"></div>
+        <div id="host"><b id="one">1</b><b id="two" slot="two">2</b></div><p id="n">n</p>
+      HTML
+      got = answer(page, <<~JS)
+        const root = host.attachShadow({ mode: 'open' });
+        root.innerHTML = '<div id="a"><slot></slot></div><div id="b">x</div><div id="c"><slot name="two"></slot></div><style>div { content-visibility: auto }</style>';
+        await frames();
+        const ends = [[host, 0, host, 2], [host, 1, host, 2], [host, 0, host, 1], [one, 0, two, 1], [m, 0, one, 1], [two, 0, n, 1], [n, 1, m, 0], [root, 1, root, 2]];
+        return ends.map((range) => {
+          getSelection().setBaseAndExtent(...range);
+          return [...root.querySelectorAll('div')].filter((box) => box.offsetHeight > 0).map((box) => box.id).join('');
+        });
+      JS
+      expect(got).to eq(%w[abc c a abc a c abc b])
     end
 
     it 'shows it at once: the selection, its range moved' do
@@ -292,6 +353,32 @@ RSpec.describe 'content-visibility: auto' do
       expect(got).to eq(%w[v+ w- v- w+])
     end
 
+    # Firefox; Chrome tells nothing of the inner one as the selection goes.
+    it 'tells of one in another that is shown and skipped with it' do
+      got = answer(auto(inner: '<div id="i" style="content-visibility:auto"><p id="g">text</p></div>'), <<~JS)
+        await frames();
+        seen.length = 0;
+        getSelection().collapse(g, 0);
+        getSelection().removeAllRanges();
+        await frames();
+        return seen;
+      JS
+      expect(got).to eq(%w[v+ i+ v- i-])
+    end
+
+    it 'tells nothing of one out of the document for a while' do
+      got = answer("<div id=h>#{auto(above: 0)}</div>", <<~JS)
+        await frames();
+        const box = v;
+        box.remove();
+        await frames();
+        h.prepend(box);
+        await frames();
+        return seen;
+      JS
+      expect(got).to eq(%w[v+])
+    end
+
     it 'tells once of what it was not told in the document it came from' do
       got = answer("#{auto(above: 0, below: 0)}<iframe id=f srcdoc=\"\"></iframe>", <<~JS)
         await frames();
@@ -356,6 +443,46 @@ RSpec.describe 'content-visibility: auto' do
         'size'    => 'auto none',
         'typed'   => 'auto none'
       )
+    end
+
+    # As they were when something in them was last measured: Chrome. Firefox has the first measure for as long as they are
+    # skipped, and the two are alike in the rest.
+    it 'is in the scrollable overflow of the box once something in them is measured' do
+      %w[auto hidden].each do |value|
+        page = ->(script) { answer(auto(style: "content-visibility:#{value}", inner: '<div id="g" style="width:900px;height:100px"><div id="p">text</div></div>'), "await frames(); #{script}") }
+        size = '[v.scrollWidth, v.scrollHeight]'
+        expect(page.("v.offsetHeight; getComputedStyle(g).color; return #{size}")).to eq([800, 0])
+        ['g.offsetHeight', 'p.getBoundingClientRect()', 'getComputedStyle(g).height', 'const r = new Range(); r.selectNodeContents(p); r.getClientRects()'].each do |read|
+          expect(page.("#{read}; const now = #{size}; await frames(); return [now, #{size}, document.documentElement.scrollWidth]")).to eq([[900, 100], [900, 100], 800]), "#{value}, #{read}"
+        end
+        expect(page.("g.offsetHeight; g.style.height = '200px'; const was = v.scrollHeight; g.offsetHeight; return [was, v.scrollHeight]")).to eq([100, 200])
+        expect(page.("g.offsetHeight; v.style.display = 'none'; v.offsetHeight; v.style.display = ''; return v.scrollHeight")).to eq(0)
+        expect(page.("g.offsetHeight; v.style.contentVisibility = 'visible'; v.offsetHeight; v.style.contentVisibility = '#{value}'; await frames(5); return v.scrollHeight")).to eq(0)
+      end
+    end
+
+    # Both, but for the box's own size, which Firefox takes the measured contents with.
+    it 'is no more as the box is laid out in another size or place, scrolls, or holds nothing' do
+      {
+        'v.replaceChildren()'                                                                     => [800, 0],
+        'const box = v, parent = v.parentNode; box.remove(); parent.append(box)'                  => [800, 0],
+        'v.style.display = "inline-block"'                                                        => [0, 0],
+        'v.style.height = "300px"'                                                                => [800, 300],
+        'v.style.width = "1200px"'                                                                => [1200, 0],
+        'v.style.cssText += "overflow:auto;height:50px"; g.style.height = "2000px"; g.offsetTop' => [900, 2000]
+      }.each do |change, size|
+        got = answer(auto(inner: '<div id="g" style="width:900px;height:100px"></div>'), "await frames(); g.offsetHeight; #{change}; return [v.scrollWidth, v.scrollHeight]")
+        expect(got).to eq(size), change
+      end
+    end
+
+    it 'is, of a box in another, in that of the inner one alone' do
+      got = answer(auto(inner: '<div id="u" style="content-visibility:auto"><div id="g" style="height:100px"></div></div>'), <<~JS)
+        await frames();
+        g.offsetHeight;
+        return [v.scrollHeight, u.scrollHeight];
+      JS
+      expect(got).to eq([0, 100])
     end
 
     it 'is no resize, and no intersection, until they are shown' do
