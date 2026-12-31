@@ -612,8 +612,7 @@ Firefox 162, but for those that give a date:
   `href` and `xlink:href` alone.
 - The event of an SVG element's inline handler is named `evt`, HTML's `event` for every element
   (`event_handler_attributes_spec.rb`; 2026-12-27).
-- A `<textarea>` scrolls whatever its `overflow`, `visible` too; and a page whose root becomes `display: none` is scrolled
-  back to its start (`scroll_boxes_spec.rb`; 2026-12-27).
+- A `<textarea>` scrolls whatever its `overflow`, `visible` too (`scroll_boxes_spec.rb`; 2026-12-27).
 - In css-anchor-position-1 (`anchor_positioning_spec.rb`, `native_layout_anchor_spec.rb`; 2026-12-26):
   the anchor of a name is the last acceptable box of that name in tree order, a near ancestor's no
   sooner (csswg-drafts#13364), and one that is not the default anchor, nor scrolled with it, is where it
@@ -843,6 +842,9 @@ Firefox 162, but for those that give a date:
   CSSOM View has them return (`cross_origin_objects_spec.rb`; 2026-12-31).
 - The fill of an SVG line there and back has its points alone in it, for `isPointInFill()` and a hit, where SVG 2 has a point on the
   path's edge inside (`svg_stroke_spec.rb`; 2026-12-31).
+- A CSS animation or transition whose effect a script took away has its end event at the next frame whatever its current time, one
+  before its start too, where css-animations-2 §4.2 and css-transitions-2 §6.1 have it in the before phase
+  (`css_transition_animation_objects_spec.rb`; 2026-12-31).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.
