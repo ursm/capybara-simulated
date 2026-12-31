@@ -374,7 +374,7 @@ module WptRunner
     # on the wire — in the UTF-8-tagged string a Rack app hands over, valid or not)
     hdrs = combine_headers(Array(meta['headers']).map {|name, value| [name, value.to_s.encode(Encoding::ISO_8859_1).force_encoding(Encoding::UTF_8)] })
     # (…`?pipe=header(…)` on it too, as wptserve runs a response's pipes whatever made it)
-    req.GET['pipe'].to_s.scan(/header\(([^)]*)\)/) {|(args)| pipe_header(hdrs, args) }
+    req.GET['pipe'].to_s.scan(/header\(([^)]*)\)/) {|(args)| return [500, {}, []] unless pipe_header(hdrs, args) }
     # A custom HTTP reason phrase (status.py's `status = (code, "text")`): what the response's status line would read,
     # which the driver takes from the request's env (Browser::REASON_PHRASE_ENV).
     req.env[REASON_PHRASE_ENV] ||= meta['status_text'].to_s if meta['status_text']
@@ -451,16 +451,19 @@ module WptRunner
   end
 
   # wptserve's `header(name,value[,append])` pipe: a response header set. (…a `\,` in its value a comma, as wptserve's pipe
-  # parser unescapes it; a line folded — obs-fold — joined with a space, as an HTTP client reads it; a trailing `,True`/`,False` the APPEND flag, a field more kept as an Array of its fields)
+  # parser unescapes it; a line folded — obs-fold — joined with a space, as an HTTP client reads it; a field appended kept as an Array of its fields)
+  # Whether the pipe ran: one whose `append` is no boolean, or with more arguments — a value with a bare comma — raises there, and
+  # the response is a 500.
   def pipe_header(headers, args)
-    name, _, rest = args.partition(',')
-    name = name.strip.downcase
-    return if name.empty?
+    name, value, append, *more = args.split(/(?<!\\),/, -1)
+    return false unless more.empty? && value && [nil, 'true', '1', 'false', '0'].include?(append&.downcase)
 
-    append = rest.slice!(/(?<!\\),\s*(True|False)\s*\z/) && $1 == 'True'
+    name   = name.strip.downcase
+    append = %w[true 1].include?(append&.downcase)
     # (…of HTTP whitespace alone: a vertical tab or a form feed reaches the header's parser, header-parsing-failures)
-    value = rest.gsub(/\\(.)/, '\\1').gsub(/\r?\n[ \t]+/, ' ').gsub(/\A[ \t]+|[ \t]+\z/, '')
+    value = value.gsub(/\\(.)/, '\\1').gsub(/\r?\n[ \t]+/, ' ').gsub(/\A[ \t]+|[ \t]+\z/, '')
     headers[name] = append && headers.key?(name) || name == 'set-cookie' ? Array(headers[name]) + [value] : value
+    true
   end
 
   # Collapse an ordered list of [name, value] response-header pairs into Rack's
@@ -1160,7 +1163,7 @@ module WptRunner
             delay = args.split(':').sum {|c| c =~ /\Ad([\d.]+)\z/ ? $1.to_f : 0.0 }
             Capybara::Simulated::SleepHook.slept(delay) if delay.positive?
           when 'header'
-            WptRunner.pipe_header(resp_headers, args)
+            return [500, {}, []] unless WptRunner.pipe_header(resp_headers, args)
           when 'status' then status_code = args.to_i if args.to_i.positive?
           end
         end
