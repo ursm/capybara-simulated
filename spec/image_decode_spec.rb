@@ -581,15 +581,15 @@ RSpec.describe 'image decode' do
     expect(got).to eq([3, 3, 3])
   end
 
-  # (…the pixels of 24 images of 8 MB, each its own: a page that shows other photos on every visit has other pixels)
+  # (…the pixels of 24 images of 1.2 MB, each its own: a page that shows other photos on every visit has other pixels)
   it 'keeps so many bytes of decoded pixels, however few images they are of' do
     browser     = Capybara::Simulated::Browser
     held_before = browser.class_variable_get(:@@image_cache)
-    browser.class_variable_set :@@image_cache, Capybara::Simulated::BytesLru.new(64 << 20)
+    browser.class_variable_set :@@image_cache, Capybara::Simulated::BytesLru.new(9_600_000)
     png = lambda {|n|
       chunk = ->(type, data) { [data.bytesize].pack('N') + type + data + [Zlib.crc32(type + data)].pack('N') }
-      rows  = ("\0".b + [n].pack('C') * 2000) * 1000
-      "\x89PNG\r\n\x1a\n".b + chunk.call('IHDR', [2000, 1000, 8, 0, 0, 0, 0].pack('NNC5')) + chunk.call('IDAT', Zlib.deflate(rows)) + chunk.call('IEND', '')
+      rows  = ("\0".b + [n].pack('C') * 600) * 500
+      "\x89PNG\r\n\x1a\n".b + chunk.call('IHDR', [600, 500, 8, 0, 0, 0, 0].pack('NNC5')) + chunk.call('IDAT', Zlib.deflate(rows)) + chunk.call('IEND', '')
     }
     session = simulated_session(lambda {|env|
       next [200, {'content-type' => 'image/png'}, [png.call(env['PATH_INFO'][1..].to_i)]] if env['PATH_INFO'] != '/'
@@ -605,14 +605,14 @@ RSpec.describe 'image decode' do
           const img = new Image();
           img.src = '/' + n;
           await img.decode();
-          loaded += img.naturalWidth === 2000;
+          loaded += img.naturalWidth === 600;
         }
         done(loaded);
       })();
     JS
     session.visit '/'
     GC.start
-    held = ObjectSpace.each_object(String).count {|s| s.bytesize == 8_000_000 }
+    held = ObjectSpace.each_object(String).count {|s| s.bytesize == 1_200_000 }
     expect([got, held]).to match([24, be_between(4, 11)])
   ensure
     browser.class_variable_set :@@image_cache, held_before
