@@ -675,10 +675,11 @@ module Capybara
       # of its responses (http_cache.rs: script / stylesheet source, @font-face files), and the source maps. `reset!`
       # keeps the cache, as Chrome's and Firefox's profiles keep theirs across Capybara's reset — what a response's own
       # Cache-Control / Expires / validators allow is reused, but for a page, which is asked of the app again
-      # (http_cache.rs `lookup_page`) — so a test whose app serves NEW bytes at a URL it said would stay fresh
-      # (Discourse's colour-palette stylesheet, `immutable` and digested from a DB row's id + version, both reused
-      # across rolled-back examples) asks for the cold cache a fresh Playwright / Cuprite context starts with.
-      # Content-addressed caches (bytecode, parsed sheets, decoded images, font files) stay: they can't go stale.
+      # (http_cache.rs `lookup_page`; of the pages and JSON asked for again at each use it keeps 16 MB) — so a test whose
+      # app serves NEW bytes at a URL it said would stay fresh (Discourse's colour-palette stylesheet, `immutable` and
+      # digested from a DB row's id + version, both reused across rolled-back examples) asks for the cold cache a fresh
+      # Playwright / Cuprite context starts with. Content-addressed caches (bytecode, parsed sheets, decoded images, font
+      # files) stay, each to its own limit: they can't go stale.
       # Documents already loaded keep their in-memory subresources, as a browser's per-document memory cache does — the
       # next fetch is what hits the network.
       def clear_http_cache

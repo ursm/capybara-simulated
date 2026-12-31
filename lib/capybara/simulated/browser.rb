@@ -12,6 +12,7 @@ require 'thread'
 require 'time'
 require 'uri'
 require 'zlib'
+require_relative 'bytes_lru'
 require_relative 'errors'
 require_relative 'report_delivery'
 require_relative 'stack_resolver'
@@ -4356,11 +4357,15 @@ module Capybara
       # `rack_fetch` on every load, so WHETHER a URL still yields the same image is the
       # HTTP cache's (RFC 9111) call, not this table's — a `no-cache` avatar that
       # changed on the server decodes afresh, and a test's new bytes at a reused URL
-      # are never shadowed by a previous test's pixels. Size-capped so an app cycling
-      # through many distinct images can't grow it without bound.
-      @@image_cache      = {}
+      # are never shadowed by a previous test's pixels. Bounded by the pixels' bytes, not a
+      # count — a photo's are tens of megabytes, an icon's a few kilobytes — so an app
+      # cycling through many distinct images can't grow it past that, and a page of
+      # photos, a hundred megabytes or two, is decoded once. A small one counts as a
+      # megabyte: some 512 of those at most.
+      IMAGE_CACHE_BYTES  = 512 << 20
+      IMAGE_LEAST_BYTES  = 1 << 20
+      @@image_cache      = BytesLru.new(IMAGE_CACHE_BYTES)
       @@image_cache_lock = Mutex.new
-      IMAGE_CACHE_MAX    = 512
 
       # A document starts loading — the page's, a frame's, an auxiliary window's (the bridge's `loadDocument` asks,
       # and keeps the answer: handles.js `docToken`): a token of its own, naming its memo of the window's memory cache in
@@ -9621,9 +9626,9 @@ module Capybara
         entry = Native.decode_image(bytes, 0, 0)
         return nil unless entry
         entry['encoded'] = bytes.bytesize   # the resource's size for its Resource Timing entry
+        held = entry.values_at('bytes', 'bytesP3', 'svg').grep(String).sum(&:bytesize)
         @@image_cache_lock.synchronize do
-          @@image_cache.clear if @@image_cache.size >= IMAGE_CACHE_MAX
-          @@image_cache[cache_key] = entry
+          @@image_cache.store cache_key, entry, [held, IMAGE_LEAST_BYTES].max
         end
         entry
       end

@@ -46,6 +46,10 @@ const INDEX_MASK: i64 = (1 << INDEX_BITS) - 1;
 // slot is reused ~134M times before it retires — not 63, which a `32 - INDEX_BITS` split would give
 // and which would starve the free-list (defeating reclamation) almost immediately in a churny session.
 const GEN_MAX: u32 = (1 << (NID_BITS - INDEX_BITS)) - 1;
+// The slots an arena keeps whatever its pages use (some 9 MB), and how many pages it waits before it gives any of the rest
+// back (`RealmArena::shed_slots`): a suite whose big page comes every few examples keeps that page's room.
+const KEPT_SLOTS: usize = 1 << 13;
+const SHED_AFTER_PAGES: u32 = 16;
 
 // A stable reference to an arena node: which slot, and which generation of it. Held both as the JS
 // `nid` (packed) and as every internal tree edge, so a reference outliving its node's freeing is
@@ -1098,6 +1102,12 @@ pub(crate) struct RealmArena {
     // Indices whose slot is free, LIFO. `importNode` pops one before growing `slots`, so a page's
     // live-node high-water mark bounds `slots.len()` even as nodes churn.
     free: Vec<u32>,
+    // …those an unusually big page left given back once the pages after it have no use for them (`shed_slots`): the most
+    // nodes there were as a realm's went, and how many documents of the main realm have, since that was last asked; and
+    // the generation a slot made anew begins at, that of no node a slot given back held.
+    most_nodes: usize,
+    pages_gone: u32,
+    first_generation: u32,
     // The realm whose state is `state`; the others' states; and the realms `dropRealm` freed, whose state an op a script
     // of one still runs gets afresh and leaves behind (context ids are never reused, so each would stay an entry).
     pub(crate) cur: i32,
@@ -1892,6 +1902,12 @@ impl RealmArena {
         self.state = RealmState { faces, sheets, state_epoch: state_epoch + 1, ..RealmState::default() };
         self.observers.drop_realm(cid);
         self.free_realm_nodes(cid);
+        if cid == 0 {
+            self.pages_gone += 1;
+            if self.pages_gone >= SHED_AFTER_PAGES {
+                self.shed_slots();
+            }
+        }
         self.forget_image_fetches_of(cid);
         self.forget_navigables_of(cid, true);
         self.forget_freed_scroll_events();
@@ -1996,11 +2012,31 @@ impl RealmArena {
     pub(crate) fn realm_node_count(&self) -> usize {
         self.realm_nodes.get(&self.cur).map_or(0, Vec::len)
     }
+    // Of the slots, the free ones at the end given back where the last pages used less than a quarter of what there is
+    // room for: down to twice what they used, and never below `KEPT_SLOTS`. An id of a node one held reads absent past the
+    // end, and once a slot is made there again too: that one's generation is `first_generation`, which none held reached.
+    fn shed_slots(&mut self) {
+        self.pages_gone = 0;
+        let keep = KEPT_SLOTS.max(std::mem::take(&mut self.most_nodes) * 2);
+        if self.slots.capacity() <= keep * 2 {
+            return;
+        }
+        while self.slots.len() > keep {
+            // (…a node another realm's holds stops it, and so does a slot past its last generation, never to be used again)
+            let Some(slot) = self.slots.pop_if(|slot| slot.data.is_none() && slot.generation < GEN_MAX) else { break };
+            self.first_generation = self.first_generation.max(slot.generation);
+        }
+        let end = self.slots.len();
+        self.free.retain(|&idx| (idx as usize) < end);
+        self.free.shrink_to(keep);
+        self.slots.shrink_to(keep);
+    }
     // Free every node realm `cid` made.
     fn free_realm_nodes(&mut self, cid: i32) {
         self.mutations += 1;
         self.id_epoch += 1;
         self.base_epoch += 1;
+        self.most_nodes = self.most_nodes.max(self.slots.len() - self.free.len());
         for idx in self.realm_nodes.remove(&cid).unwrap_or_default() {
             let slot = &mut self.slots[idx as usize];
             if let Some(n) = slot.data.take() {
@@ -2304,8 +2340,8 @@ impl RealmArena {
             // ceiling (~67M live slots in one realm) is astronomically above any real page, so this is a
             // loud dev-time tripwire on a can't-happen breach, not a production branch.
             debug_assert!((idx as i64) <= INDEX_MASK, "arena index overflowed INDEX_BITS ({idx} > {INDEX_MASK})");
-            self.slots.push(Slot { generation: 0, data: Some(data) });
-            NodeId { idx, generation: 0 }
+            self.slots.push(Slot { generation: self.first_generation, data: Some(data) });
+            NodeId { idx, generation: self.first_generation }
         }
     }
     // Take slot `idx`'s node out of its realm's list (the last one moved into its place).
@@ -7752,4 +7788,71 @@ fn holder_realm_id(scope: &mut v8::PinScope<'_, '_>, args: &v8::PropertyCallback
         .and_then(|d| v8::Local::<v8::Value>::try_from(d).ok())
         .and_then(|v| v.int32_value(scope))
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod shed_slots_tests {
+    use super::{KEPT_SLOTS, NodeData, NodeId, NodeKind, RealmArena, SHED_AFTER_PAGES};
+
+    // A page of `count` nodes, its document gone after it.
+    fn page(arena: &mut RealmArena, count: usize) -> Vec<NodeId> {
+        let nodes = (0..count).map(|_| arena.create(NodeData::of_kind(NodeKind::Element, Vec::new()), None)).collect();
+        arena.realm_begins(0);
+        nodes
+    }
+
+    #[test]
+    fn a_big_page_s_slots_go_once_no_page_has_use_for_them() {
+        let mut arena = RealmArena::default();
+        page(&mut arena, KEPT_SLOTS * 4);
+        for _ in 0..SHED_AFTER_PAGES * 2 {
+            page(&mut arena, 10);
+        }
+        assert_eq!(arena.slot_count(), KEPT_SLOTS);
+        assert!(arena.slots.capacity() < KEPT_SLOTS * 2);
+        assert_eq!(arena.free.len(), KEPT_SLOTS);
+    }
+
+    #[test]
+    fn a_page_as_big_every_few_keeps_them() {
+        let mut arena = RealmArena::default();
+        for n in 0..SHED_AFTER_PAGES * 4 {
+            page(&mut arena, if n % 8 == 0 { KEPT_SLOTS * 4 } else { 10 });
+        }
+        assert_eq!(arena.slot_count(), KEPT_SLOTS * 4);
+    }
+
+    // (…the slots made again after it, by a page as big, are at none of the generations the first page's ids have)
+    #[test]
+    fn an_id_of_a_slot_given_back_is_never_another_node_s() {
+        let mut arena = RealmArena::default();
+        let old = page(&mut arena, KEPT_SLOTS * 4);
+        for _ in 0..SHED_AFTER_PAGES * 2 {
+            page(&mut arena, 10);
+        }
+        assert!(old.iter().all(|&id| arena.get(id).is_none()));
+        for _ in 0..KEPT_SLOTS * 4 {
+            arena.create(NodeData::of_kind(NodeKind::Element, Vec::new()), None);
+        }
+        assert_eq!(arena.slot_count(), KEPT_SLOTS * 4);
+        assert!(old.iter().all(|&id| arena.get(id).is_none()));
+    }
+
+    #[test]
+    fn a_node_of_another_realm_keeps_its_slot() {
+        let mut arena = RealmArena::default();
+        for _ in 0..KEPT_SLOTS * 4 {
+            arena.create(NodeData::of_kind(NodeKind::Element, Vec::new()), None);
+        }
+        arena.enter(1);
+        let mut kept = NodeData::of_kind(NodeKind::Element, Vec::new());
+        kept.realm = 1;
+        let kept = arena.create(kept, None);
+        arena.enter(0);
+        for _ in 0..SHED_AFTER_PAGES * 2 {
+            page(&mut arena, 10);
+        }
+        assert!(arena.get(kept).is_some());
+        assert_eq!(arena.slot_count(), KEPT_SLOTS * 4 + 1);
+    }
 }

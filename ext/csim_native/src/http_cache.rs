@@ -284,6 +284,11 @@ const POLICY_FIELDS: [&str; 8] = ["cache-control", "pragma", "expires", "date", 
 const MAX_ENTRIES: usize = 4096;
 const MAX_BYTES: usize = 256 << 20;
 const MAX_ENTRY_BYTES: usize = MAX_BYTES / 8;
+// …and of what an app renders per request — its pages and JSON (`Stored::rendered`) — that are
+// asked of the app again at each use but a fetch's that says otherwise (`force-cache`, `only-if-cached`), so many bytes past
+// a reset: a suite makes them by the example, a record's page at a URL of its own (some 25 MB in Avo's 396), and no
+// navigation after the reset takes one (`lookup_page`).
+const MAX_RENDERED_BYTES: usize = 16 << 20;
 
 // A stored response's header fields — each name lowercased, its field lines combined as one value (`combine`) — and what
 // it is kept with: when it was stored or refreshed, the policy its fields give (`Policy`), and what the request it
@@ -379,6 +384,8 @@ struct Stored {
     // cache is partitioned by the site of the page, and gives a page none of what its opaque response blocking held
     // back (WPT preload/prefetch-document)
     embedded: bool,
+    // Whether it is what an app renders per request rather than a file it serves: a page or JSON, by its type.
+    rendered: bool,
     kept: RwLock<Arc<Kept>>,
     // (…the bytes it counts against `MAX_BYTES` — its URL's, body's and fields', as a 304 leaves them, and those of the
     // sources made of it (`Source::size`) — and when it was last used — stored, looked up, or answered from by what was
@@ -394,6 +401,13 @@ impl Stored {
     fn size(&self) -> usize {
         self.size.load(Ordering::Relaxed)
     }
+}
+// Whether a response of `headers` is a page or JSON (`Stored::rendered`).
+fn is_rendered(headers: &[(String, Vec<u8>)]) -> bool {
+    headers.iter().find(|(name, _)| name == "content-type").is_some_and(|(_, value)| {
+        let essence = crate::mime::essence_of(&String::from_utf8_lossy(value));
+        essence == "text/html" || crate::mime::is_json(&essence)
+    })
 }
 // The bytes of a response's fields.
 fn fields_size(headers: &[(String, Vec<u8>)]) -> usize {
@@ -625,7 +639,7 @@ impl HttpCache {
     // #lookup_page(url) -> …for a navigation, of the page or of a frame: none stored, nor refreshed by a 304, before
     // the session's last reset, whatever asked for it then. Chrome 159 and Firefox 162 keep a fresh page across
     // Capybara's reset, and show it; here it would have what an example sees go by which ran before it, of rows rolled
-    // back since. What a page loads and a script fetches stays: assets, the app's to version.
+    // back since. What a page loads and a script fetches stays — assets, the app's to version — but for what `session_reset` sheds.
     fn lookup_page(&self, url: RString) -> Option<Entry> {
         self.lookup(url).filter(|entry| entry.0.kept().resets == self.resets())
     }
@@ -634,9 +648,21 @@ impl HttpCache {
     fn resets(&self) -> u64 {
         self.resets.load(Ordering::Relaxed)
     }
-    // #session_reset: what it has is of before the session's last reset from here on.
+    // #session_reset: what it has is of before the session's last reset from here on — and of the rendered responses that
+    // are asked for again at each use, `MAX_RENDERED_BYTES` at most.
     fn session_reset(&self) {
         self.resets.fetch_add(1, Ordering::Relaxed);
+        let at = now();
+        let asked_again = |stored: &Stored| {
+            stored.rendered && {
+                let kept = stored.kept();
+                !fresh(kept.stored_at, kept.policy.max_age, kept.policy.no_cache, at)
+            }
+        };
+        let shed = self.shed(&mut self.lock(), asked_again, MAX_RENDERED_BYTES, MAX_ENTRIES);
+        if shed {
+            self.prune();
+        }
     }
     // The stored responses a fetch through `url_list` was answered by, where each is there and answers by its URL
     // (`derivable`) — the hops what is derived from that fetch is kept with. None where one is not: an uncacheable
@@ -765,6 +791,7 @@ impl HttpCache {
             body: RString::new_frozen(body).into(),
             encoded,
             embedded,
+            rendered: is_rendered(&headers),
             kept: RwLock::new(Arc::new(Kept { headers, stored_at, resets, policy, varied })),
             size: AtomicUsize::new(size),
             used: AtomicU64::new(0),
@@ -785,20 +812,31 @@ impl HttpCache {
         }
         Ok(true)
     }
-    // The least recently used entries dropped, down to three quarters of `MAX_BYTES` and of `MAX_ENTRIES`.
+    // The least recently used entries dropped, where the store is past `MAX_BYTES` or `MAX_ENTRIES`.
     fn evict(&self, entries: &mut HashMap<Vec<u8>, Arc<Stored>>) {
-        let mut by_use: Vec<(u64, Vec<u8>)> = entries.iter().map(|(url, e)| (e.used.load(Ordering::Relaxed), url.clone())).collect();
+        self.shed(entries, |_| true, MAX_BYTES, MAX_ENTRIES);
+    }
+    // Of the entries `of` picks, the least recently used dropped — down to three quarters of `most_bytes` and of
+    // `most_entries`, where they are past either — and whether any was.
+    fn shed(&self, entries: &mut HashMap<Vec<u8>, Arc<Stored>>, of: impl Fn(&Stored) -> bool, most_bytes: usize, most_entries: usize) -> bool {
+        let picked = || entries.iter().filter(|(_, stored)| of(stored));
+        let (mut count, mut bytes) = picked().fold((0, 0), |(count, bytes), (_, stored)| (count + 1, bytes + stored.size()));
+        if bytes <= most_bytes && count <= most_entries {
+            return false;
+        }
+        let mut by_use: Vec<(u64, Vec<u8>)> = picked().map(|(url, stored)| (stored.used.load(Ordering::Relaxed), url.clone())).collect();
         by_use.sort_unstable();
-        let mut bytes = self.bytes.load(Ordering::Relaxed);
         for (_, url) in by_use {
-            if bytes <= MAX_BYTES / 4 * 3 && entries.len() <= MAX_ENTRIES / 4 * 3 {
+            if bytes <= most_bytes / 4 * 3 && count <= most_entries / 4 * 3 {
                 break;
             }
             if let Some(gone) = entries.remove(&url) {
                 bytes -= gone.size();
+                count -= 1;
+                self.bytes.store(self.bytes.load(Ordering::Relaxed) - gone.size(), Ordering::Relaxed);
             }
         }
-        self.bytes.store(bytes, Ordering::Relaxed);
+        true
     }
     // What was made of responses the store no longer has, dropped with them.
     fn prune(&self) {
