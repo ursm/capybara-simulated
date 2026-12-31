@@ -512,12 +512,14 @@ fn is_low(u: u16) -> bool {
 // at the start, right after an `e` that no sign follows yet, and anywhere else only while there is no exponent —
 // anything else none (WPT number-invalid-scientific-key-events: `1e+1` takes no sign after its `e`, and a `+` or `-` before
 // its `1`): `1,234` pasted is 1234. What it takes need be no number: `1-` is text the field holds, its value "" and
-// suffering from bad input (HTML: the user agent may let the user enter such text). Firefox takes every character.
-fn number_takes(before: &[u16], text: &[u16], after: &[u16]) -> Vec<u16> {
+// suffering from bad input (HTML: the user agent may let the user enter such text). Firefox takes every character. A
+// full-width digit, `．` or `－` is taken as the ASCII one it is a form of (Chrome 159, and the value Firefox 162 reads one as).
+pub(crate) fn number_takes(before: &[u16], text: &[u16], after: &[u16]) -> Vec<u16> {
     let is_e = |u: u16| matches!(u, 0x45 | 0x65);
     let start = before.len();
     let mut before = before.to_vec();
     for &u in text {
+        let u = if matches!(u, 0xFF10..=0xFF19 | 0xFF0E | 0xFF0D) { u - 0xFEE0 } else { u };
         let rest = || before.iter().chain(after);
         let takes = match u {
             0x30..=0x39 => true,
@@ -706,7 +708,7 @@ mod tests {
         for (keys, held) in [
             ("1-", "1-"), ("--1", "--1"), ("1-+", "1-+"), ("1+e5", "1+e5"), ("1.e", "1.e"),
             ("1e+1+", "1e+1"), ("1.2.3", "1.23"), ("1e5e", "1e5"), ("1e.5", "1e5"), ("1e5.", "1e5"),
-            ("-1e+5-2", "-1e+52"), ("1e+-", "1e+"), ("abc", ""), ("1x", "1"), (" 1", "1"), ("1,5", "15"),
+            ("-1e+5-2", "-1e+52"), ("1e+-", "1e+"), ("abc", ""), ("1x", "1"), ("－３．５", "-3.5"), ("＋1", "1"), (" 1", "1"), ("1,5", "15"),
         ] {
             assert_eq!(typed(keys), held, "{keys}");
         }

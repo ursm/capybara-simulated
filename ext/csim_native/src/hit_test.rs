@@ -47,21 +47,24 @@ const PAINT_PLANE: f64 = 0.05;
 pub(crate) const STACKING_ANIMATED: [&str; 8] = ["transform", "translate", "rotate", "scale", "opacity", "filter", "backdrop-filter", "clip-path"];
 
 // What paints as one in the painting order: an element's box, the content it owns, its outline, the borders the cells of a
-// table share, or — of an element in the top layer — its `::backdrop`, a box no other box is inside, which no DOM API
+// table share, the anonymous block around the blocks an inline box is broken around (which draws nothing, and takes hits), or — of an element in the top layer — its `::backdrop`, a box no other box is inside, which no DOM API
 // answers for and the walk lays no box out for.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Layer {
     Box(NodeId),
     Content(NodeId),
+    // …the texts right in a block, where one is hit (`shows_text_at`).
+    Text(NodeId),
     Outline(NodeId),
     Collapsed(NodeId),
+    BlockRun(NodeId),
     Backdrop(NodeId),
 }
 impl Layer {
     // The element it is of, whose box it is, owns it or originates it.
     pub(crate) fn node(self) -> NodeId {
         match self {
-            Layer::Box(id) | Layer::Content(id) | Layer::Outline(id) | Layer::Collapsed(id) | Layer::Backdrop(id) => id,
+            Layer::Box(id) | Layer::Content(id) | Layer::Text(id) | Layer::Outline(id) | Layer::Collapsed(id) | Layer::BlockRun(id) | Layer::Backdrop(id) => id,
         }
     }
 }
@@ -208,6 +211,8 @@ pub(crate) struct Painting<'a> {
     painted: FxHashMap<NodeId, Option<[f64; 4]>>,
     // …and whether a box takes no hit for how it is turned, for each way it is come to from below (`unseen`).
     unseen: RefCell<FxHashMap<(NodeId, bool, bool), bool>>,
+    // The runs of the layout's text, where a hit asks where that is drawn (text_geometry.rs `with_text`).
+    prior: Option<&'a crate::walk::Prior>,
 }
 
 // The effects that composite a subtree as ONE image before it meets the page: an opacity below 1, a blend mode, an
@@ -251,6 +256,7 @@ impl<'a> Painting<'a> {
             point: None,
             painted: FxHashMap::default(),
             unseen: RefCell::default(),
+            prior: None,
         }
     }
 
@@ -324,7 +330,12 @@ impl<'a> Painting<'a> {
             && !matches!(s.get_box().clone_position(), Position::Absolute | Position::Fixed)
     }
     fn inline_level(&self, id: NodeId, s: &ComputedValues) -> bool {
-        matches!(self.display(id, s).outside(), DisplayOutside::Inline)
+        match self.display(id, s).outside() {
+            DisplayOutside::Inline => true,
+            // (…a part of a table right in an inline box: its anonymous table is an inline-level one, CSS 2.1 §17.2.1)
+            DisplayOutside::InternalTable | DisplayOutside::TableCaption => crate::geometry::boxed_parent(self.arena, id).is_some_and(|up| self.style(up).is_some_and(|s| self.paints_box_inline(up, &s))),
+            _ => false,
+        }
     }
     // A non-atomic inline, which paints its own box in the inline phase of the context it sits in.
     fn paints_box_inline(&self, id: NodeId, s: &ComputedValues) -> bool {
@@ -593,13 +604,14 @@ impl<'a> Painting<'a> {
     }
     // Where a LAYER sits in the painting order: a box; the content it owns, which paints in the inline phase of
     // whatever the box paints inside — its own context or unit if it is one — just after the box itself; its outline, over
-    // that; a table's collapsed borders, over its cells; or a backdrop, just under its element in the top layer.
+    // that; a table's collapsed borders, over its cells; the blocks an inline box is broken around, among the others; or a backdrop, just under its element in the top layer.
     fn key(&mut self, layer: Layer) -> Key {
         let (id, phase) = match layer {
             Layer::Box(id) => (id, None),
-            Layer::Content(id) => (id, Some(PAINT_INLINE)),
+            Layer::Content(id) | Layer::Text(id) => (id, Some(PAINT_INLINE)),
             Layer::Outline(id) => (id, Some(PAINT_OUTLINE)),
             Layer::Collapsed(id) => (id, Some(PAINT_COLLAPSED)),
+            Layer::BlockRun(id) => (id, Some(PAINT_BLOCK)),
             Layer::Backdrop(id) => return self.arena.top_layer_place(id).map_or(NO_LEVEL, |i| self.level(NO_LEVEL, [PAINT_TOP_LAYER, (2 * i) as f64])),
         };
         let Some(s) = self.style(id) else { return NO_LEVEL };
@@ -616,9 +628,7 @@ impl<'a> Painting<'a> {
     }
 
     // Of two layers, which paints ABOVE: their keys decide, except between a box and what is inside it
-    // (`descendant_above`). Not transitive in every shape — a block inside an inline under a float is above the inline,
-    // the inline above the float and the float above the block — so a sort by it is exact only where no such cycle
-    // overlaps.
+    // (`descendant_above`).
     fn above(&self, cand: Layer, kc: Key, best: Layer, kb: Key) -> bool {
         let parting = self.parting(kc, kb);
         // (…two parts of one 3D rendering context by their places there, one inside the other or not)
@@ -640,7 +650,7 @@ impl<'a> Painting<'a> {
     }
     // An element's own box never covers what is inside it, except content pushed behind it with a negative `z-index`,
     // the box being a block that is the context or unit the content belongs to — its background paints first — and a
-    // FLOAT inside a non-atomic inline, whose fragments paint over the floats.
+    // FLOAT or a block inside a non-atomic inline, whose fragments paint over the block-level backgrounds and the floats.
     // (`parting`: where its key and the content's part)
     fn descendant_above(&self, anc: NodeId, parting: [Option<[f64; 2]>; 2]) -> bool {
         let [a, d] = parting.map(|place| place.map(|[phase, _]| phase));
@@ -648,12 +658,12 @@ impl<'a> Painting<'a> {
         let d = d.filter(|&d| a != Some(d));
         let inline_box = self.style(anc).is_some_and(|s| self.paints_box_inline(anc, &s));
         if a.is_none() {
-            return !(inline_box && d.is_some_and(|d| d < 0.0 || d == PAINT_FLOAT));
+            return !(inline_box && d.is_some_and(|d| d <= PAINT_FLOAT));
         }
         if d.is_some_and(|d| d < 0.0) {
             return false;
         }
-        !(d == Some(PAINT_FLOAT) && a == Some(PAINT_INLINE) && inline_box)
+        !(d.is_some_and(|d| d <= PAINT_FLOAT) && a == Some(PAINT_INLINE) && inline_box)
     }
     // Whether the box `around`, broken over columns, is drawn at the point in a later column than what `id`, a box in it, has
     // there: over it, as each column is after the one before (Chrome and Firefox).
@@ -769,6 +779,9 @@ impl<'a> Painting<'a> {
         self.seen_at(Some([x, y]));
         let [w, h] = self.arena.viewport;
         let in_viewport = x >= 0.0 && y >= 0.0 && x <= w && y <= h;
+        // (…an edge of a box as a script reads it on the side of the box it is: its near edges in it, its far ones out)
+        let drawn_at = [x, y];
+        let [x, y] = drawn_at.map(|v| v + 1.0 / crate::geometry::READ_PARTS);
         // (…the root alone while a view transition has the page's rendering suppressed: CSS View Transitions 1 §6.3, Chrome —
         // but under a modal dialog, which makes the root inert, the dialog as ever: Chrome and Firefox)
         if self.arena.rendering_suppressed(self.arena.cur) && !self.arena.is_inert(root) {
@@ -791,7 +804,12 @@ impl<'a> Painting<'a> {
                 if self.tree.skipped[k] || Some(of) != transition && shown_in_it(k) || !self.hits(id, x, y, &mut clipped) {
                     continue;
                 }
-                let layer = if self.paints_replaced(id) { Layer::Content(id) } else { Layer::Box(id) };
+                let layer = match self.arena.block_runs.get(&id) {
+                    Some(runs) if pieces_at(self.arena, id, x, y).all(|piece| runs.contains(&piece)) => Layer::BlockRun(id),
+                    _ if self.paints_replaced(id) || self.shows_shape_at(id, x, y) => Layer::Content(id),
+                    _ if self.shows_text_at(id, x, y) => Layer::Text(id),
+                    _ => Layer::Box(id),
+                };
                 let key = self.key(layer);
                 self.offer(&mut found, layer, key, all);
             }
@@ -804,7 +822,9 @@ impl<'a> Painting<'a> {
                 self.offer(&mut found, Layer::Backdrop(e), key, all);
             }
         }
-        merge_sort(&mut found, &|a: &(Layer, Key), b: &(Layer, Key)| self.above(a.0, a.1, b.0, b.1));
+        // (…all of them listed with a block under what is in it, though its text is over that: Chrome and Firefox)
+        let holds = |a: Layer, b: Layer| !topmost && matches!(a, Layer::Text(_)) && self.is_ancestor(a.node(), b.node());
+        merge_sort(&mut found, &|a: &(Layer, Key), b: &(Layer, Key)| holds(b.0, a.0) || !holds(a.0, b.0) && self.above(a.0, a.1, b.0, b.1));
         let mut out: Vec<NodeId> = Vec::new();
         for (layer, _) in found {
             let id = layer.node();
@@ -820,7 +840,7 @@ impl<'a> Painting<'a> {
         while i < out.len() {
             let svg = out[i];
             if self.arena.get(svg).is_some_and(|n| crate::svg_geometry::is_svg(n) && &*n.local_name == "svg") {
-                let shapes = crate::svg_geometry::hit(self.arena, svg, x, y);
+                let shapes = crate::svg_geometry::hit(self.arena, svg, drawn_at[0], drawn_at[1]);
                 if self.arena.foreign_laid {
                     out.retain(|&id| self.foreign_object_in(svg, id).is_none_or(|object| shapes.contains(&object)));
                     i = out.iter().position(|&id| id == svg).unwrap_or(0);
@@ -850,6 +870,19 @@ impl<'a> Painting<'a> {
             out.push(root);
         }
         out
+    }
+    // Whether `id` is an `<svg>` that draws a shape at the viewport point: with the lines, as all replaced content is.
+    fn shows_shape_at(&self, id: NodeId, x: f64, y: f64) -> bool {
+        self.arena.get(id).is_some_and(crate::svg_geometry::is_viewport) && !crate::svg_geometry::hit(self.arena, id, x, y).is_empty()
+    }
+    // Whether a text right in `id`, no inline box, is drawn at the viewport point: over the block backgrounds and the floats, as
+    // all inline content is, whatever box comes after it (Chrome and Firefox) — but in a replaced box, a drop-down's option, which
+    // is behind what that draws.
+    fn shows_text_at(&self, id: NodeId, x: f64, y: f64) -> bool {
+        let Some(node) = self.arena.get(id).filter(|_| !self.style(id).is_some_and(|s| self.paints_box_inline(id, &s))) else { return false };
+        let mut texts = crate::geometry::flat_children(self.arena, node).iter().copied().filter(|&c| self.arena.get(c).is_some_and(|c| c.kind == NodeKind::Text)).peekable();
+        texts.peek().is_some() && self.arena.with_text(self.prior, |g| texts.any(|text| self.arena.shows_at(g, text, x, y))).unwrap_or(false)
+            && !std::iter::successors(render_parent(self.arena, id), |&at| render_parent(self.arena, at)).any(|at| self.paints_replaced(at))
     }
     // The places in `preorder` of box `id` and what is under it.
     fn subtree(&self, id: NodeId) -> Option<std::ops::Range<usize>> {
@@ -1301,7 +1334,8 @@ pub(crate) fn painting_in<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask: im
             engine.timeline_to(arena, now);
             &*engine
         });
-        Some(on_deep_stack(|| ask(&mut Painting::new(arena, engine))))
+        let prior = d.walk_reuse.get(&cid).and_then(|r| r.last());
+        Some(on_deep_stack(|| ask(&mut Painting { prior, ..Painting::new(arena, engine) })))
     })
 }
 

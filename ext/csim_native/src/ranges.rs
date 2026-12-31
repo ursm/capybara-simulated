@@ -681,9 +681,10 @@ fn range_rects(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
             crate::walk_ops::measured(scope, cid, read);
         }
     }
-    let rects = crate::text_geometry::with_text(scope, cid, |arena, g| rects_of(arena, g, &parts).concat()).unwrap_or_default();
-    let rects = if args.get(1).boolean_value(scope) { bounding_rect(&rects).to_vec() } else { rects };
-    rv.set(crate::dom::f64_array(scope, &rects).into());
+    let rects = crate::text_geometry::with_text(scope, cid, |arena, g| rects_of(arena, g, &parts)).unwrap_or_default();
+    let rects = if args.get(1).boolean_value(scope) { vec![bounding_rect(rects.as_flattened())] } else { rects };
+    let flat: Vec<f64> = rects.into_iter().flat_map(crate::geometry::as_read).collect();
+    rv.set(crate::dom::f64_array(scope, &flat).into());
 }
 // …of what a range selects, by the text geometry `g`.
 fn rects_of(arena: &RealmArena, g: &crate::text_geometry::TextView, parts: &[Selected]) -> Vec<[f64; 4]> {

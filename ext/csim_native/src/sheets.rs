@@ -304,8 +304,12 @@ impl SheetStore {
     }
     // The URL the sheet `id` was fetched at, where it was: a `<link>`'s, an `@import`ed one's.
     pub(crate) fn location(&self, lock: &SharedRwLock, id: u32) -> Option<String> {
-        let stored = self.sheets.get(&id).filter(|s| s.located || s.imported)?;
-        Some(stored.sheet.0.contents.read_with(&lock.read()).url_data.as_str().to_owned())
+        self.sheets.get(&id).filter(|s| s.located || s.imported)?;
+        self.base(lock, id)
+    }
+    // …and the base URL it was parsed at.
+    pub(crate) fn base(&self, lock: &SharedRwLock, id: u32) -> Option<String> {
+        Some(self.sheets.get(&id)?.sheet.0.contents.read_with(&lock.read()).url_data.as_str().to_owned())
     }
 
     // A handle on `rule` of the sheet `sheet`, for a CSSOM object.

@@ -540,4 +540,17 @@ RSpec.describe 'vertical writing modes', engine_global: true do
         [[0, 0, 66, 60], [0, 0, 66, 60]]
     )
   end
+  # A vertical replaced box of a ratio alone is as wide as its ratio makes it of the room down its parent, whichever way that
+  # aligns it. Chrome's and Firefox's figures.
+  it 'makes a vertical picture of a ratio alone as wide as its room down a flex or a grid container has it' do
+    picture = ->(style = '') { %(<video class="m" style="writing-mode:vertical-rl;aspect-ratio:4/1;#{style}"></video>) }
+    expect_boxes(
+      %(<div class="m" style="display:flex;height:100px;align-items:start">#{picture.()}</div>) => [[0, 0, 300, 100], [0, 0, 400, 100]],
+      %(<div class="m" style="display:flex;height:100px;flex-wrap:wrap">#{picture.('margin:10px')}</div>) => [[0, 0, 300, 100], [10, 10, 320, 80]],
+      %(<div class="m" style="display:flex;height:100px;align-items:start">#{picture.('max-height:50px')}</div>) => [[0, 0, 300, 100], [0, 0, 200, 50]],
+      %(<div class="m" style="display:grid">#{picture.()}</div>) => [[0, 0, 300, 0], [0, 0, 0, 0]],
+      %(<div class="m" style="display:grid">#{picture.('min-height:50px')}</div>) => [[0, 0, 300, 50], [0, 0, 200, 50]],
+      %(<div class="m" style="display:grid;grid-template-rows:minmax(100px,auto);align-items:start">#{picture.()}</div>) => [[0, 0, 300, 100], [0, 0, 400, 100]]
+    )
+  end
 end

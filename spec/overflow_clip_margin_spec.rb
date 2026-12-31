@@ -50,4 +50,19 @@ RSpec.describe 'overflow-clip-margin' do
     styles  = session.evaluate_script('[...document.querySelectorAll(".r")].map((el) => [getComputedStyle(el).overflow, getComputedStyle(el).overflowClipMargin])')
     expect(styles).to eq([*[['clip', 'content-box']] * tags.size, *[['visible', '0px']] * 2])
   end
+
+  # …and of an `<svg>`, whose `overflow: hidden` makes no scroll container — Chrome's, Firefox drawing a shape in its
+  # padding — where it declares none: one it does declare is heeded as another box's.
+  it "is an <svg>'s content box, unless it says another" do
+    hits = ->(style) {
+      session = page_of('', "<svg width=100 height=60 style=\"display:block;padding:10px;border:5px solid;#{style}\"><rect width=300 height=300 x=-50 y=-50 /></svg>")
+      session.evaluate_script('[2, 7, 12, 17].map((x) => document.elementFromPoint(x, 30).localName)')
+    }
+    expect(hits['']).to eq(%w[svg svg svg rect])
+    expect(hits['overflow-clip-margin:content-box 5px']).to eq(%w[svg svg rect rect])
+    ['padding-box', '0px', 'initial'].each do |margin|
+      expect(hits["overflow-clip-margin:#{margin}"]).to eq(%w[svg rect rect rect]), margin
+    end
+    expect(hits['overflow-clip-margin:border-box']).to eq(%w[rect rect rect rect])
+  end
 end

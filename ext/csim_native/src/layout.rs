@@ -44,6 +44,15 @@ use grid::{GridMemo, TrackStore, grid_intrinsic_widths, hand_again, handed_to, i
 fn is_auto(v: f64) -> bool {
     v.is_nan()
 }
+// Whether the percentage heights in a box are of its containing block's in quirks mode where its own is automatic
+// (`Input::looked_past`): not, or so, or — the root and the body — of that less its own edges. (…and a table cell, which has
+// none looked past in it to its own height either.)
+pub(crate) const PAST_NONE: u8 = 0;
+pub(crate) const PAST: u8 = 1;
+pub(crate) const PAST_LESS_EDGES: u8 = 2;
+pub(crate) const PAST_NONE_TO: u8 = 3;
+// (…and a table's of quirks mode, looked past by none in it: it has no height with no row in it, whatever it declares.)
+pub(crate) const PAST_NONE_QUIRKY_TABLE: u8 = 4;
 // The unit sizes go by where one has to fit another. The layout is in floats, where Chrome's is in 1/64 px and Firefox's in
 // 1/60 px, so what is exact, or off by less than a unit, there has to be told so here:
 // - what a box's text asks of its width is rounded UP to the unit (`units_up`, by `text_intrinsic`), and what is less than
@@ -547,6 +556,11 @@ pub(crate) struct Input {
     // written by that block when it measures its children), never against the group's own auto height.
     pub(crate) anon_group: bool,
     pub(crate) group_pct_h: f64,
+    // What an automatic height of this box is to the percentage heights in it in QUIRKS mode (Quirks §3.5, "the percentage
+    // height calculation quirk"; `PAST_*`): looked past to what its containing block's are of, `past_h` — NaN where that has
+    // none either, and in a box not looked past.
+    pub(crate) looked_past: u8,
+    pub(crate) past_h: f64,
     // The box DECLARES a percentage height (or min- / max-height), or a vertical percentage offset: what reads an
     // INDEFINITE basis as nothing, which the layout around it counts (`INDEF_PCT_H_READS`), so a flex column lays an
     // item out again at its flexed height wherever its subtree read one: that measure cannot be reused at a definite basis.
@@ -782,7 +796,7 @@ impl InlineBox {
 pub(crate) const NO_MARKER: [f64; 2] = [f64::NEG_INFINITY; 2];
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, shape, clear, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, marker_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, stretch_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, margin_trim, self_sizes, orthogonal, wm, central_lines, orth_room, bounded_room, decl_edges_x, decl_edges_y, decl_margin_x, decl_margin_left, height_from_outside, height_is_own, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, track_collapsed, first_line, table_fixed, pct_columns, flex_stretch, stretches_auto_cross, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_line_h, control_line_asc, text_overflows, beside, cuts_lines, intrinsic_w, intrinsic_h, rows_math, cb_index, area_start, place_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts, column_count, column_width, breaks, lines_kept } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, shape, clear, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, marker_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, stretch_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, margin_trim, self_sizes, orthogonal, wm, central_lines, orth_room, bounded_room, decl_edges_x, decl_edges_y, decl_margin_x, decl_margin_left, height_from_outside, height_is_own, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, looked_past, past_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, track_collapsed, first_line, table_fixed, pct_columns, flex_stretch, stretches_auto_cross, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_line_h, control_line_asc, text_overflows, beside, cuts_lines, intrinsic_w, intrinsic_h, rows_math, cb_index, area_start, place_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts, column_count, column_width, breaks, lines_kept } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -918,6 +932,8 @@ impl Input {
             && cell_pct_h_child.bit_eq(&o.cell_pct_h_child)
             && anon_group.bit_eq(&o.anon_group)
             && group_pct_h.bit_eq(&o.group_pct_h)
+            && *looked_past == o.looked_past
+            && past_h.bit_eq(&o.past_h)
             && pct_h_decl.bit_eq(&o.pct_h_decl)
             && pct_offset_y.bit_eq(&o.pct_offset_y)
             && row_height.bit_eq(&o.row_height)
@@ -1391,9 +1407,13 @@ impl Input {
     }
     // …its sizes alone, of a width `size_w` and a height `size_h` in its own frame.
     fn resolve_percent_lengths(&mut self, size_w: f64, size_h: f64) {
+        self.resolve_percents([size_w, size_h, size_w, size_w, size_h, size_h], [true; 6]);
+    }
+    // …those `told` alone, each of its own of `bases`.
+    fn resolve_percents(&mut self, bases: [f64; 6], told: [bool; 6]) {
         let (fracs, px, math) = (self.pct_sizes, self.pct_px, self.pct_math);
         let sizes = [&mut self.width, &mut self.height, &mut self.min_w, &mut self.max_w, &mut self.min_h, &mut self.max_h];
-        for (i, (size, basis)) in sizes.into_iter().zip([size_w, size_h, size_w, size_w, size_h, size_h]).enumerate() {
+        for (i, (size, basis)) in sizes.into_iter().zip(bases).enumerate().filter(|&(i, _)| told[i]) {
             // `frac * basis + px`, the same pair the EDGES resolve (`edge_px + edge_frac * cb_w`):
             // `px` is 0 for a plain percentage and the constant term of a linear `calc()` otherwise.
             if !fracs[i].is_nan() {
@@ -1588,6 +1608,14 @@ impl Input {
     fn orthogonal_fill(&self) -> f64 {
         (self.orthogonal_room(self.orth_room) - Input::m(self.mt) - Input::m(self.mb)).max(0.0)
     }
+    // The room a replaced box of a ratio alone has for its width in a parent that has `room` for it: that, or — an orthogonal one —
+    // what its ratio makes of the room along its own lines.
+    fn ratio_room(&self, room: f64) -> f64 {
+        if !self.orthogonal {
+            return room;
+        }
+        replaced_box(&Input { height: f64::NAN, min_h: f64::NAN, max_h: f64::NAN, ..*self }, self.orthogonal_fill()).1
+    }
     // …with the heights of `other`.
     fn with_heights(self, Input { height, min_h, max_h, .. }: Input) -> Input {
         Input { height, min_h, max_h, ..self }
@@ -1608,6 +1636,7 @@ impl Input {
     // height that is not definite too (`block_room`).
     fn tell_child(&self, k: &mut Input, content_w: f64, content_h: f64) {
         k.set_basis(content_w, content_h);
+        self.look_past(k, content_w, content_h);
         k.height_is_own = self.height_is_own && (k.stretch_sizes[1] || !k.pct_sizes[1].is_nan());
         if k.orthogonal && content_h.is_nan() {
             *k = k.with_inline_room(self.block_room(content_h));
@@ -1615,6 +1644,31 @@ impl Input {
         if k.stretch_sizes != [false; 6] {
             *k = self.stretched_child(*k, content_w, content_h);
         }
+    }
+    // …and, in quirks mode, of the height its percentage one is of where this one's is automatic (`Input::looked_past`): a
+    // `height` of a percentage alone, as the text and Firefox have it, where Chrome has a `calc()` too, with the bounds beside
+    // it (both; Chrome has a bound alone too) — and that told on, for what is in it. A height is a physical one: of a box whose
+    // lines are vertical none is looked past to, and a horizontal one in it has those lines' length (Chrome, Firefox).
+    fn look_past(&self, k: &mut Input, content_w: f64, content_h: f64) {
+        let past = match self.looked_past {
+            PAST_NONE_TO => f64::NAN,
+            _ if content_h.is_nan() => self.past_h,
+            _ => content_h,
+        };
+        let told_on = if crate::writing_modes::is_vertical(k.wm) { f64::NAN } else if k.orthogonal { content_w } else { past };
+        k.past_h = match k.looked_past {
+            PAST_NONE | PAST_NONE_TO | PAST_NONE_QUIRKY_TABLE => f64::NAN,
+            PAST_LESS_EDGES => k.past_within(told_on),
+            _ => told_on,
+        };
+        if content_h.is_nan() && !past.is_nan() && !k.orthogonal && k.pct_px[1] == 0.0 && k.pct_math[1] == NO_MATH && !k.pct_sizes[1].is_nan() && !k.stretch_sizes[1] {
+            k.resolve_percents([past; 6], [false, true, false, false, true, true]);
+            k.bottom_adjoins = false;
+        }
+    }
+    // …the root's and the body's less their own margins, borders and padding, as they would fill the viewport.
+    fn past_within(&self, h: f64) -> f64 {
+        (h - Input::m(self.mt) - Input::m(self.mb) - self.edges_y()).max(0.0)
     }
     // …its `stretch` sizes as they are in this box: a block's margin that would collapse with this one's counted as none (CSS
     // Sizing 3 §4.2), and the cross size of a flex item that finds no definite one the line's, as an `auto` one is.
@@ -1930,6 +1984,12 @@ impl Box {
     fn of(n: &Input) -> Box {
         Box { clip: n.clip, contained: n.contained, ..Box::at(n.nid, [0.0; 4]) }
     }
+    // This box laid out as `laid` was, by a layout of it that stands for another: what the box it is in says of it — where it
+    // is, on which line, and whether it shows there — it says still.
+    fn laid_out_as(&self, laid: Box) -> Box {
+        let Box { x, y, used_margins, suppressed, line, on_first_line, .. } = *self;
+        Box { x, y, used_margins, suppressed, line, on_first_line, ..laid }
+    }
     // An orthogonal flow root's box, laid out in its own frame, as its parent has it: the other way round.
     fn turn(&mut self) {
         (self.w, self.h) = (self.h, self.w);
@@ -2122,8 +2182,10 @@ impl InlineBox {
 }
 // …and what the pass answers for one: [inline index, x, y, w, h, hang, first] per fragment, in document coordinates — `hang` how
 // much of it, along its line, is preserved white space that hangs at an end of that: its right end, or below 0 its left one —
-// and `first` whether it is on a first line a `::first-line` styles.
+// and `first` 1 where it is on a first line a `::first-line` styles, and `BLOCK_RUN` where it is on no line but around the
+// blocks its box is broken around (`block_part_frags`).
 pub(crate) type FragRow = [f64; 7];
+pub(crate) const BLOCK_RUN: f64 = -1.0;
 // One TEXT PIECE a line placed, for a painter: [run, start, end, x, y, baseline, width, justify, pen, height, beside] — the
 // run's index in the pass's stream and the UTF-16 range of its text the piece draws (an EMPTY range is the HYPHEN a soft
 // hyphen shows where the line breaks at it, which is in no text — at the end of the piece the soft hyphen ends), where
@@ -2689,6 +2751,9 @@ pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_text
     } else {
         resolve_keyword_bounds(0, root_cb_w, inputs, runs, run_texts, grids, &children, &failed);
         let root = inputs[0].get();
+        if root.looked_past != PAST_NONE && !crate::writing_modes::is_vertical(root.wm) {
+            inputs[0].set(Input { past_h: root.past_within(root_cb_h), ..root });
+        }
         let (ml, mr) = (Input::m(root.ml), Input::m(root.mr));
         let root_w = if root.orthogonal {
             used_width(&root, (root_cb_w - ml - mr).max(0.0))
@@ -7703,8 +7768,7 @@ fn contents_moved(i: usize) {
 fn answered(i: usize, asked: Asked, record: &Input, contents: bool, boxes: &mut [Box]) -> Option<(MInfo, bool)> {
     with_answers(|a| {
         let (answer, stands) = a.find(i, asked, record).filter(|&(_, stands)| stands || !contents)?;
-        let Box { x, y, used_margins, .. } = boxes[i];
-        boxes[i] = Box { x, y, used_margins, ..answer.laid };
+        boxes[i] = boxes[i].laid_out_as(answer.laid);
         INDEF_PCT_H_READS.with(|n| n.set(n.get() + answer.indef));
         Some((answer.info, stands))
     })
@@ -8218,10 +8282,9 @@ fn measure_chunk(
         })?;
         k.used.set(cache.pass);
         fc.items.extend_from_slice(&k.left);
-        let (x, y) = (boxes[i].x, boxes[i].y);
-        boxes[i..i + root.n].copy_from_slice(&k.boxes);
-        boxes[i].x = x;
-        boxes[i].y = y;
+        let (own, inside) = k.boxes.split_first()?;
+        boxes[i] = boxes[i].laid_out_as(*own);
+        boxes[i + 1..i + root.n].copy_from_slice(inside);
         for (off, kept_in) in k.inputs.iter().enumerate() {
             let c = &inputs[i + 1 + off];
             let now = c.get();
@@ -8468,7 +8531,7 @@ fn measure_contents(
             INDEF_PCT_H_READS.with(|n| n.set(n.get() + 1));
         }
         if k.anon_group {
-            inputs[c].set(Input { group_pct_h: pct_h_basis, ..k });
+            inputs[c].set(Input { group_pct_h: pct_h_basis, past_h: n.past_h, ..k });
         } else if k.out_of_flow == 0 {
             let content_w = if k.spans() { spanner_room() } else { content_w };
             // (…a GRID's item's is its area's height, which `grid.rs` hands it)
@@ -9721,7 +9784,8 @@ fn flex_row_sizes(
             (k.width + extra).max(edges)
         } else if k.replaced {
             content_based[p] = true;
-            replaced_own_width(&k, Some((content_w - Input::m(k.ml) - Input::m(k.mr)).max(0.0)))?
+            let room = (content_w - Input::m(k.ml) - Input::m(k.mr)).max(0.0);
+            replaced_own_width(&k, Some(if k.ratio_only { inputs[c].get().ratio_room(room) } else { room }))?
         } else {
             content_based[p] = true;
             // What the item's CONTENT wants, its BASIS-LESS edges corrected to the real ones: a percentage
@@ -11595,7 +11659,10 @@ fn measure_table(
     boxes: &mut [Box],
     failed: &std::cell::Cell<bool>,
 ) -> MInfo {
-    let declared = inputs[i].get().with_imposed_height(imposed_h);
+    let own = inputs[i].get();
+    // (…none in quirks mode for one with no row or row group: Chrome and Firefox)
+    let empty = own.looked_past == PAST_NONE_QUIRKY_TABLE && children[i].iter().all(|&c| !matches!(inputs[c].get().display, DISPLAY_TABLE_ROW | DISPLAY_TABLE_ROW_GROUP));
+    let declared = if empty { Input { height: f64::NAN, min_h: f64::NAN, ..own } } else { own.with_imposed_height(imposed_h) };
     // (…its ratio's height of the width it was handed — but a table that sizes itself and has no width of its own is no
     // wider than its columns, which its ratio makes its height of once they are known: Chrome's and Firefox's
     // `aspect-ratio: 1/4` table of one 19.2px cell in a 100px block is 19.2 x 76.8)
@@ -12163,7 +12230,7 @@ impl IwMemo {
     // handed — and whether its first line is a `::first-line`'s (`ruby::Pass::on_any_line`), in one figure.
     fn key(n: &Input) -> u64 {
         let mix = |h: u64, v: u64| (h ^ v).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(31);
-        [n.height.to_bits(), n.min_h.to_bits(), n.max_h.to_bits(), n.item_auto_height as u64, n.group_pct_h.to_bits(), n.subgrid_tracks, u64::from(n.first_line)].into_iter().fold(0, mix)
+        [n.height.to_bits(), n.min_h.to_bits(), n.max_h.to_bits(), n.item_auto_height as u64, n.group_pct_h.to_bits(), n.past_h.to_bits(), n.subgrid_tracks, u64::from(n.first_line)].into_iter().fold(0, mix)
     }
 }
 impl Drop for IwMemo {
@@ -12460,15 +12527,21 @@ fn content_intrinsic(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: 
     let mut held = Held::new(inputs);
     for &c in &children[i] {
         let k = inputs[c].get();
-        if k.anon_group && !k.group_pct_h.bit_eq(&pct_h_basis) {
-            held.hold(c, Input { group_pct_h: pct_h_basis, ..k });
+        if k.anon_group && !(k.group_pct_h.bit_eq(&pct_h_basis) && k.past_h.bit_eq(&n.past_h)) {
+            held.hold(c, Input { group_pct_h: pct_h_basis, past_h: n.past_h, ..k });
         } else if k.placed_after() {
             continue;
         } else if k.orthogonal && !by_area(&k) {
             held.hold(c, k.with_inline_room(n.block_room(height_for(&k))));
         } else if k.pct_h_decl {
             let height = height_for(&k);
-            held.hold(c, k.with_percent_heights(height, if n.display == DISPLAY_FLEX && !n.flex_main_is_x { f64::NAN } else { height }));
+            let mut told = k.with_percent_heights(height, if n.display == DISPLAY_FLEX && !n.flex_main_is_x { f64::NAN } else { height });
+            n.look_past(&mut told, f64::NAN, height);
+            held.hold(c, told);
+        } else if k.looked_past != PAST_NONE {
+            let mut told = k;
+            n.look_past(&mut told, f64::NAN, height_for(&k));
+            held.hold(c, told);
         }
     }
     let (min, max) = match n.display {
@@ -13693,7 +13766,7 @@ fn block_part_frags(i: usize, n: &Input, inputs: &[Cell<Input>], children: &[Vec
             let bottom = boxes[last].y - inputs[last].get().rel_y + boxes[last].h;
             rows.extend((first_entry..first_entry + count).map(|e| {
                 let ib = inline_box(e as usize).resolved(w, pct_h);
-                [e as f64, x + ib.rel_x, top + ib.rel_y, w, bottom - top, 0.0, 0.0]
+                [e as f64, x + ib.rel_x, top + ib.rel_y, w, bottom - top, 0.0, BLOCK_RUN]
             }));
         }
         k = end + 1;
@@ -14244,10 +14317,9 @@ fn shrink_to_fit_width(
     children: &[Vec<usize>],
 ) -> Option<f64> {
     let k = inputs[c].get();
-    // (…a replaced box of a ratio alone, with no size to shrink to, takes the room — an orthogonal one the room along its own
-    // lines, this width what its ratio makes of that)
+    // (…a replaced box of a ratio alone, with no size to shrink to, takes the room)
     if k.replaced && k.ratio_only {
-        return Some(if k.orthogonal { replaced_box(&k, k.orthogonal_fill()).1 } else { room });
+        return Some(k.ratio_room(room));
     }
     let (imin, imax) = if k.display == DISPLAY_TABLE && !k.orthogonal {
         // (…of a table, as its own layout has it, whatever its percentage columns add to its container)
@@ -14601,6 +14673,8 @@ mod tests {
             cell_pct_h_child: false,
             anon_group: false,
             group_pct_h: f64::NAN,
+            looked_past: PAST_NONE,
+            past_h: f64::NAN,
             pct_h_decl: false,
             pct_offset_y: false,
             row_height: f64::NAN,

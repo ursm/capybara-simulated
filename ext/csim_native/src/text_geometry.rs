@@ -1004,17 +1004,21 @@ impl RealmArena {
     // Is the viewport point (`x`, `y`) on a piece of the text `root` holds — in the box its characters are drawn in, its
     // font's content box tall? What a press in an editor is taken for (pointer.rs `press_keeps`).
     pub(crate) fn text_at(&self, g: &TextView, x: f64, y: f64, root: NodeId) -> bool {
-        g.rows.iter().any(|r| {
-            let (run, start) = (r[0] as usize, r[1] as u32);
-            if start == r[2] as u32 {
-                return false;
-            }
-            let Some(mark) = g.mark(run) else { return false };
-            if !source_at(&mark.sources, start).is_some_and(|source| self.holds(root, source.node)) {
-                return false;
-            }
-            self.row_frame(mark, start).point(x, y).map(|p| text_row_point(r, p)).is_some_and(|[px, py]| px >= r[3] && px < r[3] + r[6] && py >= r[4] && py < r[4] + r[9])
-        })
+        g.rows.iter().any(|r| self.row_source(g, r).is_some_and(|node| self.holds(root, node)) && self.row_at(g, r, x, y))
+    }
+    // …of the text `node`.
+    pub(crate) fn shows_at(&self, g: &TextView, node: NodeId, x: f64, y: f64) -> bool {
+        g.pieces_of(node).map(|k| &g.rows[k]).any(|r| self.row_source(g, r) == Some(node) && self.row_at(g, r, x, y))
+    }
+    // The node the piece `r` starts in, but for one of no text.
+    fn row_source(&self, g: &TextView, r: &TextRow) -> Option<NodeId> {
+        let [start, end] = [r[1] as u32, r[2] as u32];
+        source_at(&g.mark(r[0] as usize)?.sources, start).filter(|_| start != end).map(|source| source.node)
+    }
+    // Whether the viewport point is in the box of the piece `r`.
+    fn row_at(&self, g: &TextView, r: &TextRow, x: f64, y: f64) -> bool {
+        let Some(mark) = g.mark(r[0] as usize) else { return false };
+        self.row_frame(mark, r[1] as u32).point(x, y).map(|p| text_row_point(r, p)).is_some_and(|[px, py]| px >= r[3] && px < r[3] + r[6] && py >= r[4] && py < r[4] + r[9])
     }
 
     // The place the run's offset `at` is in its source: a text node and the offset in its data, or a control and the

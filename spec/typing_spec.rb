@@ -43,6 +43,23 @@ RSpec.describe 'typing into a text control' do
     expect(taken).to eq(%w[1234 42 5 1.52])
   end
 
+  # …and as much of what `set` gives it, Selenium's own with Chrome (with Firefox, and Cuprite, `1,234` is ''); a full-width digit,
+  # `．` or `－` is its ASCII form in Chrome 159 and Firefox 162 (2027-01-01).
+  it 'takes the same characters of a text set' do
+    html = '<!DOCTYPE html><meta charset=utf-8><input id=n type=number>'
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] }).tap {|session| session.visit '/' }
+    texts = {'1,234' => '1234', '$5' => '5', '1 000' => '1000', '１２' => '12', '－３．５' => '-3.5', '-3e2' => '-3e2', '1e' => '', 'abc' => ''}
+    texts.each do |text, value|
+      field = s.find(:css, '#n')
+      field.set text
+      expect([text, field.value]).to eq([text, value])
+      s.execute_script("n.value = ''")
+      field.send_keys text
+      expect([text, field.value]).to eq([text, value])
+    end
+    expect(s.evaluate_script('n.validity.badInput')).to be false
+  end
+
   # The editing keys: Backspace / Delete remove the selection or the character before / after the caret, a surrogate
   # pair one; the arrows collapse a selection to its start / end or step a character; Home / End go to the ends of the
   # caret's line in a textarea.

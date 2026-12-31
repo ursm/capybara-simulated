@@ -16,7 +16,7 @@ module LayoutMeasure
   # below everything measured and disturb none of it.
   def measure(body, selectors, probes: [], bold_probes: [], style: 'margin:0;font:16px Arial')
     probe_markup = '<div id="__line">x</div><span id="__probe" style="white-space:pre"></span>'
-    html    = %(<html><head><meta charset="utf-8"></head><body style="#{style}">#{body}#{probe_markup}</body></html>)
+    html    = %(<!doctype html><html><head><meta charset="utf-8"></head><body style="#{style}">#{body}#{probe_markup}</body></html>)
     session = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [html]] })
     session.visit '/'
     js = <<~JS

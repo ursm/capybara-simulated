@@ -247,14 +247,14 @@ impl Painter<'_> {
         self.list.cmds.push(Cmd::Restore);
     }
     fn paint_whole_borders(&mut self, s: &ComputedValues, pieces: &[Piece], map: &[f64; 6]) {
-        if has_border_image(s) && pieces.iter().fold(false, |painted, piece| self.paint_border_image(s, piece, map) || painted) {
+        if !self.stencil && has_border_image(s) && pieces.iter().fold(false, |painted, piece| self.paint_border_image(s, piece, map) || painted) {
             return;
         }
         let b = s.get_border();
         for piece in pieces {
             let style = [b.border_top_style, b.border_right_style, b.border_bottom_style, b.border_left_style];
             let color = [&b.border_top_color, &b.border_right_color, &b.border_bottom_color, &b.border_left_color];
-            let color = std::array::from_fn(|k| border_color(s, color[k], style[k]));
+            let color = std::array::from_fn(|k| if self.stencil { Color::rgba([0; 3], 1.0) } else { border_color(s, color[k], style[k]) });
             self.paint_sides(&Sides { outer: piece.edge, width: piece.border, style, color }, map);
         }
     }

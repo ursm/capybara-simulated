@@ -931,9 +931,8 @@ impl StyleEngine {
         screen: Screen,
     ) -> StyleEngine {
         let quirks = if quirks { QuirksMode::Quirks } else { QuirksMode::NoQuirks };
-        let url = UrlExtraData::from(url::Url::parse(base).unwrap_or_else(|_| url::Url::parse("about:blank").unwrap()));
-        let Some(mut engine) = current else { return StyleEngine::new(arena, quirks, html_document, screen, url) };
-        engine.url = url;
+        let Some(mut engine) = current else { return StyleEngine::new(arena, quirks, html_document, screen, crate::cssom_decl::url_data(base)) };
+        engine.parse_at(base);
         if engine.html_document != html_document {
             engine.set_html_document(html_document);
             engine.styled = None;
@@ -946,6 +945,12 @@ impl StyleEngine {
             engine.set_quirks(quirks);
         }
         engine
+    }
+    // What is parsed from here on parsed at the base URL `base`.
+    pub(crate) fn parse_at(&mut self, base: &str) {
+        if self.url.0.as_str() != base {
+            self.url = crate::cssom_decl::url_data(base);
+        }
     }
     // The viewport units of the document those of a viewport of `size`, whatever its media queries, answered here for good, go by.
     pub(crate) fn size_viewport_units(&mut self, [width, height]: [f64; 2]) {

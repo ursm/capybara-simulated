@@ -4203,9 +4203,7 @@ pub(crate) fn fragment_navigation(arena: &crate::dom::RealmArena, url: &str, han
 pub(crate) fn navigate_to_fragment(arena: &mut crate::dom::RealmArena, cid: i32, url: &str, push: bool) {
     let api_state = of_active(arena, cid, |data| data.api_state.clone());
     history_update(arena, cid, url, None, api_state, push);
-    arena.location.set_url(url);
-    // (…a URL change observable progress: the settle generation moves on it as on a DOM mutation, as `setLocationURL`)
-    arena.note_state_changed();
+    arena.set_document_location(url);
 }
 // __dom.historyScrollRestoration(manual) -> the scroll restoration mode of the active session history entry of the calling
 // realm's navigable — 'manual' or 'auto' — or, `manual` given, that one made it (HTML's History `scrollRestoration`: the

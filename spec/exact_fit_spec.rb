@@ -138,4 +138,44 @@ RSpec.describe 'a line exactly as wide as its box' do
       box.style.width = `${[...box.children].reduce((sum, word) => sum + word.getBoundingClientRect().width, 0)}px`;
     JS
   end
+
+  # (…what the sums a box came by left past its last digit is no part of its place: WPT css-flexbox `*-rounding.html`)
+  it 'ends the last item of a line spread to its box where that ends' do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><div id=f style='display: flex; flex-wrap: wrap; width: 10px; align-content: space-between'>#{'<div style="width: 10px; min-height: 5px"></div>' * 8}</div>"]] })
+    session.visit '/'
+    expect(session.evaluate_script(<<~JS)).to eq([])
+      ['space-between', 'stretch'].flatMap((spread) => {
+        f.style.alignContent = spread;
+        return Array.from({length: 10}, (_, i) => `${40 + i / 10}px`).filter((height) => {
+          f.style.height = height;
+          return f.lastChild.getBoundingClientRect().bottom !== f.getBoundingClientRect().bottom;
+        });
+      })
+    JS
+  end
+
+  it 'tells an intersection observer of the box a script reads' do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><div id=b style="margin: 7.7px 0 0 33.33px; width: 77.7px; height: 10.1px"></div>']] })
+    session.visit '/'
+    expect(session.evaluate_async_script(<<~JS)).to eq([true, true])
+      new IntersectionObserver(([entry]) => {
+        const box = JSON.stringify(b.getBoundingClientRect());
+        arguments[0]([entry.boundingClientRect, entry.intersectionRect].map((rect) => JSON.stringify(rect) === box));
+      }).observe(b);
+    JS
+  end
+
+  # (…wherever it is, and found from its corner on)
+  it 'leaves a box of whole pixels as wide as it is declared' do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><div id=b style="position: absolute; height: 9px"></div>']] })
+    session.visit '/'
+    expect(session.evaluate_script(<<~JS)).to eq([])
+      Array.from({length: 399}, (_, i) => i + 1).filter((width) => {
+        b.style.left = `${(width * 0.37).toFixed(2)}px`;
+        b.style.width = `${width}px`;
+        const box = b.getBoundingClientRect();
+        return box.width !== width || b.getClientRects()[0].width !== width || document.elementFromPoint(box.x, box.y) !== b;
+      })
+    JS
+  end
 end

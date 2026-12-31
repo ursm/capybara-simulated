@@ -1909,12 +1909,15 @@ impl<'a> Laid<'a> {
         area_height_ahead(self.cells[k][1], &self.tracks[1], open, self.gaps[1], self.rows_room.size, self.rows_stretch)
     }
     // Item `k` told, where it is an orthogonal flow root, the inline space it has before the rows are sized: as tall as its
-    // area is known to be then, else the initial containing block (CSS Grid 2 §12.1 step 1, CSS Writing Modes 4 §7.3.1).
+    // area is known to be then, else the initial containing block (CSS Grid 2 §12.1 step 1, CSS Writing Modes 4 §7.3.1) — but none
+    // for a replaced box of a ratio alone, which asks nothing of its row and takes what the others make of it (Chrome 159,
+    // Firefox 162: a vertical `<svg viewBox>` beside a 100px item is 100 tall, and alone in an `auto` row 0).
     fn tell_room_ahead(&self, k: usize, open: Option<usize>) {
         let cell = &self.pass.inputs[self.kids[k]];
         let item = cell.get();
         if item.orthogonal {
-            cell.set(Input { orth_room: self.height_ahead(k, open), ..item });
+            let ahead = self.height_ahead(k, open);
+            cell.set(Input { orth_room: if ahead.is_nan() && item.replaced && item.ratio_only { 0.0 } else { ahead }, ..item });
         }
     }
     // …each of them.
@@ -2337,6 +2340,9 @@ fn item_width(c: usize, own: &Input, [area_w, area_h]: [f64; 2], pass: Pass, fai
         // makes it: `justify-self: normal` stretches it across where nothing else sizes it)
         let width = resolve_width(&item.with_imposed_height(stretched_height(item, area_h)), area_w);
         pass.in_area(c, area_h, || ratio_floor(c, width, inputs, runs, run_texts, grids, children))
+    } else if own.orthogonal && item.replaced && item.ratio_only && is_auto(item.width) && is_auto(item.height) {
+        // (…an orthogonal picture of a ratio alone what that makes of the room down its area)
+        used_width(item, own.ratio_room(area_w))
     } else if item.replaced && !is_auto(area_h) && stretches_down(item) {
         // (…a replaced box stretched down its area as wide as its ratio makes it of that: Chrome's 2:1 picture in a 60px
         // row is 120 wide)

@@ -836,6 +836,7 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
     if principal.as_ref().is_some_and(|s| s.writing_mode.is_vertical()) {
         arena.vertical_seen.set(true);
     }
+    let doc = arena.shadow_including_root(root);
     let mut walk = Walk {
         arena,
         engine,
@@ -874,10 +875,8 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
         hoisted: Vec::new(),
         holds_block: RefCell::new(FxHashMap::default()),
         counted_moved: None,
-        quirky_lines: {
-            let doc = arena.shadow_including_root(root);
-            arena.is_document(doc) && arena.document_states.mode(doc) != 0
-        },
+        quirky_lines: arena.is_document(doc) && arena.document_states.mode(doc) != 0,
+        quirks: arena.document_mode(Some(doc)).0,
         logical: RefCell::new(FxHashMap::default()),
     };
     let done = walk.root(root).and_then(|()| walk.resolve_inline_cbs());
@@ -1324,6 +1323,9 @@ struct Walk<'a> {
     // Whether the document is in quirks or limited-quirks mode, where the line height calculation quirk takes the strut
     // of an inline box with no edges and no text of its own (Quirks §3.3; `inline_child`).
     quirky_lines: bool,
+    // …and whether it is in quirks mode, where a percentage height looks past boxes of an automatic one (Quirks §3.5;
+    // `looked_past`).
+    quirks: bool,
     // The styles read in a box's frame (`style`), by the style and the writing mode of the flow it is laid out in.
     logical: RefCell<FxHashMap<(usize, u8), (Arc<ComputedValues>, Arc<ComputedValues>)>>,
 }
@@ -3240,6 +3242,31 @@ impl<'a> Walk<'a> {
             && b.float == style::values::computed::Float::None
             && !matches!(b.clone_position(), Position::Absolute | Position::Fixed)
     }
+    // What an automatic height of `id` is to the percentage heights in it in quirks mode (`Input::looked_past`): a block
+    // container's is looked past — but a table cell's, a caption's, a multi-column container's and an out-of-flow box's
+    // (Chrome and Firefox) — or a table's.
+    fn looked_past(&self, id: NodeId, style: &ComputedValues) -> u8 {
+        use crate::layout::{PAST, PAST_LESS_EDGES, PAST_NONE, PAST_NONE_QUIRKY_TABLE, PAST_NONE_TO};
+        use style::values::generics::length::GenericSize as Size;
+        let display = style.get_box().clone_display();
+        if matches!(display.inside(), DisplayInside::TableCell) {
+            return PAST_NONE_TO;
+        }
+        if matches!(display.inside(), DisplayInside::Table) {
+            return PAST_NONE_QUIRKY_TABLE;
+        }
+        if !matches!(display.inside(), DisplayInside::Flow | DisplayInside::FlowRoot)
+            || display.outside() == DisplayOutside::TableCaption
+            || !matches!(style.get_position().height, Size::Auto)
+            || style.get_box().clone_position().is_absolutely_positioned()
+            || style.get_column().is_multicol()
+        {
+            return PAST_NONE;
+        }
+        let doc = self.arena.shadow_including_root(id);
+        let fills = self.arena.body_element(doc) == Some(id) || self.arena.parent_of(id) == Some(doc);
+        if fills { PAST_LESS_EDGES } else { PAST }
+    }
     fn record_body(&mut self, id: NodeId, parent: i32, role: Role, fresh: Fresh) -> Step {
         let out_of_flow = role == Role::OutOfFlow;
         let node = self.node(id);
@@ -3423,6 +3450,7 @@ impl<'a> Walk<'a> {
             [declared(0)?, declared(1)?, least(2)?, declared(3)?, least(4)?, declared(5)?];
         rec.pct_offset_y = position == Position::Relative && [&pos.top, &pos.bottom].iter().any(|i| inset_lp(i).ok().flatten().is_some_and(|lp| lp.has_percentage()));
         rec.pct_h_decl = [1, 4, 5].iter().any(|&k| rec.stretch_sizes[k] || sizes[k].0.is_some_and(|lp| lp.has_percentage())) || rec.pct_offset_y;
+        rec.looked_past = if self.quirks { self.looked_past(id, &style) } else { crate::layout::PAST_NONE };
         let edges = self.box_edges(id, &mut rec, &style, parent >= 0)?;
         if parent < 0 {
             rec = rec.stretched_to(room.w, room.h);
@@ -7505,6 +7533,8 @@ pub(crate) fn fresh_record() -> Input {
         cell_pct_h_child: false,
         anon_group: false,
         group_pct_h: nan,
+        looked_past: crate::layout::PAST_NONE,
+        past_h: nan,
         pct_h_decl: false,
         pct_offset_y: false,
         row_height: nan,

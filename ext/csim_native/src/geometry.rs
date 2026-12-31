@@ -588,7 +588,11 @@ pub(crate) fn store_layout(arena: &mut RealmArena, laid: &crate::layout::Laid, i
             hung.push(at as usize);
         }
         if let Some(id) = inline_nids.get(at as usize).and_then(|&v| nid(v)).filter(|_| first != 0.0) {
-            *arena.on_first_line.entry(id).or_insert(0) += 1;
+            if first == crate::layout::BLOCK_RUN {
+                arena.block_runs.entry(id).or_default().push([x, y, w, h]);
+            } else {
+                *arena.on_first_line.entry(id).or_insert(0) += 1;
+            }
         }
     }
     // (…and what one with white space that hangs reaches without that: `RealmState::unhung`)
@@ -1786,20 +1790,19 @@ pub(crate) fn clip_edge(arena: &RealmArena, id: NodeId, border: [f64; 4]) -> [f6
 }
 // …how far inside each side of its border box, of these `edges`: at its padding box — or, of one that is no scroll
 // container, at the box its `overflow-clip-margin` names, and as far out of that as it says (CSS Overflow 3 §3.2, "overflow
-// clip edge"), in the axis it clips where it clips one (Firefox; Chrome heeds it in both or neither). An `<svg>`'s
-// initially at its content box, as replaced elements have `overflow-clip-margin: content-box`: Chrome; Firefox draws an
-// SVG shape in its padding.
+// clip edge"), in the axis it clips where it clips one (Firefox; Chrome heeds it in both or neither).
 pub(crate) fn clip_insets(arena: &RealmArena, id: NodeId, e: [f64; 12]) -> [f64; 4] {
     use style::values::generics::box_::OverflowClipMarginBox;
     let border = [e[4], e[5], e[6], e[7]];
-    let Some(node) = arena.get(id).filter(|n| !laid(arena, n).is_some_and(|b| b.clip & CLIP_SCROLLS != 0)) else { return border };
-    let content = [0, 1, 2, 3].map(|side| e[4 + side] + e[side]);
+    if arena.get(id).and_then(|n| laid(arena, n)).is_some_and(|b| b.clip & CLIP_SCROLLS != 0) {
+        return border;
+    }
     let margin = box_style(arena, id).map(|s| s.get_margin().overflow_clip_margin);
     let Some(margin) = margin.filter(|m| m.offset.px() != 0.0 || m.visual_box != OverflowClipMarginBox::PaddingBox) else {
-        return if crate::svg_geometry::is_viewport(node) { content } else { border };
+        return border;
     };
     let within = match margin.visual_box {
-        OverflowClipMarginBox::ContentBox => content,
+        OverflowClipMarginBox::ContentBox => [0, 1, 2, 3].map(|side| border[side] + e[side]),
         OverflowClipMarginBox::PaddingBox => border,
         OverflowClipMarginBox::BorderBox => [0.0; 4],
     };
@@ -2559,6 +2562,28 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "imagePosition", image_position);
 }
 
+// The parts of a pixel a script reads the edges of a box in.
+pub(crate) const READ_PARTS: f64 = 1e9;
+// A rectangle `[x, y, w, h]` as a script reads it: its edges to the billionth of a pixel, what is past that being the rounding
+// of the sums they came by. Chrome and Firefox lay out in units (1/64 px, 1/60 px), in which two boxes that end at one edge have
+// the same number there, whatever each was summed from: the last item of a `space-between` line and its container both end at
+// 48.1 — and so by the sum a script has a far edge as, `x` + `width`, but where that would take a box of whole pixels from its
+// width: one 29px wide is that at 10.73 too.
+pub(crate) fn as_read([x, y, w, h]: [f64; 4]) -> [f64; 4] {
+    fn rounded(v: f64) -> f64 {
+        let parts = v * READ_PARTS;
+        if parts.is_finite() { parts.round() / READ_PARTS } else { v }
+    }
+    let side = |at: f64, size: f64| {
+        let (start, end, size) = (rounded(at), rounded(at + size), rounded(size));
+        let exact = end - start;
+        if size.fract() == 0.0 {
+            return size;
+        }
+        [size, exact, exact.next_up(), exact.next_down()].into_iter().find(|size| start + size == end).unwrap_or(size)
+    };
+    [rounded(x), rounded(y), side(x, w), side(y, h)]
+}
 // __dom.renderedBox(nid, out) -> whether the element `nid` is rendered and has a box: that as the page measures it
 // (`rendered_box`), written to the Float64Array `out` — the whole of a page's read of it, its document styled, and laid out
 // where it is rendered, in the one call.
@@ -2570,7 +2595,7 @@ fn rendered_box_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
             && crate::walk_ops::lay_out_for(scope, cid, id).is_ok()
     });
     if laid {
-        answer_into(scope, &args, rv, rendered_box);
+        answer_into(scope, &args, rv, |arena, id| rendered_box(arena, id).map(as_read));
     } else {
         rv.set_bool(false);
     }
@@ -2814,7 +2839,7 @@ fn client_rects_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let cid = crate::dom::realm_id(scope);
     let flat: Vec<f64> = crate::dom::nid_arg(scope, &args, 0)
         .and_then(|id| of_element(scope, cid, id, client_rects))
-        .map(|rects| rects.into_iter().flatten().collect())
+        .map(|rects| rects.into_iter().flat_map(as_read).collect())
         .unwrap_or_default();
     rv.set(crate::dom::f64_array(scope, &flat).into());
 }

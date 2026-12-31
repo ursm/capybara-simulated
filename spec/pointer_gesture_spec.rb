@@ -129,6 +129,17 @@ RSpec.describe 'pointer gestures' do
     expect(session.evaluate_script("states(':hover')")).to eq('out/a')
   end
 
+  # …at once, though it is put back in the same task (Chrome 159, Firefox 162) — but for a `moveBefore()`, which leaves it (WPT
+  # dom/nodes/moveBefore/pointer-events.html) — so that the pointer's next move is at what is there.
+  it 'has no capture for an element removed and inserted again, but for one moved' do
+    ['b.append(a1)', 'out.replaceChildren(a, b)', 'b.moveBefore(a1, null)', 'out.moveBefore(a, null)'].each do |by|
+      moved = by.include?('moveBefore')
+      gesture { "const {a, a1, b, out} = window; hooks['pointerdown:a1'] = (e) => { a1.setPointerCapture(e.pointerId); #{by}; window.captured = a1.hasPointerCapture(e.pointerId); }" }
+      session.find('#a1').drag_to(session.find('#c'))
+      expect([by, session.evaluate_script('captured'), log.any?('pointerup a1 b0 bs0 d0 act:')]).to eq([by, moved, moved])
+    end
+  end
+
   # (…HTML §4.16.3: ":hover also matches flat tree ancestors of elements that are designated", :active likewise — a slot
   # and what holds it in its shadow tree, its assigned content hovered or pressed: Chrome and Firefox, r19/p page5)
   it 'matches :hover and :active up the flat tree, through the slot a node is assigned to' do

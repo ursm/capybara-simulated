@@ -218,6 +218,16 @@ RSpec.describe 'Trusted Types' do
     expect(session.evaluate_script('ran')).to eq([1, 2, 3])
   end
 
+  # (…an HTML element's attribute name in lower case in an HTML document alone, DOM's `setAttribute()`: `onClick` is no handler here)
+  it 'takes an attribute by its name as written in an XML document' do
+    page = [200, {'content-type' => 'application/xhtml+xml', 'content-security-policy' => "require-trusted-types-for 'script'"}, ['<html xmlns="http://www.w3.org/1999/xhtml"><body><p id="p"/></body></html>']]
+    session = visit("require-trusted-types-for 'script'", others: {'/x' => page})
+    js = "['onclick', 'onClick'].map((name) => { try { document.createElement('p').setAttribute(name, 'x'); return 'set'; } catch (e) { return e.name; } })"
+    expect(session.evaluate_script(js)).to eq(%w[TypeError TypeError])
+    session.visit '/x'
+    expect(session.evaluate_script(js)).to eq(%w[TypeError set])
+  end
+
   it 'reports each violation, by the policy it is of, a report-only one stopping nothing' do
     session = visit("require-trusted-types-for 'script'; trusted-types a b 'allow-duplicates'")
     expect(session.evaluate_script("[tried(() => { d.innerHTML = '<b>#{'x' * 50}</b>'; }), tried(() => trustedTypes.createPolicy('c')), tried(() => trustedTypes.createPolicy('a') && trustedTypes.createPolicy('a').name)]")).to eq(%w[TypeError TypeError a])

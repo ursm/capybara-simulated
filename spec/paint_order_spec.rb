@@ -11,11 +11,11 @@ require_relative 'support/session_teardown'
 # 25px down from the shape's top-left corner unless it says otherwise). A "was" names what the placement-order
 # ranking said, which knew no phases and no stacking context but a positioned box's.
 RSpec.describe 'paint order' do
-  def hit(body, x: 50, y: 25)
+  def hit(body, x: 50, y: 25) = page(body).evaluate_script("(e => e && (e.id || e.tagName))(document.elementFromPoint(#{x}, #{y}))")
+
+  def page(body)
     html = %(<!DOCTYPE html><html><head><style>body{margin:0} div,span{box-sizing:border-box}</style></head><body>#{body}</body></html>)
-    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] })
-    s.visit '/'
-    s.evaluate_script("(e => e && (e.id || e.tagName))(document.elementFromPoint(#{x}, #{y}))")
+    simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] }).tap {|s| s.visit '/' }
   end
 
   def with_negative_child(style, before: '')
@@ -161,6 +161,65 @@ RSpec.describe 'paint order' do
       <p style="font:16px/20px sans-serif;margin:0"><a id="a" href="#">link text here that is long<img
         style="float:left;width:60px;height:60px;margin-right:-60px"></a></p>
     HTML
+  end
+
+  # …and not where that is broken around a block: the block's part of it is with the block-level backgrounds.
+  it 'paints a float over the block an inline is broken around' do
+    float = '<div id="float" style="float:left;width:100px;height:100px"></div>'
+    link  = '<a id="link" href="#"><div id="block" style="height:30px;margin:10px 0"></div><div style="height:10px;width:20px"></div>X</a>'
+    expect(hit(float + link)).to eq('float')
+    expect(hit("<p style='margin:0'><a href='#'>#{float}<b><section style='height:50px'></section></b></a>")).to eq('float')
+    expect(hit(float + link, x: 150)).to eq('block')
+    expect(hit(float + link, x: 150, y: 55)).to eq('link')
+    expect(hit(float + link.sub('<a ', '<a style="position:relative" '))).to eq('block')
+  end
+
+  # …which its own lines are over, where the two overlap (in an inline that is positioned or a stacking context too: Chrome and
+  # appendix E, where Firefox has the block over them).
+  it 'paints an inline over the block it is broken around' do
+    ['', 'position:relative', 'opacity:.9'].each do |style|
+      expect(hit(<<~HTML, x: 20, y: 15)).to eq('link'), style.inspect
+        <a id="link" style="font:20px/20px monospace;#{style}">text<div id="block" style="height:30px;margin-top:-15px"></div></a>
+      HTML
+    end
+  end
+
+  # …while a text in that block, inline content too, is over those lines, as a text is over any block that comes after its own.
+  it 'takes the hit on a text for the block it is in, over what is behind the text' do
+    line = 't' * 30
+    over = ['<h3 id="over">Title text</h3>', '<div id="over" style="display:flex">Title text</div>', '<div><p id="over">Title text</p></div>']
+    over.each do |block|
+      html = "<style>*{margin:0;font:20px/20px monospace}a>*{margin-top:-15px}</style><a id='link'>#{line}#{block}</a>"
+      expect([[60, 10], [300, 10]].map {|x, y| hit(html, x: x, y: y) }).to eq(%w[over link]), block
+    end
+    expect(hit("<div id='text' style='font:20px/20px monospace'>#{line}</div><div id='after' style='margin-top:-15px;height:20px'></div>", x: 60, y: 10)).to eq('text')
+    expect(hit("<div id='text' style='font:20px/20px monospace'>text</div><div id='after' style='margin-top:-15px;height:20px'></div>", x: 60, y: 10)).to eq('after')
+  end
+
+  it 'lists a block under what is in it, its text over that or not, and has the shapes of an svg over a text before it' do
+    block = "<div id='p' style='width:300px;font:20px/20px monospace'>tttttttttt<div id='c' style='margin-top:-20px;height:40px'></div></div>"
+    expect(hit(block, x: 5, y: 10)).to eq('p')
+    expect(page(block).evaluate_script('document.elementsFromPoint(5, 10).map((e) => e.id).filter(Boolean)')).to eq(%w[c p])
+    svg = "<svg id='s' style='display:block;margin-top:-20px' width='60' height='40'>%s</svg>"
+    text = "<div id='p' style='font:20px/20px monospace'>tttttttttt</div>"
+    expect(hit(text + format(svg, "<rect id='r' width='60' height='40'/>"), x: 5, y: 10)).to eq('r')
+    expect(hit(text + format(svg, ''), x: 5, y: 10)).to eq('p')
+  end
+
+  it 'keeps the option of a drop-down behind its face' do
+    expect(hit('<select id="face" multiple size="1" style="font:20px/20px monospace"><option id="option">one two three</option></select>', x: 25, y: 12)).to eq('face')
+  end
+
+  # (…a part of a table right in an inline box no block: its anonymous table is an inline-level one)
+  it 'paints a cell over the inline box it is right in' do
+    [
+      '<b id="cell" style="display:table-cell;width:60px;height:20px"></b>',
+      '<b style="display:table-row"><b id="cell" style="display:table-cell;width:60px;height:20px"></b></b>',
+      '<b style="display:contents"><b id="cell" style="display:table-cell;width:60px;height:20px"></b></b>',
+      '<b style="display:table-cell;width:60px;height:20px"><i id="cell" style="display:block;height:20px"></i></b>'
+    ].each do |cell|
+      expect(hit("<a style='font:20px/20px monospace'>tt#{cell}tt</a>", x: 50, y: 10)).to eq('cell'), cell
+    end
   end
 
   it 'paints a replaced element with the lines, over a float' do
