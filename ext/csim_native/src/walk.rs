@@ -3244,13 +3244,16 @@ impl<'a> Walk<'a> {
     }
     // What an automatic height of `id` is to the percentage heights in it in quirks mode (`Input::looked_past`): a block
     // container's is looked past — but a table cell's, a caption's, a multi-column container's and an out-of-flow box's
-    // (Chrome and Firefox).
+    // (Chrome and Firefox) — or a table's.
     fn looked_past(&self, id: NodeId, style: &ComputedValues) -> u8 {
-        use crate::layout::{PAST, PAST_LESS_EDGES, PAST_NONE, PAST_NONE_TO};
+        use crate::layout::{PAST, PAST_LESS_EDGES, PAST_NONE, PAST_NONE_QUIRKY_TABLE, PAST_NONE_TO};
         use style::values::generics::length::GenericSize as Size;
         let display = style.get_box().clone_display();
         if matches!(display.inside(), DisplayInside::TableCell) {
             return PAST_NONE_TO;
+        }
+        if matches!(display.inside(), DisplayInside::Table) {
+            return PAST_NONE_QUIRKY_TABLE;
         }
         if !matches!(display.inside(), DisplayInside::Flow | DisplayInside::FlowRoot)
             || display.outside() == DisplayOutside::TableCaption

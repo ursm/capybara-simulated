@@ -90,6 +90,14 @@ RSpec.describe 'percentage heights in quirks mode' do
     expect(s.evaluate_script("document.getElementById('t').getBoundingClientRect().height * 2 - innerHeight")).to eq(-42)
   end
 
+  # (…whatever height it declares: Chrome and Firefox)
+  it 'gives a table with no row no height' do
+    table = ->(style, inside = '') { "<table id='t' style='#{style}'>#{inside}</table>" }
+    empty = [table.('height: 50%'), table.('height: 50px; min-height: 20px'), "<div style='display: flex; height: 80px'>#{table.('')}</div>"]
+    expect(heights(empty)).to all(eq(0))
+    expect(heights([table.('height: 50%', '<tbody></tbody>'), table.('height: 50%', '<tr></tr>')])).to all(eq(0.5))
+  end
+
   it 'has none of it in no-quirks mode' do
     expect(heights([child, "<div>#{child}</div>"], doctype: '<!doctype html>')).to eq([0, 0])
   end

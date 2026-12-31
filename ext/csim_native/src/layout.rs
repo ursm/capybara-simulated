@@ -51,6 +51,8 @@ pub(crate) const PAST_NONE: u8 = 0;
 pub(crate) const PAST: u8 = 1;
 pub(crate) const PAST_LESS_EDGES: u8 = 2;
 pub(crate) const PAST_NONE_TO: u8 = 3;
+// (…and a table's of quirks mode, looked past by none in it: it has no height with no row in it, whatever it declares.)
+pub(crate) const PAST_NONE_QUIRKY_TABLE: u8 = 4;
 // The unit sizes go by where one has to fit another. The layout is in floats, where Chrome's is in 1/64 px and Firefox's in
 // 1/60 px, so what is exact, or off by less than a unit, there has to be told so here:
 // - what a box's text asks of its width is rounded UP to the unit (`units_up`, by `text_intrinsic`), and what is less than
@@ -1655,7 +1657,7 @@ impl Input {
         };
         let told_on = if crate::writing_modes::is_vertical(k.wm) { f64::NAN } else if k.orthogonal { content_w } else { past };
         k.past_h = match k.looked_past {
-            PAST_NONE | PAST_NONE_TO => f64::NAN,
+            PAST_NONE | PAST_NONE_TO | PAST_NONE_QUIRKY_TABLE => f64::NAN,
             PAST_LESS_EDGES => k.past_within(told_on),
             _ => told_on,
         };
@@ -11657,7 +11659,10 @@ fn measure_table(
     boxes: &mut [Box],
     failed: &std::cell::Cell<bool>,
 ) -> MInfo {
-    let declared = inputs[i].get().with_imposed_height(imposed_h);
+    let own = inputs[i].get();
+    // (…none in quirks mode for one with no row or row group: Chrome and Firefox)
+    let empty = own.looked_past == PAST_NONE_QUIRKY_TABLE && children[i].iter().all(|&c| !matches!(inputs[c].get().display, DISPLAY_TABLE_ROW | DISPLAY_TABLE_ROW_GROUP));
+    let declared = if empty { Input { height: f64::NAN, min_h: f64::NAN, ..own } } else { own.with_imposed_height(imposed_h) };
     // (…its ratio's height of the width it was handed — but a table that sizes itself and has no width of its own is no
     // wider than its columns, which its ratio makes its height of once they are known: Chrome's and Firefox's
     // `aspect-ratio: 1/4` table of one 19.2px cell in a 100px block is 19.2 x 76.8)
