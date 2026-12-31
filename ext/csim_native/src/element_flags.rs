@@ -1,8 +1,9 @@
 // The flags of an element's own steps that no attribute carries (`NodeData::element_flags`), which the bindings set
 // and read (element-flags.js names them): a `<select>`'s "has a `<selectedcontent>`" it keeps mirroring its
-// selection; a select's "connected before", and "on the stack of open elements"; a `<form>`'s "constructing entry list", "firing submission events"
-// and "locked for reset" (HTML §4.10.21.3, §4.10.21.4, §4.10.22); a `<style>`'s queued `load`; a `<script>`'s resource
-// timing entry filed; a `style` attribute a content security policy blocked. A clone starts without any but the last. (A custom element state is a state's: dom.rs `STATE_PRECUSTOMIZED`.)
+// selection; a select's "connected before", and "on the stack of open elements"; a `<form>`'s "constructing entry list",
+// "firing submission events" and "locked for reset" (HTML §4.10.21.3, §4.10.21.4, §4.10.22); a `<style>`'s queued `load`;
+// a `<script>`'s resource timing entry filed; a `style` attribute a content security policy blocked. A clone starts without
+// any but the last. (A custom element state is a state's: dom.rs `STATE_PRECUSTOMIZED`.)
 
 use crate::dom::nid_arg;
 

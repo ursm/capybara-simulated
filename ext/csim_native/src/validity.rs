@@ -582,17 +582,19 @@ impl RealmArena {
     // argument: whether the item is an option).
     pub(crate) fn find_item(&self, node: NodeId, in_optgroup: bool, found: &mut impl FnMut(NodeId, bool) -> bool) -> bool {
         let Some(n) = self.get(node) else { return false };
-        n.children.iter().any(|&c| {
-            let Some(e) = self.get(c).filter(|e| e.kind == NodeKind::Element) else { return false };
-            match if e.is_html() { &*e.local_name } else { "" } {
-                "option" => found(c, true),
-                "hr" => found(c, false),
-                "datalist" | "select" | "selectedcontent" => false,
-                "optgroup" if in_optgroup => false,
-                "optgroup" => found(c, false) || on_deep_stack(|| self.find_item(c, true, found)),
-                _ => on_deep_stack(|| self.find_item(c, in_optgroup, found)),
-            }
-        })
+        n.children.iter().any(|&c| self.find_item_from(c, in_optgroup, found))
+    }
+    // …of the list `node` is in, `node` itself among them.
+    fn find_item_from(&self, node: NodeId, in_optgroup: bool, found: &mut impl FnMut(NodeId, bool) -> bool) -> bool {
+        let Some(e) = self.get(node).filter(|e| e.kind == NodeKind::Element) else { return false };
+        match if e.is_html() { &*e.local_name } else { "" } {
+            "option" => found(node, true),
+            "hr" => found(node, false),
+            "datalist" | "select" | "selectedcontent" => false,
+            "optgroup" if in_optgroup => false,
+            "optgroup" => found(node, false) || on_deep_stack(|| self.find_item(node, true, found)),
+            _ => on_deep_stack(|| self.find_item(node, in_optgroup, found)),
+        }
     }
     // The select whose list of options `option` is in (`collect_options` the other way): its parent, or past one
     // optgroup, or past the elements a customizable select wraps them in — none across an option, a datalist, an hr,
@@ -803,11 +805,11 @@ impl RealmArena {
     // a tree change, where it is of a selected option, changed the selection, or is of a `multiple` select, by an update it
     // queues; None where no select is affected.
     pub(crate) fn ask_for_reset(&mut self, parent: NodeId, nodes: &[NodeId], asking: Asking) -> Option<crate::selected_content::Reconciled> {
-        use crate::selected_content::{contents_inserted, queue_update, Reconciled, CONTENT_NONE, CONTENT_UPDATE};
+        use crate::selected_content::{content, contents_inserted, queue_update, Reconciled, CONTENT_NONE, CONTENT_UPDATE};
         if !self.affects_selectedness(parent, nodes) {
             return None;
         }
-        let mut at = Some(parent);
+        let (mut at, mut optgroups) = (Some(parent), 0);
         let select = loop {
             let n = self.get(at?)?;
             if n.kind != NodeKind::Element {
@@ -816,16 +818,19 @@ impl RealmArena {
             match if n.is_html() { &*n.local_name } else { "" } {
                 "select" => break at?,
                 "option" | "datalist" | "hr" | "selectedcontent" => return None,
-                _ => at = n.parent,
+                name => {
+                    optgroups += usize::from(name == "optgroup");
+                    at = n.parent;
+                }
             }
         };
         let multiple = self.get(select).is_some_and(|n| n.plain_attr("multiple").is_some());
         let inserted = !matches!(asking, Asking::Removed);
-        // (…inserted into no document, it updates none; a `<selectedcontent>` among them is one it has from now all the same)
-        // (selected_content.rs `select_moved` says what a moved one asks)
+        // (…a `<selectedcontent>` among them is one it has from now, though inserted into no document it updates none)
         let shows = matches!(asking, Asking::Inserted) && contents_inserted(self, select, nodes);
+        // (…a moved `<selectedcontent>`'s own update selected_content.rs `select_moved` asks for)
         let follows = |a: &mut Self, touched: bool, optioned: bool| match asking {
-            Asking::Set => CONTENT_UPDATE,
+            Asking::Set => content(a, select, CONTENT_UPDATE),
             Asking::Moved { within: true } if !multiple => CONTENT_NONE,
             Asking::Inserted if !a.is_connected(select) => CONTENT_NONE,
             _ if touched || shows || multiple && optioned => queue_update(a, select),
@@ -871,10 +876,13 @@ impl RealmArena {
                 }
             }
         } else {
-            for &n in nodes {
-                let held = if self.get(n).is_some_and(|d| d.is_html_named("option")) { vec![n] } else { self.list_of_options(n) };
-                optioned |= !held.is_empty();
-                touched |= held.iter().any(|&o| self.is_selected(o));
+            // (…of those its list had: none in an optgroup of an optgroup, or in a `<selectedcontent>`)
+            for &n in nodes.iter().filter(|_| optgroups < 2) {
+                self.find_item_from(n, optgroups > 0, &mut |o, option| {
+                    optioned |= option;
+                    touched |= option && self.is_selected(o);
+                    touched
+                });
             }
         }
         let states = self.selectedness(select, just);

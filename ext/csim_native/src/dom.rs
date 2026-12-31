@@ -286,7 +286,7 @@ pub(crate) struct NodeData {
     // A script element's flags (HTML §4.12.1.1: "already started", parser-inserted, "force async" — script.rs `SCRIPT_*`).
     pub(crate) script_flags: u8,
     // The flags of an element's own steps that no attribute carries and the bindings set (element_flags.rs): a
-    // select's and a selectedcontent's, a form's, a style's, a custom element's.
+    // select's, a form's, a style's, a script's.
     pub(crate) element_flags: u16,
     // An HTML or SVG `<style>`'s, an HTML `<link>`'s count of the sheets it has had (sheet_owners.rs).
     pub(crate) sheet_gen: u32,

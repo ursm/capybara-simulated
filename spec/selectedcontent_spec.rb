@@ -128,4 +128,45 @@ RSpec.describe '<selectedcontent> mirroring' do
     JS
     expect(got).to eq(['made 1', 'in 1', 'out 0'])
   end
+
+  it 'keeps the copies of the others as one of a `multiple` select goes' do
+    kept = session.evaluate_async_script(<<~JS)
+      const done = arguments[0], s = document.getElementById('s'), content = s.querySelector('selectedcontent');
+      s.multiple = true;
+      content.after(document.createElement('selectedcontent'));
+      setTimeout(() => {
+        const copy = content.firstChild;
+        content.nextSibling.remove();
+        setTimeout(() => done(copy !== null && copy === content.firstChild));
+      });
+    JS
+    expect(kept).to be(true)
+  end
+
+  it 'fills one a move of its select out of an option enables' do
+    got = session.evaluate_async_script(<<~JS)
+      const done = arguments[0], outer = document.body.appendChild(document.createElement('option'));
+      outer.append(document.getElementById('s'));
+      const content = document.querySelector('selectedcontent');
+      content.textContent = '';
+      document.body.moveBefore(document.getElementById('s'), null);
+      setTimeout(() => done(content.innerHTML));
+    JS
+    expect(got).to eq('<b>Apple</b>')
+  end
+
+  # (HTML "abort a parser" leaves nothing on the stack of open elements)
+  it 'goes on showing the options of a `multiple` select whose parse was stopped' do
+    got = session.evaluate_async_script(<<~JS)
+      const done = arguments[0], frame = document.createElement('iframe');
+      frame.srcdoc = '<select multiple><button><selectedcontent></selectedcontent></button><option>a<script>window.stop()<\/script></select>';
+      document.body.append(frame);
+      setTimeout(() => {
+        const s = frame.contentDocument.querySelector('select');
+        s.append(new Option('z'));
+        setTimeout(() => done(s.querySelector('selectedcontent').children.length));
+      }, 50);
+    JS
+    expect(got).to eq(2)
+  end
 end

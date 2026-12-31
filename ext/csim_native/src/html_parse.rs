@@ -901,7 +901,7 @@ const OBSERVED: u32 = 1 << 2;
 const IN_BROWSING_CONTEXT: u32 = 1 << 3;
 // What `htmlRunBuilt` answers for a build that PAUSED (`Pause`), the rest of its batch built once the bindings have
 // acted and ask for it: a custom element it constructed went in — they connect what it inserted — a customizable
-// select's node went in or was popped — they run its selectedness and mirror it into its `<selectedcontent>` — or an
+// select's node went in or was popped — they run its selectedness and show it in its `<selectedcontent>` — or an
 // element that connects now went in (`connects_now`) — they connect what it inserted, a frame's load fired at once where
 // it navigates to about:blank — or
 // an XML document turned out not well-formed — they take out what was made of it.
