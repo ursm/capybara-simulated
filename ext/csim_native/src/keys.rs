@@ -618,9 +618,11 @@ pub(crate) const MOVE_EXTEND: u32 = 1 << 5;
 pub(crate) const MOVE_PAGE: u32 = 1 << 6;
 
 // The caret motion the key `key` makes in `id` with `modifiers` held, 0 for none — no typeable element, nor a read-only
-// text control, whose caret moves all the same (Chrome, Firefox) — a key that moves nothing, or one with a chord it makes none with: Meta with Home or End, Alt or Meta with ArrowLeft or ArrowRight
-// (Control a word's), any of Control, Alt and Meta with ArrowUp, ArrowDown, PageUp or PageDown — Chrome on Linux. (A page's
-// is a textarea's and an editing host's: Chrome moves the caret of no field, Firefox to its text's start or end.)
+// text control, whose caret moves all the same (Chrome, Firefox) — a key that moves nothing, or one with a chord it makes
+// none with: Meta with Home or End, Alt or Meta with an arrow (Control a word's, `MOVE_WORD`), any of Control, Alt and Meta
+// with PageUp or PageDown — Chrome on Linux. An arrow's is as in horizontal lines, up and down over them: those of the
+// caret's own are the move's to know (caret_moves.rs `by_lines`). (A page's is a textarea's and an editing host's: Chrome
+// moves the caret of no field, Firefox to its text's start or end.)
 pub(crate) fn motion(arena: &RealmArena, id: NodeId, key: &[u16], modifiers: u32) -> u32 {
     let plan = plan(arena, id, key, None, modifiers);
     if plan & TYPEABLE == 0 && !read_only_text(arena, id) {
@@ -628,13 +630,14 @@ pub(crate) fn motion(arena: &RealmArena, id: NodeId, key: &[u16], modifiers: u32
     }
     let is = |name: &str| is_units(key, name);
     let held = |bits: u32| modifiers & bits != 0;
+    let arrow = |kind: u32| if held(ALT | META) { 0 } else { kind | if held(CTRL) { MOVE_WORD } else { 0 } };
     let (kind, forward) = if is("Home") || is("End") {
         (if held(META) { 0 } else { MOVE_LINE_EDGE | if held(CTRL) { MOVE_WHOLE } else { 0 } }, is("End"))
     } else if is("ArrowLeft") || is("ArrowRight") {
-        (if held(ALT | META) { 0 } else { MOVE_CHAR | if held(CTRL) { MOVE_WORD } else { 0 } }, is("ArrowRight"))
+        (arrow(MOVE_CHAR), is("ArrowRight"))
     } else if is("ArrowUp") || is("ArrowDown") {
         // (…which step a number field's value)
-        (if held(CTRL | ALT | META) || plan & STEP != 0 { 0 } else { MOVE_LINE }, is("ArrowDown"))
+        (if plan & STEP != 0 { 0 } else { arrow(MOVE_LINE) }, is("ArrowDown"))
     } else if (is("PageUp") || is("PageDown")) && (plan & EDITING_HOST != 0 || arena.get(id).is_some_and(|n| n.is_html_named("textarea"))) {
         (if held(CTRL | ALT | META) { 0 } else { MOVE_LINE | MOVE_PAGE }, is("PageDown"))
     } else {

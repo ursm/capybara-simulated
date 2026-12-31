@@ -87,11 +87,28 @@ fn focus_caret_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
+// An arrow's `motion`, as in horizontal lines, by the way the arrow goes in lines of writing mode `wm`: in vertical ones up and
+// down along them, left and right over them. (Home, End and a page's go by the lines as they are.)
+fn by_lines(motion: u32, wm: u8) -> u32 {
+    let kind = motion & 3;
+    if !crate::writing_modes::is_vertical(wm) || kind == MOVE_LINE_EDGE || motion & MOVE_PAGE != 0 {
+        return motion;
+    }
+    let on = if motion & MOVE_FORWARD != 0 { 1.0 } else { -1.0 };
+    let [along, across] = crate::writing_modes::logical_vec(wm, if kind == MOVE_CHAR { [on, 0.0] } else { [0.0, on] });
+    let (kind, on) = if along != 0.0 { (MOVE_CHAR, along) } else { (MOVE_LINE, across) };
+    motion & !(3 | MOVE_FORWARD) | kind | if on > 0.0 { MOVE_FORWARD } else { 0 }
+}
+
 // The move `motion` makes of the caret of `n` — an editing host's, its document's selection `selection` (its state), where
 // `host` — or None where it moves nowhere; one that reads the lines of its text asked for its text laid out first where
 // it is not (`laid_out`).
 fn key_move(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, n: NodeId, motion: u32, host: bool, laid_out: bool) -> Option<Move> {
     let cid = realm_id(scope);
+    let (focus, range) = crate::selection::caret_points(scope, cid, args.get(3));
+    let lines = focus.filter(|_| host).map_or(n, |(node, _)| node);
+    let lines = crate::text_geometry::lines_wm(realm(scope, cid), lines);
+    let motion = by_lines(motion, lines);
     let forward = motion & MOVE_FORWARD != 0;
     let extend = if motion & MOVE_EXTEND != 0 { EDIT_EXTEND } else { 0 };
     let textarea = dom(scope).arena.get(n).is_some_and(|e| e.is_html_named("textarea"));
@@ -99,8 +116,9 @@ fn key_move(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgumen
     // the end of its value)
     let at_selection = if crate::keys::read_only_text(&dom(scope).arena, n) { EDIT_AT_SELECTION } else { 0 };
     let edit = |to: u32| Move::Edit(to | extend | at_selection);
-    let (focus, range) = crate::selection::caret_points(scope, cid, args.get(3));
     let editing_host = dom(scope).arena.editing_host(n);
+    // (…the side of a box its lines are one after another along)
+    let across = usize::from(!crate::writing_modes::is_vertical(lines));
     match motion & 3 {
         MOVE_LINE_EDGE => {
             let whole = motion & MOVE_WHOLE != 0;
@@ -210,7 +228,7 @@ fn key_move(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgumen
                 let focus = focus?;
                 let edge = crate::rendered::with_engine_in(scope, cid, |engine, arena, now| arena.caret_edge(engine, now, root, !up))?;
                 let paged = motion & MOVE_PAGE != 0;
-                let page = if paged { crate::scroll_into_view::page_box(realm(scope, cid), root).1 } else { 0.0 };
+                let page = if paged { crate::scroll_into_view::page_box(realm(scope, cid), root).1[across] } else { 0.0 };
                 let (at, x, upstream) = crate::text_geometry::line_over(scope, cid, root, focus.0, focus.1, up, page, Some(edge))?;
                 let arena = &dom(scope).arena;
                 // (…a page past the text's edge, the caret there already, the scroll of the key — a range's focus there the
@@ -231,7 +249,7 @@ fn key_move(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgumen
                 let arena = realm(scope, cid);
                 let len = arena.get(n).map_or(0, |e| arena.relevant_value_len(e));
                 // (…a page's the lines its client box holds: Firefox — Chrome some of them fewer)
-                let page = if motion & MOVE_PAGE != 0 { crate::geometry::client_box(arena, n).map_or(0.0, |b| b[3] * crate::geometry::zoom_of(arena, n)) } else { 0.0 };
+                let page = if motion & MOVE_PAGE != 0 { crate::geometry::client_box(arena, n).map_or(0.0, |b| b[2 + across] * crate::geometry::zoom_of(arena, n)) } else { 0.0 };
                 let ((node, offset), x, upstream) = crate::text_geometry::line_over(scope, cid, n, n, focus, up, page, Some((n, if up { 0 } else { len })))?;
                 return (node == n).then_some(Move::Value(anchor, offset, x, upstream, REVEAL));
             }

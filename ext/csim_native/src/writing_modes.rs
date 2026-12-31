@@ -96,6 +96,15 @@ pub(crate) fn physical_rect(wm: u8, [x, y, w, h]: [f64; 4], [lw, lh]: [f64; 2]) 
         _ => [x, y, w, h],
     }
 }
+// …and a physical rectangle in the frame of a box of writing mode `wm` that has the physical origin.
+pub(crate) fn logical_rect(wm: u8, [x, y, w, h]: [f64; 4]) -> [f64; 4] {
+    match wm {
+        WM_VERTICAL_RL | WM_SIDEWAYS_RL => [y, -(x + w), h, w],
+        WM_VERTICAL_LR => [y, x, h, w],
+        WM_SIDEWAYS_LR => [-(y + h), x, h, w],
+        _ => [x, y, w, h],
+    }
+}
 // …a displacement in it (a relative shift), the physical one.
 pub(crate) fn physical_vec(wm: u8, [dx, dy]: [f64; 2]) -> [f64; 2] {
     match wm {
@@ -104,6 +113,11 @@ pub(crate) fn physical_vec(wm: u8, [dx, dy]: [f64; 2]) -> [f64; 2] {
         WM_SIDEWAYS_LR => [dy, -dx],
         _ => [dx, dy],
     }
+}
+// …and a physical displacement, the one in it.
+pub(crate) fn logical_vec(wm: u8, [dx, dy]: [f64; 2]) -> [f64; 2] {
+    let [x, y, ..] = logical_rect(wm, [dx, dy, 0.0, 0.0]);
+    [x, y]
 }
 // …its four sides `[top, right, bottom, left]` (block-start, line-right, block-end, line-left), the physical ones.
 pub(crate) fn physical_sides<T: Copy>(wm: u8, [t, r, b, l]: [T; 4]) -> [T; 4] {
