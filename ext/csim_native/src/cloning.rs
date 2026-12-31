@@ -43,7 +43,7 @@ fn clone_tree_op<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionCallbac
         crate::documents::copy(scope, node, src, object, copy);
         let children = crate::dom::dom(scope).arena.get(src).filter(|_| deep).map_or_else(Vec::new, |n| n.children.to_vec());
         for c in children {
-            if clone_into(scope, cid, maker, c, Some(copy), true, Some(object), &mut held, &mut steps).is_none() {
+            if clone_into(scope, cid, maker, c, Some(copy), Depth::Whole, Some(object), &mut held, &mut steps).is_none() {
                 return;
             }
         }
@@ -53,7 +53,7 @@ fn clone_tree_op<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionCallbac
             return;
         }
         let doc = crate::editing::document_of(scope, src);
-        let Some(copy) = clone_into(scope, cid, maker, src, None, deep, doc, &mut held, &mut steps) else { return };
+        let Some(copy) = clone_into(scope, cid, maker, src, None, if deep { Depth::Whole } else { Depth::Alone }, doc, &mut held, &mut steps) else { return };
         copy
     };
     let mut out = vec![crate::dom::node_value(scope, Some(copy))];
@@ -110,11 +110,11 @@ pub(crate) fn clonable(arena: &RealmArena, src: NodeId) -> bool {
 
 // What a clone has left to do, the last first: a list of its own, as a tree nests deeper than the stack goes.
 enum Work<'s> {
-    // `src` copied into `parent`, deep…
-    Node { src: NodeId, parent: NodeId, doc: Option<v8::Local<'s, v8::Object>> },
-    // …after its children, a shadow host's clonable shadow root onto its copy, and that tree with it, deep, whatever
-    // `deep` says: the root the bindings attach as the source's was, whose state is theirs…
-    Shadow { src: NodeId, copy: NodeId, doc: Option<v8::Local<'s, v8::Object>> },
+    // `src` copied into `parent`, with what it holds…
+    Node { src: NodeId, parent: NodeId, depth: Depth, doc: Option<v8::Local<'s, v8::Object>> },
+    // …after its children, a shadow host's clonable shadow root onto its copy, and that tree with it, of a node
+    // copied alone too: the root the bindings attach as the source's was, whose state is theirs…
+    Shadow { src: NodeId, copy: NodeId, depth: Depth, doc: Option<v8::Local<'s, v8::Object>> },
     // …the root's slots then assigned the copy's children, their `slotchange` signaled…
     Slots(NodeId),
     // …and a template's contents, deep: a fragment of their own, in the source contents' node document — the inert one
@@ -123,14 +123,23 @@ enum Work<'s> {
     // …the copy's once it holds them.
     Filled { copy: NodeId, fragment: NodeId },
 }
+// How much of a node `clone_into` copies: it alone, all it holds, or that but the descendants — in its shadow trees too —
+// which are excluded, with what they hold (DOM "clone a node", its excludeDescendant).
+#[derive(Clone, Copy)]
+pub(crate) enum Depth {
+    Alone,
+    Whole,
+    But(fn(&NodeData) -> bool),
+}
 // The children of `src` to copy into `parent`, the first next.
-fn push_children<'s>(scope: &mut v8::PinScope<'s, '_>, work: &mut Vec<Work<'s>>, src: NodeId, parent: NodeId, doc: Option<v8::Local<'s, v8::Object>>) {
-    if let Some(n) = crate::dom::dom(scope).arena.get(src) {
-        work.extend(n.children.iter().rev().map(|&c| Work::Node { src: c, parent, doc }));
-    }
+fn push_children<'s>(scope: &mut v8::PinScope<'s, '_>, work: &mut Vec<Work<'s>>, src: NodeId, parent: NodeId, depth: Depth, doc: Option<v8::Local<'s, v8::Object>>) {
+    let arena = &crate::dom::dom(scope).arena;
+    let Some(n) = arena.get(src) else { return };
+    let copied = |c: &NodeId| !matches!(depth, Depth::But(excluded) if arena.get(*c).is_some_and(excluded));
+    work.extend(n.children.iter().rev().copied().filter(copied).map(|c| Work::Node { src: c, parent, depth, doc }));
 }
 
-// A copy of `src`, appended to `parent` (none: the clone's root), made by realm `maker`'s code, and — `deep` — its
+// A copy of `src`, appended to `parent` (none: the clone's root), made by realm `maker`'s code, and — by its `depth` — its
 // children's after it: each held (`held`) until its object is made or a tree holds it, and the elements whose steps are
 // the bindings' too noted with their sources (`steps`), in tree order. None where a hook of the bindings threw
 // (`clone_shadow_root`).
@@ -141,25 +150,25 @@ pub(crate) fn clone_into<'s>(
     maker: i32,
     src: NodeId,
     parent: Option<NodeId>,
-    deep: bool,
+    depth: Depth,
     doc: Option<v8::Local<'s, v8::Object>>,
     held: &mut Vec<v8::cppgc::Persistent<crate::node_handle::NodeHandle>>,
     steps: &mut BindingsSteps,
 ) -> Option<NodeId> {
     let root = copy_node(scope, cid, maker, src, parent, doc, held, steps)?;
     let mut work = Vec::new();
-    push_rest(scope, &mut work, src, root, deep, doc);
+    push_rest(scope, &mut work, src, root, depth, doc);
     while let Some(next) = work.pop() {
         match next {
-            Work::Node { src, parent, doc } => {
+            Work::Node { src, parent, depth, doc } => {
                 let copy = copy_node(scope, cid, maker, src, Some(parent), doc, held, steps)?;
-                push_rest(scope, &mut work, src, copy, true, doc);
+                push_rest(scope, &mut work, src, copy, depth, doc);
             }
-            Work::Shadow { src, copy, doc } => {
+            Work::Shadow { src, copy, depth, doc } => {
                 let shadow = crate::dom::dom(scope).arena.get(src).and_then(|n| n.shadow_root);
                 if let (Some(shadow), Some(root)) = (shadow, clone_shadow_root(scope, cid, src, copy)?) {
                     work.push(Work::Slots(root));
-                    push_children(scope, &mut work, shadow, root, doc);
+                    push_children(scope, &mut work, shadow, root, depth, doc);
                 }
             }
             Work::Slots(root) => {
@@ -177,7 +186,7 @@ pub(crate) fn clone_into<'s>(
                 }
                 held.push(handle);
                 work.push(Work::Filled { copy, fragment });
-                push_children(scope, &mut work, contents, fragment, doc);
+                push_children(scope, &mut work, contents, fragment, Depth::Whole, doc);
             }
             Work::Filled { copy, fragment } => crate::dom::realm(scope, cid).set_template_content(copy, Some(fragment)),
         }
@@ -185,16 +194,17 @@ pub(crate) fn clone_into<'s>(
     Some(root)
 }
 // What is left of `src` once `copy` is made of it.
-fn push_rest<'s>(scope: &mut v8::PinScope<'s, '_>, work: &mut Vec<Work<'s>>, src: NodeId, copy: NodeId, deep: bool, doc: Option<v8::Local<'s, v8::Object>>) {
+fn push_rest<'s>(scope: &mut v8::PinScope<'s, '_>, work: &mut Vec<Work<'s>>, src: NodeId, copy: NodeId, depth: Depth, doc: Option<v8::Local<'s, v8::Object>>) {
     let Some(n) = crate::dom::dom(scope).arena.get(src) else { return };
+    let deep = !matches!(depth, Depth::Alone);
     if deep && n.template_content.is_some() {
         work.push(Work::Contents { src, copy });
     }
     if n.shadow_root.is_some() {
-        work.push(Work::Shadow { src, copy, doc });
+        work.push(Work::Shadow { src, copy, depth: if deep { depth } else { Depth::Whole }, doc });
     }
     if deep {
-        push_children(scope, work, src, copy, doc);
+        push_children(scope, work, src, copy, depth, doc);
     }
 }
 

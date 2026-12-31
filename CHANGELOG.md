@@ -202,6 +202,8 @@
 - Enter in a text field submits a form with a date or a time field beside it, as in Chrome and Firefox.
 - A `<select>` with nothing selected shows its first option as that is no longer `disabled`, or as the list box becomes a drop-down.
 - Setting an option's `selected` to what it is does nothing: `false` selected the first option of a `<select>` with none selected.
+- The `<selectedcontent>` of a `multiple` `<select>` has a copy of every option, those not selected hidden, and any other's is
+  copied without the scripts and frames of its option. An `<option>` a page writes in one is no option of the select.
 - Setting the selection to what it is fires no `selectionchange`.
 - The coalesced events of a `pointermove` have the target the listener sees, none of a shadow tree's inside.
 - Text put on the clipboard as a `Blob` is read as UTF-8, its byte order mark left out.
@@ -306,6 +308,7 @@
 
 ### Network
 
+- `<link rel=preload>` of `as=json` and `as=text` is fetched, and has its `load`.
 - **A wait is as long as it was given while a WebSocket, an `EventSource` or a long poll is open**, a worker's too: `has_css?`,
   `find` and the rest gave up after 0.1 to 3 s where the page was silent meanwhile, and a broadcast that came later was missed.
   One that is to fail takes its whole time on such a page, as in a browser; a page with nothing open still answers at once. So

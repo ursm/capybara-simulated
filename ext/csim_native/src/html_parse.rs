@@ -1431,7 +1431,7 @@ fn select_node(arena: &crate::dom::RealmArena, node: crate::dom::NodeId, popped:
     };
     match arena.get(node) {
         Some(n) if n.is_html_named("selectedcontent") => !popped && arena.html_ancestor(node, "select", false).is_some(),
-        Some(n) if n.is_html_named("option") => customizable(arena.html_ancestor(node, "select", false)),
+        Some(n) if n.is_html_named("option") => customizable(arena.option_select(node)),
         Some(n) if n.is_html_named("select") => popped && customizable(Some(node)),
         _ => false,
     }

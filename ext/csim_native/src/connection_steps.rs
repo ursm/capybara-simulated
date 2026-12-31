@@ -92,12 +92,17 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register_fast(scope, ns, "connectionSteps", connection_steps_op, CONNECTION_STEPS_FAST, context_id);
 }
 
-// __dom.connectionStepElements(rootNid) -> the elements of its subtree with a connection step
-// (`connection_step_elements`), as `nodes_value` answers.
+// __dom.connectionStepElements(rootNid, connecting) -> the elements of its subtree with a connection step
+// (`connection_step_elements`), as `nodes_value` answers — `connecting` where the steps are about to run, the selects among
+// them queueing an update of the `<selectedcontent>` they have (selected_content.rs `contents_connecting`).
 fn connection_step_elements(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(root) = nid_arg(scope, &args, 0) else { return };
     let cid = realm_id(scope);
-    let ids = crate::dom::realm(scope, cid).connection_step_elements(root);
+    let arena = crate::dom::realm(scope, cid);
+    let ids = arena.connection_step_elements(root);
+    if args.get(1).is_true() {
+        crate::selected_content::contents_connecting(arena, &ids);
+    }
     rv.set(crate::dom::nodes_value(scope, cid, &ids));
 }
 

@@ -1347,6 +1347,8 @@ pub(crate) struct RealmArena {
     // The selects whose `<selectedcontent>` waits for an update at the agent's next microtask, whichever realm's they are
     // (selected_content.rs).
     pub(crate) pending_selected_content: Vec<NodeId>,
+    // The options a `multiple` select's `<selectedcontent>` has copies of, by the copy (HTML "source option").
+    pub(crate) option_sources: rustc_hash::FxHashMap<NodeId, NodeId>,
     // The documents and text controls with a `selectionchange` scheduled and not yet fired — each one's "has scheduled
     // selectionchange event" — by the realm whose event loop has the task that fires it (selection.rs
     // `scheduleSelectionChange`): one whose realm went, and the task with it, is scheduled afresh in another.
@@ -2130,6 +2132,7 @@ impl RealmArena {
         self.referrer_policies.retain(|doc, _| live(slots, doc));
         self.request_policies.retain(|id, _| live(slots, id));
         self.link_timings.retain(|id, _| live(slots, id));
+        self.option_sources.retain(|copy, source| live(slots, copy) && live(slots, source));
         self.popovers.retain(|id| live(slots, id));
         self.open_dialogs.retain(|doc, list| {
             list.retain(|d| live(slots, d));
@@ -2444,6 +2447,10 @@ impl RealmArena {
         // (…and a select whose `<selectedcontent>` waited for the agent's microtask)
         if !self.pending_selected_content.is_empty() {
             self.pending_selected_content.retain(|&n| n != id);
+        }
+        // (…and a copy of an option, or an option it is of)
+        if !self.option_sources.is_empty() {
+            self.option_sources.retain(|&copy, &mut source| copy != id && source != id);
         }
         // (…and a `selectionchange` scheduled at it, whose task went with its realm)
         if !self.selection_change_scheduled.is_empty() {

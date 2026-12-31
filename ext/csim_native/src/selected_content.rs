@@ -1,23 +1,21 @@
-// A `<select>`'s `<selectedcontent>` elements (HTML "update a select's selectedcontent"): each a snapshot of the select's
-// selected option's content — every selected option's, each in a `<div>`, for a multiple select — its children replaced
-// by clones of it, in one change. A snapshot: it follows the option's content only when the selection settles or the
-// `<selectedcontent>` (re)connects; an update that would leave one as it is leaves it alone (no record), unless
-// `force`d — a re-insertion, which re-clones (selectedcontent-mutations).
+// A `<select>`'s `<selectedcontent>` elements (HTML §4.10.17): each a copy of the content of the select's selected option,
+// or of a `multiple` select's options, each cloned as an option whose selectedness follows its own ("source option") —
+// but the scripts, frames and plugins in them. A snapshot: it follows no later change of the option's content.
 //
-// When it follows is decided here, with the selectedness setting algorithm's runs that settle the selection — each answered
-// as a `Reconciled` the bindings take (custom-elements.js `selectReconciled`): the options whose selectedness changed,
-// which they tell, and how the select's `<selectedcontent>` follows — now, as a connection or a parse settles it (its
-// post-connection steps run in tree order, so a script after it sees it); or at the agent's next microtask, as a change of
-// a connected tree does (an option's removal, an atomic move, a value set: selectedcontent-insertion-removal,
-// selectedcontent-movebefore) — the update itself the bindings', whose cloning steps it runs.
+// When it follows is HTML's: at once where the selection is set, by a script, the user or an attribute, or where the
+// parser is done with the selected option ("update a select's descendant selectedcontent elements"); and where an option or
+// a `<selectedcontent>` is inserted, removed or moved, once, by the first of an inserted one's post-connection steps or at
+// the microtask that queues ("queue an update…": `pending_selected_content`). Each is answered as a `Reconciled` the
+// bindings take (custom-elements.js `selectReconciled`): the options whose selectedness changed, which they tell, and the
+// update to make, the bindings' as it runs their cloning steps.
 
 use crate::cloning::BindingsSteps;
-use crate::dom::{nid_arg, realm, realm_id, NodeId, RealmArena};
-use crate::element_flags::{EVER_CONNECTED, SELECT_HAS_SELECTED_CONTENT};
+use crate::dom::{nid_arg, realm, realm_id, NodeData, NodeId, NodeKind, RealmArena, STATE_SELECTED, STATE_SELECTED_INIT};
+use crate::element_flags::{EVER_CONNECTED, SELECT_BEING_PARSED, SELECT_HAS_SELECTED_CONTENT};
+use crate::validity::Asking;
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     crate::dom::register(scope, ns, "updateSelectedContent", update_selected_content);
-    crate::dom::register(scope, ns, "takeSelectedContentUpdates", take_selected_content_updates);
     crate::dom::register(scope, ns, "selectRun", select_run);
     crate::dom::register(scope, ns, "selectChanged", select_changed);
     crate::dom::register(scope, ns, "selectFinalize", select_finalize);
@@ -27,12 +25,15 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "selectMoved", select_moved);
 }
 
-// How a select's `<selectedcontent>` follows a reconcile: not at all (it has none), now, now re-cloned (a re-insertion),
-// or at the next microtask — `QUEUED` the first of the agent's queued since it last ran, which the bindings queue.
+// How a select's `<selectedcontent>` elements follow a reconcile: not at all; now ("update a select's descendant
+// selectedcontent elements"), of a `multiple` select its copies' selectedness alone; now, its options cloned anew ("clone a
+// select's options into its descendant selectedcontent elements"), of one that is not `multiple` the same update; now, where
+// one is pending ("perform a select's pending selectedcontent update"); or that at a microtask the bindings queue.
 pub(crate) const CONTENT_NONE: u32 = 0;
-pub(crate) const CONTENT_NOW: u32 = 1;
-pub(crate) const CONTENT_FORCE: u32 = 2;
-pub(crate) const CONTENT_QUEUED: u32 = 3;
+pub(crate) const CONTENT_UPDATE: u32 = 1;
+pub(crate) const CONTENT_CLONE: u32 = 2;
+pub(crate) const CONTENT_PERFORM: u32 = 3;
+pub(crate) const CONTENT_QUEUED: u32 = 4;
 
 // A select's reconcile: the options whose selectedness it changed, and how its `<selectedcontent>` follows.
 pub(crate) struct Reconciled {
@@ -44,53 +45,111 @@ pub(crate) struct Reconciled {
 fn has_flag(arena: &RealmArena, id: NodeId, flag: u16) -> bool {
     arena.get(id).is_some_and(|n| n.element_flags & flag != 0)
 }
-fn set_flag(arena: &mut RealmArena, id: NodeId, flag: u16) {
+fn set_flag(arena: &mut RealmArena, id: NodeId, flag: u16, on: bool) {
     if let Some(n) = arena.get_mut_quietly(id) {
-        n.element_flags |= flag;
+        n.element_flags = if on { n.element_flags | flag } else { n.element_flags & !flag };
     }
 }
 
-// How `select`'s `<selectedcontent>` follows a change of its selection: now, or (`defer`) at the next microtask — queued
-// once however often asked meanwhile — where it has one it keeps mirroring its selection (`SELECT_HAS_SELECTED_CONTENT`:
-// an ordinary select pays nothing).
-pub(crate) fn content_follows(arena: &mut RealmArena, select: NodeId, defer: bool) -> u32 {
-    if !has_flag(arena, select, SELECT_HAS_SELECTED_CONTENT) {
+// `update` where `select` has a `<selectedcontent>` (`SELECT_HAS_SELECTED_CONTENT`: an ordinary select pays nothing).
+fn content(arena: &RealmArena, select: NodeId, update: u32) -> u32 {
+    if has_flag(arena, select, SELECT_HAS_SELECTED_CONTENT) { update } else { CONTENT_NONE }
+}
+fn is_multiple(arena: &RealmArena, select: NodeId) -> bool {
+    arena.get(select).is_some_and(|n| n.plain_attr("multiple").is_some())
+}
+// HTML "queue an update of a select's descendant selectedcontent elements": the microtask the bindings', where none is
+// queued. A `multiple` select the parser is not done with has its options cloned once it is.
+pub(crate) fn queue_update(arena: &mut RealmArena, select: NodeId) -> u32 {
+    if arena.pending_selected_content.contains(&select) || (has_flag(arena, select, SELECT_BEING_PARSED) && is_multiple(arena, select)) {
         return CONTENT_NONE;
     }
-    if !defer {
-        return CONTENT_NOW;
+    let queued = content(arena, select, CONTENT_QUEUED);
+    if queued != CONTENT_NONE {
+        arena.pending_selected_content.push(select);
     }
-    let first = arena.pending_selected_content.is_empty();
-    if arena.pending_selected_content.contains(&select) {
-        return CONTENT_NONE;
+    queued
+}
+// …and whether an option's post-connection steps perform the one pending: not of a `multiple` select, whose options are
+// cloned once however many are inserted.
+pub(crate) fn option_performs(arena: &RealmArena, select: NodeId) -> bool {
+    arena.pending_selected_content.contains(&select) && !is_multiple(arena, select)
+}
+
+// The select a `<selectedcontent>` shows the selection of (HTML "recalculate a selectedcontent element's disabledness"):
+// its nearest — none for a disabled one, in an option, another `<selectedcontent>` or a second select. `moved` a node and
+// the parent it had, which it is looked for from instead.
+fn content_select(arena: &RealmArena, content: NodeId, moved: Option<(NodeId, NodeId)>) -> Option<NodeId> {
+    let parent = |id: NodeId| match moved {
+        Some((node, old)) if node == id => Some(old),
+        _ => arena.parent_of(id),
+    };
+    let mut select = None;
+    let mut at = parent(content);
+    while let Some(n) = at.and_then(|id| arena.get(id)).filter(|n| n.kind == NodeKind::Element) {
+        match if n.is_html() { &*n.local_name } else { "" } {
+            "select" if select.is_none() => select = at,
+            "select" | "option" | "selectedcontent" => return None,
+            _ => {}
+        }
+        at = at.and_then(parent);
     }
-    arena.pending_selected_content.push(select);
-    if first { CONTENT_QUEUED } else { CONTENT_NONE }
+    select
+}
+// Notes that `select` has a `<selectedcontent>` where one of `nodes`, inserted into it, is or holds one.
+pub(crate) fn contents_inserted(arena: &mut RealmArena, select: NodeId, nodes: &[NodeId]) -> bool {
+    let found = nodes.iter().any(|&n| {
+        !arena.get(n).is_some_and(|d| d.is_html_named("option"))
+            && arena.find_in_tree(n, |id, d| d.is_html_named("selectedcontent") && content_select(arena, id, None) == Some(select)).is_some()
+    });
+    if found {
+        set_flag(arena, select, SELECT_HAS_SELECTED_CONTENT, true);
+    }
+    found
+}
+// …and the `<selectedcontent>` elements of a subtree about to be connected (`elements` its elements with a connection
+// step, connection_steps.rs) whose selects are in it too, an update of each queued: performed by the first of the steps, in
+// this walk, that finds it pending.
+pub(crate) fn contents_connecting(arena: &mut RealmArena, elements: &[NodeId]) {
+    for &id in elements {
+        if !arena.get(id).is_some_and(|n| n.is_html_named("selectedcontent")) {
+            continue;
+        }
+        if let Some(select) = content_select(arena, id, None).filter(|s| elements.contains(s)) {
+            set_flag(arena, select, SELECT_HAS_SELECTED_CONTENT, true);
+            queue_update(arena, select);
+        }
+    }
 }
 
 // HTML's selectedness setting algorithm run for `select`, `just` the option just selected (validity.rs `selectedness`,
 // which a multiple select's run changes nothing of: it has no implicit default nor single selection to keep), and its
-// `<selectedcontent>` following.
-pub(crate) fn run(arena: &mut RealmArena, select: NodeId, just: Option<NodeId>, defer: bool) -> Option<Reconciled> {
+// `<selectedcontent>` following where that changed something, or something `had_changed` before.
+fn run(arena: &mut RealmArena, select: NodeId, just: Option<NodeId>, had_changed: bool) -> Option<Reconciled> {
     if !arena.get(select)?.is_html_named("select") {
         return None;
     }
     let states = arena.selectedness(select, just);
     let changed = arena.apply_option_states(states);
-    Some(Reconciled { select, changed, content: content_follows(arena, select, defer) })
+    let content = if had_changed || !changed.is_empty() { content(arena, select, CONTENT_UPDATE) } else { CONTENT_NONE };
+    Some(Reconciled { select, changed, content })
 }
 
-// A select whose options were built outside the insertion steps and the connect walk — `select.innerHTML = …`,
-// `replaceChildren`, a clone, a `<select multiple>` the parser closed — every option initialised from its `selected`
-// attribute (a multiple select's too, which the algorithm leaves be) and the algorithm run; a `<selectedcontent>` so built
-// (on a detached select, with no connect walk) one it keeps mirroring its selection into from now.
-pub(crate) fn finalize(arena: &mut RealmArena, select: NodeId) -> Option<Reconciled> {
+// A select whose options were built outside the insertion steps and the connect walk, every option initialised from its
+// `selected` attribute (a multiple select's too, which the algorithm leaves be) and the algorithm run: one whose children
+// were replaced wholesale (`select.innerHTML = …`, `replaceChildren`: `INSERTED`), whose `<selectedcontent>` follows as an
+// insertion's does; one a fragment's parser built and closed (`PARSED`), which shows its options at once; or a clone
+// (`CLONED`), whose `<selectedcontent>` has a clone of what its source's had.
+pub(crate) const FINALIZE_INSERTED: u32 = 0;
+pub(crate) const FINALIZE_PARSED: u32 = 1;
+pub(crate) const FINALIZE_CLONED: u32 = 2;
+fn finalize(arena: &mut RealmArena, select: NodeId, how: u32) -> Option<Reconciled> {
     if !arena.get(select)?.is_html_named("select") {
         return None;
     }
     let mut changed = arena.initialise_options(select);
     if !has_flag(arena, select, SELECT_HAS_SELECTED_CONTENT) && !selected_contents(arena, select).is_empty() {
-        set_flag(arena, select, SELECT_HAS_SELECTED_CONTENT);
+        set_flag(arena, select, SELECT_HAS_SELECTED_CONTENT, true);
     }
     let mut reconciled = run(arena, select, None, false)?;
     for o in reconciled.changed.drain(..) {
@@ -99,6 +158,12 @@ pub(crate) fn finalize(arena: &mut RealmArena, select: NodeId) -> Option<Reconci
         }
     }
     reconciled.changed = changed;
+    reconciled.content = match how {
+        FINALIZE_PARSED if is_multiple(arena, select) || arena.first_selected_option(select).is_some() => content(arena, select, CONTENT_CLONE),
+        FINALIZE_PARSED | FINALIZE_CLONED => CONTENT_NONE,
+        _ if arena.is_connected(select) => queue_update(arena, select),
+        _ => CONTENT_NONE,
+    };
     Some(reconciled)
 }
 
@@ -126,167 +191,152 @@ fn answer(scope: &mut v8::PinScope<'_, '_>, cid: i32, reconciled: &[Reconciled],
     rv.set(v8::Array::new_with_elements(scope, &out).into());
 }
 
-// __dom.takeSelectedContentUpdates() -> the selects queued (`content_follows`), in the order queued — none any more.
-fn take_selected_content_updates(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope);
-    let pending = std::mem::take(&mut realm(scope, cid).pending_selected_content);
-    rv.set(crate::dom::nodes_value(scope, cid, &pending));
-}
-
-// __dom.selectRun(select, just, defer) -> `[select, changed, content]` (`run`) — `just` the option just selected, or
-// none — or an empty list for an element that is no select.
+// __dom.selectRun(select) -> `[select, changed, content]` (`run`) of a select whose selection a form's reset set, or an empty list for an element that is no select.
 fn select_run(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
-    let select = nid_arg(scope, &args, 0);
-    let just = nid_arg(scope, &args, 1);
-    let defer = args.get(2).is_true();
-    let reconciled = select.and_then(|s| run(realm(scope, cid), s, just, defer));
+    let reconciled = nid_arg(scope, &args, 0).and_then(|s| run(realm(scope, cid), s, None, true));
     answer(scope, cid, reconciled.as_slice(), &mut rv);
 }
 
-// __dom.selectChanged(element) -> the same (`run`) of the select an attribute of `element` — the select itself, or an option
-// or an optgroup in it — bears on, its display size or an option's disabledness another now: a drop-down box with no option
-// selected has its first one not disabled, and one no longer `multiple` keeps the first of those selected. An empty list for
-// an element in no select.
+// __dom.selectChanged(element, multiple) -> the same (`run`) of the select an attribute of `element` — the select itself,
+// or an option or an optgroup in it — bears on, its display size or an option's disabledness another now: a drop-down box
+// with no option selected has its first one not disabled, and one no longer `multiple` (`multiple`: that attribute it is)
+// keeps the first of those selected — its options cloned as it becomes it. An empty list for an element in no select.
 fn select_changed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
     let element = nid_arg(scope, &args, 0);
+    let multiple = args.get(1).is_true();
     let arena = realm(scope, cid);
     let select = element.and_then(|e| arena.element_ancestor(e, &web_atoms::ns!(html), "select", true));
     let reconciled = select.and_then(|s| {
         let first = arena.first_selected_option(s);
-        run(arena, s, first, false)
+        let mut reconciled = run(arena, s, first, multiple)?;
+        if multiple && is_multiple(arena, s) {
+            reconciled.content = content(arena, s, CONTENT_CLONE);
+        }
+        Some(reconciled)
     });
     answer(scope, cid, reconciled.as_slice(), &mut rv);
 }
 
-// __dom.selectFinalize(select) -> `[select, changed, content]` (`finalize`), or an empty list.
+// __dom.selectFinalize(select, how) -> `[select, changed, content]` (`finalize`, `FINALIZE_*`), or an empty list.
 fn select_finalize(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
-    let reconciled = nid_arg(scope, &args, 0).and_then(|s| finalize(realm(scope, cid), s));
+    let how = args.get(1).uint32_value(scope).unwrap_or(FINALIZE_INSERTED);
+    let reconciled = nid_arg(scope, &args, 0).and_then(|s| finalize(realm(scope, cid), s, how));
     answer(scope, cid, reconciled.as_slice(), &mut rv);
 }
 
-// __dom.selectConnected(select, perOption) -> `[select, changed, content]`: a select a connect batch (re)connected
-// options of, once every option is initialised — the algorithm run (the single select's implicit default materialised,
-// its authored `selected` options deduped), but where its `<selectedcontent>` reconciled it as each option connected
-// (`perOption`: validity.rs `OPTION_PER_OPTION`) — and its `<selectedcontent>` following: re-cloned where the select
-// was connected before (moved, re-inserted: a tree mutation, which replaces its children with fresh clones even where
-// they would serialize the same — selectedcontent-mutations test8), now where it is first. A select connected from
-// here on.
+// __dom.selectConnected(select) -> `[select, changed, content]`: a select a connect batch (re)connected options of, once
+// every option is initialised — the algorithm run: the single select's implicit default materialised, its authored
+// `selected` options deduped. A select connected from here on.
 fn select_connected(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
     let Some(select) = nid_arg(scope, &args, 0) else { return rv.set(v8::Array::new(scope, 0).into()) };
-    let per_option = args.get(1).is_true();
     let arena = realm(scope, cid);
-    let again = has_flag(arena, select, EVER_CONNECTED);
-    let reconciled = if per_option {
-        Some(Reconciled { select, changed: Vec::new(), content: CONTENT_NONE })
-    } else {
-        run(arena, select, None, false)
-    };
-    let reconciled = reconciled.map(|mut r| {
-        if again && has_flag(arena, select, SELECT_HAS_SELECTED_CONTENT) {
-            r.content = CONTENT_FORCE;
-        }
-        r
-    });
-    set_flag(arena, select, EVER_CONNECTED);
+    let reconciled = run(arena, select, None, false);
+    set_flag(arena, select, EVER_CONNECTED, true);
     answer(scope, cid, reconciled.as_slice(), &mut rv);
 }
 
-// __dom.selectedContentConnected(selectedcontent) -> `[select, [], content]`: a `<selectedcontent>` connected (parsed,
-// appended, re-inserted) — its select one that keeps mirroring its selection from now, into it now, its post-connection
-// step: a first connection fills it (an update that changes nothing where the parse mirrored it already), a
-// re-connection re-clones (a tree mutation, which records). An empty list for one in no select.
+// __dom.selectedContentConnected(selectedcontent) -> `[select, [], CONTENT_PERFORM]`: a `<selectedcontent>`'s
+// post-connection steps, which perform its select's pending update. An empty list for one that has none.
 fn selected_content_connected(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
-    let sc = nid_arg(scope, &args, 0);
+    let content = nid_arg(scope, &args, 0);
     let arena = realm(scope, cid);
-    let reconciled = sc.and_then(|sc| {
-        let select = arena.html_ancestor(sc, "select", false)?;
-        set_flag(arena, select, SELECT_HAS_SELECTED_CONTENT);
-        let again = has_flag(arena, sc, EVER_CONNECTED);
-        set_flag(arena, sc, EVER_CONNECTED);
-        Some(Reconciled { select, changed: Vec::new(), content: if again { CONTENT_FORCE } else { CONTENT_NOW } })
-    });
+    let select = content.and_then(|c| content_select(arena, c, None)).filter(|s| arena.pending_selected_content.contains(s));
+    let reconciled = select.map(|select| Reconciled { select, changed: Vec::new(), content: CONTENT_PERFORM });
     answer(scope, cid, reconciled.as_slice(), &mut rv);
 }
 
 // __dom.selectNodeParsed(node, popped) -> `[select, changed, content]`, or an empty list: a node of a customizable select
 // the parser paused at (html_parse.rs `select_node`), its childList record queued already — inserted, or (`popped`) its
-// end tag. A `<selectedcontent>` inserted makes its select one that keeps mirroring its selection from then on — eagerly,
-// as the connect walk only reaches it at the next drain — and it or an option inserted re-runs the algorithm: a
-// just-inserted selected option supersedes the previous selection, clearing the selectedcontent (the option's content
-// fills in at its end tag), and a selectedcontent after its options mirrors the selected one
-// (option-before-selectedcontent) — but one before any option keeps its authored content until the selected option is
-// parsed. An option closed — its content complete — is mirrored, where it is the selected one. A `<select multiple>`,
-// with no implicit selection to track, reconciles ONCE as it closes, replacing the authored content
-// (selectedcontent-mutations test6). All idempotent: the connect walk's later runs change nothing.
+// end tag: its insertion and post-connection steps, or its children parsed steps, before the parser goes on. An option
+// inserted runs the algorithm, and where that changed the selection, or it is selected itself, the `<selectedcontent>` is
+// updated — with nothing yet: its content is, once the parser is done with it. A `<selectedcontent>` inserted has every
+// one of its select updated, those before it that have content of their own too. Those of a `multiple` select, whose
+// options change nothing meanwhile, once the parser is done with the select.
 fn select_node_parsed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
     let popped = args.get(1).is_true();
     let node = nid_arg(scope, &args, 0);
     let arena = realm(scope, cid);
     let reconciled = node.and_then(|node| {
-        let select = arena.html_ancestor(node, "select", true)?;
         let named = |a: &RealmArena, name: &str| a.get(node).is_some_and(|n| n.is_html_named(name));
-        if named(arena, "selectedcontent") {
-            set_flag(arena, select, SELECT_HAS_SELECTED_CONTENT);
+        if popped && named(arena, "select") {
+            set_flag(arena, node, SELECT_BEING_PARSED, false);
+            return if is_multiple(arena, node) { finalize(arena, node, FINALIZE_PARSED) } else { None };
         }
-        let multiple = arena.get(select)?.plain_attr("multiple").is_some();
-        if !popped {
-            let options = named(arena, "option") || arena.find_in_tree(select, |_, d| d.is_html_named("option")).is_some();
-            (!multiple && options).then(|| run(arena, select, None, false)).flatten()
-        } else if named(arena, "option") {
-            (!multiple).then(|| Reconciled { select, changed: Vec::new(), content: content_follows(arena, select, false) })
-        } else if multiple {
-            finalize(arena, node)
-        } else {
-            None
+        let option = named(arena, "option");
+        let select = if option { arena.option_select(node) } else { content_select(arena, node, None) }?;
+        if !option {
+            set_flag(arena, select, SELECT_HAS_SELECTED_CONTENT, true);
         }
+        set_flag(arena, select, SELECT_BEING_PARSED, true);
+        if is_multiple(arena, select) {
+            return None;
+        }
+        if popped {
+            return arena.is_selected(node).then(|| Reconciled { select, changed: Vec::new(), content: content(arena, select, CONTENT_UPDATE) });
+        }
+        let initialised = if option { arena.initialise_options(node) } else { Vec::new() };
+        let shown = !option || arena.is_selected(node);
+        let mut reconciled = run(arena, select, None, shown)?;
+        reconciled.changed.extend(initialised);
+        if !arena.is_connected(select) {
+            reconciled.content = CONTENT_NONE;
+        }
+        Some(reconciled)
     });
     answer(scope, cid, reconciled.as_slice(), &mut rv);
 }
 
 // __dom.selectMoved(node, oldParent) -> `[select, changed, content, …]`: what an atomic move of `node` (`moveBefore`)
 // asks of the selects at both ends — the destination's reset, the moved option winning where it is selected; the
-// source's, where it moved out of another parent, which may need a fresh default — and, a `<selectedcontent>` moved
-// into a select (or a subtree holding one), that select one that keeps mirroring its selection from now. Each
-// `<selectedcontent>` follows at the next microtask, unlike a fresh insertion's (selectedcontent-movebefore); the
-// selection itself settles now.
+// source's, where it is another, which may need a fresh default — and of the select of a `<selectedcontent>` moved into
+// it, or enabled by the move. A move within a select changes nothing of it, but the order of a `multiple` one's options.
+// Each `<selectedcontent>` follows at the next microtask; the selection itself settles now.
 fn select_moved(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
     let (Some(node), old_parent) = (nid_arg(scope, &args, 0), nid_arg(scope, &args, 1)) else { return rv.set(v8::Array::new(scope, 0).into()) };
     let arena = realm(scope, cid);
     let mut reconciled = Vec::new();
     let parent = arena.parent_of(node);
-    if let Some(parent) = parent {
-        reconciled.extend(arena.ask_for_reset(parent, &[node], true, true));
-    }
-    if let Some(old) = old_parent.filter(|&old| Some(old) != parent) {
-        reconciled.extend(arena.ask_for_reset(old, &[node], false, true));
-    }
-    // (…the ancestor walk first, O(depth), and only into a select the subtree's, O(subtree): a morph library's moves are
+    // (…the ancestor walks first, O(depth), and only into a select the subtree's, O(subtree): a morph library's moves are
     // into none — rule 3)
-    if let Some(select) = parent.and_then(|p| arena.html_ancestor(p, "select", true)) {
-        if arena.find_in_tree(node, |_, d| d.is_html_named("selectedcontent")).is_some() {
-            set_flag(arena, select, SELECT_HAS_SELECTED_CONTENT);
-            let content = content_follows(arena, select, true);
+    let select = parent.and_then(|p| arena.html_ancestor(p, "select", true));
+    let old_select = old_parent.and_then(|p| arena.html_ancestor(p, "select", true));
+    if let Some(parent) = parent.filter(|_| select.is_some()) {
+        reconciled.extend(arena.ask_for_reset(parent, &[node], Asking::Moved { within: select == old_select }));
+    }
+    if let Some(old) = old_parent.filter(|_| old_select.is_some() && old_select != select) {
+        reconciled.extend(arena.ask_for_reset(old, &[node], Asking::Removed));
+    }
+    if let Some(select) = select {
+        let moved_in = arena.find_in_tree(node, |id, d| {
+            d.is_html_named("selectedcontent") && content_select(arena, id, None) == Some(select) && content_select(arena, id, old_parent.map(|old| (node, old))) != Some(select)
+        });
+        if moved_in.is_some() {
+            set_flag(arena, select, SELECT_HAS_SELECTED_CONTENT, true);
+            let content = queue_update(arena, select);
             reconciled.push(Reconciled { select, changed: Vec::new(), content });
         }
     }
     answer(scope, cid, &reconciled, &mut rv);
 }
 
-// The `<selectedcontent>` elements of `select`, in tree order — but one in an option, in another or in a select in it, which
-// is disabled (HTML "recalculate a selectedcontent element's disabledness").
+// The `<selectedcontent>` elements of `select`, in tree order — but the disabled ones (`content_select`).
 fn selected_contents(arena: &RealmArena, select: NodeId) -> Vec<NodeId> {
     let mut found = Vec::new();
     let mut stack: Vec<NodeId> = arena.get(select).map_or_else(Vec::new, |n| n.children.iter().rev().copied().collect());
     while let Some(id) = stack.pop() {
         let Some(n) = arena.get(id) else { continue };
         if n.is_html_named("selectedcontent") {
+            // (…all of them disabled in a select that is in an option, a `<selectedcontent>` or a select itself)
+            if found.is_empty() && content_select(arena, id, None) != Some(select) {
+                break;
+            }
             found.push(id);
         } else if !(n.is_html_named("option") || n.is_html_named("select")) {
             stack.extend(n.children.iter().rev());
@@ -294,60 +344,79 @@ fn selected_contents(arena: &RealmArena, select: NodeId) -> Vec<NodeId> {
     }
     found
 }
+// What of an option's content no `<selectedcontent>` has a copy of (HTML "is excluded from a selectedcontent").
+fn excluded(n: &NodeData) -> bool {
+    crate::attributes::is_script(n) || ["frame", "iframe", "embed", "object"].iter().any(|name| n.is_html_named(name))
+}
 
-// __dom.updateSelectedContent(selectNid, force, steps) -> `[copies, copies…, changes…]` as `editInsert` answers them;
-// undefined where it changed nothing.
+// The copies of options (HTML "source option") in `select`'s `<selectedcontent>` elements given the selectedness of those
+// they are copies of; those it changed.
+fn update_copies(arena: &mut RealmArena, select: NodeId) -> Vec<NodeId> {
+    let mut states = Vec::new();
+    for content in selected_contents(arena, select) {
+        for &copy in arena.get(content).map_or(&[][..], |n| &n.children) {
+            let Some(&source) = arena.option_sources.get(&copy) else { continue };
+            let Some(state) = arena.get(copy).map(|n| n.state) else { continue };
+            states.push((copy, if arena.is_selected(source) { state | STATE_SELECTED } else { state & !STATE_SELECTED }));
+        }
+    }
+    arena.apply_option_states(states)
+}
+
+// __dom.updateSelectedContent(selectNid, content, steps) -> `[copies, copies…, changes…]` as `editInsert` answers them, or
+// the options in one whose selectedness it changed alone (`update_copies`), as `nodes_value` answers; undefined where it
+// changed nothing. `content` a `CONTENT_*`.
 fn update_selected_content(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(select) = crate::dom::nid_arg(scope, &args, 0) else { return };
-    let force = args.get(1).is_true();
+    let update = args.get(1).uint32_value(scope).unwrap_or(CONTENT_UPDATE);
     let Ok(steps) = v8::Local::<v8::Array>::try_from(args.get(2)) else { return };
     let caller = realm_id(scope);
     let Some(cid) = crate::dom::dom(scope).arena.get(select).map(|n| n.realm) else { return };
     crate::cloning::begin_clone(scope);
     let arena = realm(scope, cid);
-    let targets = selected_contents(arena, select);
-    if targets.is_empty() {
+    let multiple = is_multiple(arena, select);
+    if multiple && update == CONTENT_UPDATE {
+        let changed = update_copies(arena, select);
+        rv.set(crate::dom::nodes_value(scope, cid, &changed));
         return;
     }
-    let multiple = arena.get(select).is_some_and(|n| n.plain_attr("multiple").is_some());
-    let options: Vec<NodeId> = arena.selected_options(select, !multiple).into_iter().map(|(_, o)| o).collect();
-    let sources: Vec<Vec<NodeId>> = options.iter().map(|&o| arena.get(o).map_or_else(Vec::new, |n| n.children.to_vec())).collect();
-    // (…what one shows when it is as it should be: the content serialized, each option's in a `<div>` for a multiple
-    // select)
-    let units = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
-    let mut want = Vec::new();
-    for &o in &options {
-        if multiple {
-            want.extend(units("<div>"));
-        }
-        want.extend(crate::serialize::html(arena, o, false, false, &[]));
-        if multiple {
-            want.extend(units("</div>"));
-        }
+    let pending = arena.pending_selected_content.iter().position(|&s| s == select);
+    if update == CONTENT_PERFORM && pending.is_none() {
+        return;
     }
+    if let Some(at) = pending {
+        arena.pending_selected_content.remove(at);
+    }
+    if multiple && has_flag(arena, select, SELECT_BEING_PARSED) {
+        return;
+    }
+    let targets = selected_contents(arena, select);
+    let options: Vec<NodeId> = if multiple { arena.list_of_options(select) } else { arena.first_selected_option(select).into_iter().collect() };
     let steps = v8::Local::new(scope, steps);
     let (mut changes, mut copies, mut held): (Vec<crate::mutation::Change>, BindingsSteps, Vec<_>) = (Vec::new(), Vec::new(), Vec::new());
     'targets: for target in targets {
-        // (…one an outer one's replacement took out, which the content model forbids anyway, skipped)
-        let arena = realm(scope, cid);
-        if arena.get(target).is_none_or(|n| n.parent.is_none()) || (!force && crate::serialize::html(arena, target, false, false, &[]) == want) {
-            continue;
-        }
         let doc = crate::editing::document_of(scope, target);
         let maker = crate::node_handle::maker_of(scope, target).unwrap_or(cid);
         let mut clones = Vec::new();
-        for kids in &sources {
+        for &option in &options {
             let parent = if multiple {
-                let (div, hold) = crate::editing::make_element(scope, cid, target, "div");
-                held.push(hold);
-                clones.push(div);
-                Some(div)
+                let Some(copy) = crate::cloning::clone_into(scope, cid, maker, option, None, crate::cloning::Depth::Alone, doc, &mut held, &mut copies) else { break 'targets };
+                clones.push(copy);
+                let arena = realm(scope, cid);
+                let selected = if arena.is_selected(option) { STATE_SELECTED } else { 0 };
+                let state = arena.get(copy).map_or(0, |n| n.state) & !STATE_SELECTED | STATE_SELECTED_INIT | selected;
+                arena.set_state(copy, state);
+                arena.option_sources.insert(copy, option);
+                Some(copy)
             } else {
                 None
             };
-            for &c in kids {
+            for c in realm(scope, cid).get(option).map_or_else(Vec::new, |n| n.children.to_vec()) {
+                if realm(scope, cid).get(c).is_none_or(excluded) {
+                    continue;
+                }
                 // (…a copy not made — its factory threw — ends the update: what it changed so far the op's answer)
-                let Some(copy) = crate::cloning::clone_into(scope, cid, maker, c, parent, true, doc, &mut held, &mut copies) else { break 'targets };
+                let Some(copy) = crate::cloning::clone_into(scope, cid, maker, c, parent, crate::cloning::Depth::But(excluded), doc, &mut held, &mut copies) else { break 'targets };
                 if parent.is_none() {
                     clones.push(copy);
                 }

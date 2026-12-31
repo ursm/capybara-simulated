@@ -535,7 +535,7 @@ impl<'s> Edit<'s, '_> {
     pub(crate) fn copy(&mut self, scope: &mut v8::PinScope<'_, '_>, src: NodeId) -> Option<NodeId> {
         let doc = crate::editing::document_of(scope, src);
         let maker = crate::node_handle::maker_of(scope, src).unwrap_or(self.cid);
-        crate::cloning::clone_into(scope, self.cid, maker, src, None, false, doc, self.held, self.copies)
+        crate::cloning::clone_into(scope, self.cid, maker, src, None, crate::cloning::Depth::Alone, doc, self.held, self.copies)
     }
     // …for the second part of a split `src`, which keeps its `id` (the Editing draft, Firefox; Chrome copies it).
     fn copy_after(&mut self, scope: &mut v8::PinScope<'_, '_>, src: NodeId) -> Option<NodeId> {
