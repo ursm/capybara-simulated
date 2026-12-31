@@ -242,4 +242,25 @@ RSpec.describe 'Focus update steps' do
     JS
     expect(got).to eq([false, false, true, true])
   end
+
+  # Tab selects the text of the `<input>` it goes to, which typing then replaces, before its `focus` is heard; it enters a
+  # textarea, and an editing host, at the start of its text or where its caret was (Chrome 159, Firefox 162, 2026-12-31).
+  it 'selects the text of the input Tab goes to, and enters a textarea at its start' do
+    page = '<input id=a><input id=b value=abcd><input id=c type=number value=12><textarea id=d>abcd</textarea><textarea id=e>abcd</textarea><div id=f contenteditable>abcd</div>'
+    tabbed = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=\"utf-8\">#{page}"]] })
+    tabbed.visit '/'
+    tabbed.execute_script(<<~JS)
+      e.setSelectionRange(2, 2);
+      b.onfocus = () => { window.heard = [b.selectionStart, b.selectionEnd, b.selectionDirection]; };
+    JS
+    tabbed.find('#a').click
+    5.times { tabbed.send_keys(:tab, '3') }
+    expect(tabbed.evaluate_script('heard')).to eq([0, 4, 'forward'])
+    expect(tabbed.evaluate_script('[b.value, c.value, d.value, e.value, f.textContent]')).to eq(%w[3 3 3abcd ab3cd 3abcd])
+    # (…and again, whatever was selected of it)
+    tabbed.execute_script("b.value = 'xyz'; b.setSelectionRange(1, 1)")
+    tabbed.find('#c').click
+    tabbed.send_keys(%i[shift tab])
+    expect(tabbed.evaluate_script('[b.selectionStart, b.selectionEnd]')).to eq([0, 3])
+  end
 end

@@ -1243,6 +1243,7 @@ impl RealmArena {
 const PICK: u32 = 0;
 const UNPICK: u32 = 1;
 const ALONE: u32 = 2;
+const TOGGLE: u32 = 3;
 
 // __dom.optionPick(option, how) -> `[select, changed, shown]` (`picked_value`), or undefined where the user picks nothing
 // (a disabled option, one in a disabled select): what a pick of an option by no click did — its select (null for none),
@@ -1260,9 +1261,10 @@ fn option_pick(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     // (…with no event of a press before it, a user's press on the option all the same — a mousedown in the select's list
     // — which activates its window as one does: HTML "activation notification")
     arena.activation_notify(cid);
-    let changed = arena.picked_by_user(|arena| match select.filter(|_| how == ALONE) {
-        Some(select) => arena.select_option(select, |_, _, o| o == option),
-        None => arena.user_pick(select, option, how != UNPICK),
+    let changed = arena.picked_by_user(|arena| match select {
+        Some(select) if how == ALONE => arena.select_option(select, |_, _, o| o == option),
+        Some(select) if how == TOGGLE => arena.press_option(select, option, crate::list_box::Press::Toggle),
+        _ => arena.user_pick(select, option, how != UNPICK),
     });
     if let Some(select) = select.filter(|_| how != UNPICK || !changed.is_empty()) {
         arena.note_user_picked(select);

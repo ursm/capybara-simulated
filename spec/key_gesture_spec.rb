@@ -345,7 +345,8 @@ RSpec.describe 'Key gestures' do
     expect(log(s).grep(/^(fr:)?(win)?(focus|blur)/)).to eq(['blur z', 'winblur', 'winfocus', 'focus a'])
     s.find('#a').send_keys(:tab, 'k')
     expect(path.()).to eq(['fr', 'p', true])
-    expect(s.evaluate_script("fr.contentDocument.getElementById('p').value")).to eq('xk')
+    # (…over the text of it, which Tab selects: Chrome, Firefox)
+    expect(s.evaluate_script("fr.contentDocument.getElementById('p').value")).to eq('k')
     s.execute_script(<<~JS)
       a.addEventListener('keydown', () => {
         const st = fr.contentDocument.createElement('style');

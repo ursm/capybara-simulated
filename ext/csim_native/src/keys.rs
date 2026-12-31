@@ -5,7 +5,7 @@
 // character takes its KEYBOARD key code, not its ASCII code: "." is 46 in ASCII — the Delete key's keyCode — and an
 // editor reading `keyCode: 46` on keydown takes it for Delete.
 
-use crate::dom::{NodeId, RealmArena};
+use crate::dom::{NodeData, NodeId, RealmArena};
 use crate::input_value::ValueKey;
 use crate::temporal_fields::FieldKey;
 use crate::text_selection::{TYPE_AT_CARET, TYPE_OVER};
@@ -904,6 +904,8 @@ enum Step {
     StepValue(NodeId, ValueKey),
     Commit(NodeId),
     Activate(NodeId, u32),
+    // (…the action of the element whose access key was pressed)
+    AccessKey(NodeId),
     Submit(NodeId),
     Selection(NodeId),
     Move(NodeId, u32, bool),
@@ -1443,6 +1445,12 @@ impl KeyGesture {
                     p.at = PressAt::KeyUp;
                     return;
                 }
+                // An access key: the action of the element it is of, before the key's keyup.
+                if let Some(el) = arena.access_key_target(self.to, &p.key, p.held) {
+                    self.tell(Step::AccessKey(el));
+                    p.at = PressAt::KeyUp;
+                    return;
+                }
                 // A character typed at a select: the option its typeahead search finds picked, its `input` and `change`
                 // fired (Chrome and Firefox: "c" picks "cherry") — the search the run of characters typed at it. (…a Space
                 // that begins none opens a customizable select's picker, where such a character moves the focus: Chrome)
@@ -1767,6 +1775,57 @@ impl KeyGesture {
     }
 }
 
+impl RealmArena {
+    // The element whose access key (HTML §6.6.3) `key` with `held` is, pressed in the document of `at`: the one Alt goes
+    // with, as `accessKeyLabel` says, Shift held too or not (Chrome takes both, Firefox the latter), of an `accesskey` of
+    // that one character, in either case — one of several, which HTML splits at its spaces, is none (Chrome, Firefox) — the
+    // last in the document's shadow-including tree order, as Chrome has it, where Firefox goes from one to the next and
+    // clicks none; a disabled one passed over, as Firefox does, where Chrome has the last do nothing; and one in a `hidden`
+    // element taken, which HTML has the user agent pass over (Chrome, Firefox).
+    fn access_key_target(&self, at: NodeId, key: &Key, held: u32) -> Option<NodeId> {
+        if held & ALT == 0 || held & (CTRL | META) != 0 {
+            return None;
+        }
+        // (…a digit's whatever Shift makes of it)
+        let folded = |units: &[u16]| String::from_utf16_lossy(units).to_lowercase();
+        let digit = String::from_utf16_lossy(&key.code).strip_prefix("Digit").map(str::to_string);
+        let pressed = folded(&key.key);
+        if pressed.chars().count() != 1 {
+            return None;
+        }
+        let mut found = None;
+        let mut stack = vec![self.shadow_including_root(at)];
+        while let Some(id) = stack.pop() {
+            let Some(n) = self.get(id) else { continue };
+            if n.is_html()
+                && let Some(own) = n.plain_attr_units("accesskey").map(|own| folded(&own))
+                && (own == pressed || Some(&own) == digit.as_ref())
+                && let Some(el) = self.access_key_action(id)
+            {
+                found = Some(el);
+            }
+            stack.extend(n.children.iter().rev());
+            stack.extend(n.shadow_root);
+        }
+        found
+    }
+    // The element the access key of `el` acts on: itself, or for a `<legend>` the first command in its fieldset (HTML §4.11.3.6,
+    // its "accesskey delegatee": a link, a button or an input — but a hidden or a disabled one, as Firefox has it) — none
+    // for a disabled one, or an option in no select.
+    fn access_key_action(&self, el: NodeId) -> Option<NodeId> {
+        let n = self.get(el)?;
+        if n.is_html_named("option") {
+            let select = self.option_select(el)?;
+            return (!self.option_disabled(el) && !self.is_actually_disabled(select)).then_some(el);
+        }
+        let fieldset = self.parent_of(el).filter(|&p| n.is_html_named("legend") && self.get(p).is_some_and(|p| p.is_html_named("fieldset")));
+        let control = |n: &NodeData| n.is_html_named("button") || n.is_html_named("input") && n.input_type() != "hidden";
+        let command = |c: NodeId, n: &NodeData| c != el && (n.is_hyperlink() || control(n)) && !self.is_actually_disabled(c);
+        let el = fieldset.and_then(|f| self.find_in_tree(f, command)).unwrap_or(el);
+        (!self.is_actually_disabled(el)).then_some(el)
+    }
+}
+
 // The option of the select `select` a typeahead `search` finds: the first that can be picked whose text begins with it,
 // ignoring case — or, where it is one character typed again and again, the next such after the one picked, or `focused`, round to
 // the first (Chrome and Firefox step through the options a letter begins as it is pressed again).
@@ -1982,6 +2041,7 @@ const SCROLL: u32 = 31;
 const REVEAL_FOCUS: u32 = 32;
 const PICKER_STEP: u32 = 33;
 const FOCUS_OPTION: u32 = 34;
+const ACCESS_KEY: u32 = 35;
 const CANCELABLE: u32 = 1;
 const TARGET_SELECTION: u32 = 2;
 const PLAIN: u32 = 4;
@@ -2032,6 +2092,7 @@ fn step_value<'s>(scope: &mut v8::PinScope<'s, '_>, step: Step) -> v8::Local<'s,
         Step::StepValue(el, key) => vec![int(scope, STEP_VALUE), node(scope, el), int(scope, key as u32)],
         Step::Commit(el) => vec![int(scope, COMMIT), node(scope, el)],
         Step::Activate(el, modifiers) => vec![int(scope, ACTIVATE), node(scope, el), int(scope, modifiers)],
+        Step::AccessKey(el) => vec![int(scope, ACCESS_KEY), node(scope, el)],
         Step::Submit(form) => vec![int(scope, SUBMIT), node(scope, form)],
         Step::Selection(el) => vec![int(scope, SELECTION), node(scope, el)],
         Step::Move(el, motion, host) => vec![int(scope, MOVE), node(scope, el), int(scope, motion), v8::Boolean::new(scope, host).into()],

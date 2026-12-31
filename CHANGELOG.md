@@ -226,6 +226,9 @@
   points alone.
 - An SVG shape with a `pathLength` of 0 has no dashes, one of no size no `getBBox()` nor points along it, and the moves of a path that
   nothing is drawn from are not in its box. A text of `text-rendering: geometricPrecision` measures the same at any zoom.
+- **Tab selects the text of the `<input>` it goes to**, as it does in browsers, so what is typed next replaces it: it was typed at the
+  text's end. Into a `<textarea>` it is typed at the start, or where the caret was.
+- **An access key works**: `send_keys([:alt, :shift, 'k'])` focuses and clicks the element with `accesskey="k"`, and picks an option.
 - The arrow keys go by the lines of a vertical text (`writing-mode`): up and down along them, left and right from one to another.
 - A page's selection is empty once its range has been moved into another document, and stays so when it is moved back.
 
