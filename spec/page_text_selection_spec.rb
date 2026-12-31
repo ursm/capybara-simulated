@@ -223,6 +223,8 @@ RSpec.describe 'selecting the text of a page', :engine_global do
         '<div>|x</div>^<div style="user-select:none">n</div>'                  => 'x',
         "<div>|x</div>\n^<div>y</div>"                                         => "x\n",
         "<div>|x</div>\n^<div><img></div>"                                     => "x\n",
+        "<div>|x</div>\n^<input>"                                              => "x\n",
+        "<div>|x</div>\n^<progress></progress>"                                => "x\n",
         '<div>|x</div><div>^<br></div>'                                        => "x\n",
         '<div><b>x|</b></div>^f'                                               => '',
         '<b>x|</b>^<br>f'                                                      => '',
@@ -294,7 +296,10 @@ RSpec.describe 'selecting the text of a page', :engine_global do
         "a<div #{hidden}>x<div style='visibility:visible'>v</div></div>b"      => "a\nv\nb",
         "a<span style='float:left'>b</span>c"                                  => 'abc',
         "<p style='display:inline'>a</p>b"                                     => 'ab',
-        "a<br style='display:block'>b"                                         => "a\nb"
+        "a<br style='display:block'>b"                                         => "a\nb",
+        "a<img style='display:block'>b"                                        => 'ab',
+        "a<input style='display:block'>b"                                      => 'ab',
+        "a<iframe style='display:block'></iframe>b"                            => 'ab'
       }.each do |html, text|
         expect(selected(html)).to eq(text), html
       end

@@ -724,4 +724,34 @@ RSpec.describe 'the scrollable overflow region' do
       expect(session.evaluate_script('(o.scrollTop = 1000, s.getBoundingClientRect().y)')).to be_within(0.05).of(y), body
     end
   end
+
+  # What reaches out of a box with layout containment is ink overflow (css-contain-2 §3.3: "must be treated as ink overflow"),
+  # which nothing round it scrolls to, though the box itself does — and the box counts whole where it is, as wide as it is
+  # (Chrome 159, Firefox 162).
+  it 'counts nothing that reaches out of a box with layout containment' do
+    around = ->(style, inner) { %(<div class="m" style="overflow:auto;width:100px;height:100px"><div class="m" style="width:50px;height:50px;#{style}">#{inner}</div></div>) }
+    big    = '<div style="width:300px;height:300px"></div>'
+    expect_regions(
+      around.('', big)                                             => [[300, 300], [300, 300]],
+      around.('contain:layout', big)                               => [[100, 100], [300, 300]],
+      around.('contain:content', big)                              => [[100, 100], [300, 300]],
+      around.('contain:size', big)                                 => [[300, 300], [300, 300]],
+      around.('contain:layout;height:300px', big)                  => [[100, 300], [300, 300]],
+      around.('contain:layout;position:relative;top:180px', big)   => [[100, 230], [300, 300]]
+    )
+  end
+
+  it 'counts nothing that reaches out of a cell, or of the root, with layout containment' do
+    regions = ->(html, script) {
+      session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html>#{html}"]] })
+      session.visit '/'
+      session.evaluate_script(script)
+    }
+    cell = '<body style="margin:0"><div id=o style="overflow:auto;width:200px;height:100px"><table style="border-spacing:0"><td style="contain:layout;padding:0;width:50px;height:50px"><div style="height:20px"><div style="width:400px;height:400px"></div></div></table></div>'
+    expect(regions.(cell, '[o.scrollWidth, o.scrollHeight]')).to eq([400, 100])
+    row = '<table style="border-spacing:0;font:16px/20px sans-serif"><tr style="vertical-align:baseline"><td style="padding:30px 0 0;%s">a<br>b<td style="padding:0"><div id=o>x</div>'
+    expect(%w[contain:none contain:layout content-visibility:auto].map {|style| regions.(format(row, style), 'o.getBoundingClientRect().top - o.closest("table").getBoundingClientRect().top').round }).to eq([30, 55, 30])
+    root = '<html style="contain:layout;height:50px"><body style="margin:0"><div style="height:3000px">'
+    expect(regions.(root, '[document.documentElement.scrollHeight === innerHeight, (scrollTo(0, 100), scrollY)]')).to eq([true, 0])
+  end
 end

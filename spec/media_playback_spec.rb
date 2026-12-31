@@ -201,4 +201,45 @@ RSpec.describe 'Media playback' do
       state();
     JS
   end
+
+  # `:seeking`, `:buffering`, `:muted`, `:stalled` and `:volume-locked` (HTML §4.16.3) as the element's state has them, in a
+  # style sheet too, `:muted` by the state and not the attribute; and none of an element that is no media element.
+  it 'matches :seeking, :buffering and :muted as it seeks, waits for its data and is muted' do
+    log = log_of(<<~'JS')
+      document.head.insertAdjacentHTML('beforeend', '<style>:muted + p{z-index:1}</style>');
+      v.insertAdjacentHTML('afterend', '<p>');
+      const names = ['seeking', 'buffering', 'stalled', 'muted', 'volume-locked'];
+      const state = () => log('state', names.filter((s) => v.matches(':' + s)), getComputedStyle(v.nextSibling).zIndex);
+      state();
+      v.currentTime = 1;
+      state();
+      await new Promise((r) => v.addEventListener('seeked', r, { once: true }));
+      state();
+      v.muted = false;
+      state();
+      v.removeAttribute('muted');
+      v.setAttribute('muted', '');
+      state();
+      v.muted = true;
+      state();
+      v.load();
+      state();
+      v.play().catch(() => {});
+      await null;
+      await null;
+      state();
+      log('none', document.querySelectorAll(names.map((s) => 'p:' + s)).length);
+    JS
+    expect(log.grep(/state|none/)).to eq([
+      'state muted 1',
+      'state seeking,muted 1',
+      'state muted 1',
+      'state  auto',
+      'state  auto',
+      'state muted 1',
+      'state muted 1',
+      'state buffering,muted 1',
+      'none 0'
+    ])
+  end
 end

@@ -4442,7 +4442,12 @@ fn control_state(arena: &RealmArena, id: NodeId) -> ElementState {
     set(ElementState::DEFAULT, arena.is_default(id));
     set(ElementState::OPEN, arena.is_open(id));
     set(ElementState::PLACEHOLDER_SHOWN, arena.is_placeholder_shown(id));
-    set(ElementState::PAUSED, arena.is_paused(id) == Some(true));
+    if let Some(media) = arena.media_classes(id) {
+        set(ElementState::PAUSED, media.paused);
+        set(ElementState::SEEKING, media.seeking);
+        set(ElementState::BUFFERING, media.buffering);
+        set(ElementState::MUTED, media.muted);
+    }
     set(ElementState::SERVO_LIST_BOX, arena.is_list_box(id));
     set(ElementState::SERVO_NONZERO_BORDER, arena.has_nonzero_border(id));
     match arena.is_valid_pseudo(id) {
@@ -5941,9 +5946,12 @@ impl<'a> selectors::Element for StyleNode<'a> {
             NonTSPseudoClass::Required => arena.requiredness(id) == Some(true),
             NonTSPseudoClass::InRange => arena.is_in_range(id) == Some(true),
             NonTSPseudoClass::OutOfRange => arena.is_in_range(id) == Some(false),
-            NonTSPseudoClass::Paused => arena.is_paused(id) == Some(true),
+            NonTSPseudoClass::Paused => arena.media_classes(id).is_some_and(|m| m.paused),
             NonTSPseudoClass::PlaceholderShown => arena.is_placeholder_shown(id),
-            NonTSPseudoClass::Playing => arena.is_paused(id) == Some(false),
+            NonTSPseudoClass::Playing => arena.media_classes(id).is_some_and(|m| !m.paused),
+            NonTSPseudoClass::Seeking => arena.media_classes(id).is_some_and(|m| m.seeking),
+            NonTSPseudoClass::Buffering => arena.media_classes(id).is_some_and(|m| m.buffering),
+            NonTSPseudoClass::Muted => arena.media_classes(id).is_some_and(|m| m.muted),
             NonTSPseudoClass::PopoverOpen => arena.is_popover_open(id),
             NonTSPseudoClass::ServoListBox => arena.is_list_box(id),
             NonTSPseudoClass::ReadOnly => !arena.is_read_write(id),
@@ -5953,8 +5961,10 @@ impl<'a> selectors::Element for StyleNode<'a> {
             NonTSPseudoClass::UserValid => arena.is_user_valid_pseudo(id) == Some(true),
             NonTSPseudoClass::Lang(lang) => arena.matches_lang(id, &lang.to_ascii_lowercase()),
             NonTSPseudoClass::CustomState(state) => arena.has_custom_state(id, &state.0),
-            // (…nothing here goes into picture-in-picture)
+            // (…nothing here goes into picture-in-picture, stalls as it downloads or keeps its volume from the page)
             NonTSPseudoClass::PictureInPicture
+            | NonTSPseudoClass::Stalled
+            | NonTSPseudoClass::VolumeLocked
             | NonTSPseudoClass::MozMeterOptimum
             | NonTSPseudoClass::MozMeterSubOptimum
             | NonTSPseudoClass::MozMeterSubSubOptimum

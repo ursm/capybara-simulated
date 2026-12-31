@@ -27,6 +27,17 @@ const HAVE_ENOUGH_DATA: u8 = 4; // IDL: HTMLMediaElement
 // MediaError's code for a source that could not be loaded or decoded.
 const MEDIA_ERR_SRC_NOT_SUPPORTED: u8 = 4; // IDL: MediaError
 
+// What `:paused` (and `:playing`), `:seeking`, `:buffering` and `:muted` ask of a media element. (…`:stalled`, whose
+// resource is all there as its first byte is, and `:volume-locked` — a user agent that keeps the volume from the page —
+// match nothing)
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct MediaClasses {
+    pub(crate) paused: bool,
+    pub(crate) seeking: bool,
+    pub(crate) buffering: bool,
+    pub(crate) muted: bool,
+}
+
 #[derive(Clone)]
 pub(crate) struct Media {
     network: u8,
@@ -72,6 +83,8 @@ pub(crate) struct Media {
     // Whether the decoded frame taints a canvas it is drawn into (clears its origin-clean flag): its resource an opaque
     // response — a no-cors cross-origin one — which a failed load discards with the frame.
     tainted: bool,
+    // The pseudo-classes it matched when its realm's styles were last told of them (`media_moved`).
+    styled: MediaClasses,
     // Which load is the current one: a later load supersedes what an earlier one had queued.
     load: u32,
     // Whether the current load's resource fetch waits for its trigger — `preload` none — and whether that trigger came:
@@ -121,6 +134,7 @@ static INITIAL: Media = Media {
     failures: 0,
     video_size: [0, 0],
     tainted: false,
+    styled: MediaClasses { paused: true, seeking: false, buffering: false, muted: false },
     load: 0,
     deferred: false,
     play_requested: false,
@@ -143,6 +157,15 @@ impl Media {
     fn seek(&mut self) {
         self.seeks += 1;
         self.show_poster = false;
+    }
+    fn classes(&self) -> MediaClasses {
+        MediaClasses {
+            paused: !self.playing,
+            seeking: self.seeks > 0,
+            // (HTML: "whose paused attribute is false", its network state LOADING, its ready state HAVE_CURRENT_DATA or less)
+            buffering: self.playing && self.network == NETWORK_LOADING && self.ready <= HAVE_CURRENT_DATA,
+            muted: self.muted,
+        }
     }
     // What `currentTime` reads: the default playback start position while there is no media data and it is not 0.
     pub(crate) fn current_time(&self) -> f64 {
@@ -240,18 +263,26 @@ impl RealmArena {
     fn media_mut(&mut self, id: NodeId) -> &mut Media {
         self.media.entry(id).or_default()
     }
-    // …and whether it plays, by the play and the pause steps and all that pause it: what it did before. `:playing` and
-    // `:paused` move with it.
+    // …and whether it plays, by the play and the pause steps and all that pause it: what it did before.
     fn set_playing(&mut self, id: NodeId, playing: bool) -> bool {
         let played = std::mem::replace(&mut self.media_mut(id).playing, playing);
-        if let Some(realm) = self.get(id).filter(|_| played != playing).map(|n| n.realm) {
-            self.pseudo_class_moved(realm);
-        }
+        self.media_moved(id);
         played
     }
-    // `:paused`: whether a media element's `paused` is true — none of another element, which is neither that nor `:playing`.
-    pub(crate) fn is_paused(&self, id: NodeId) -> Option<bool> {
-        self.get(id).filter(|n| is_media(n)).map(|_| !self.media(id).playing)
+    // The pseudo-classes a media element matches (HTML §4.16.3) — None of another element, which is not even `:paused`.
+    pub(crate) fn media_classes(&self, id: NodeId) -> Option<MediaClasses> {
+        self.get(id).filter(|n| is_media(n)).map(|_| self.media(id).classes())
+    }
+    // …its state written: its realm's styles looked at again where the classes moved with it.
+    fn media_moved(&mut self, id: NodeId) {
+        let m = self.media_mut(id);
+        let classes = m.classes();
+        if std::mem::replace(&mut m.styled, classes) == classes {
+            return;
+        }
+        if let Some(realm) = self.get(id).map(|n| n.realm) {
+            self.pseudo_class_moved(realm);
+        }
     }
     // …its position brought up to the clock where it plays.
     pub(crate) fn media_up_to_date(&mut self, id: NodeId) -> &Media {
@@ -315,6 +346,7 @@ impl RealmArena {
     pub(crate) fn media_created(&mut self, id: NodeId) {
         if self.get(id).is_some_and(|n| is_media(n) && n.plain_attr("muted").is_some()) {
             self.media_mut(id).muted = true;
+            self.media_moved(id);
         }
     }
 }
@@ -676,6 +708,7 @@ fn run_select(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     } else {
         select(scope, cid, id, load, host);
     }
+    crate::dom::dom(scope).arena.media_moved(id);
 }
 // The resource selection algorithm's synchronous section, at the stable state, its mode decided then: with a `src`,
 // the attribute mode — the network state LOADING, a `loadstart` queued, the URL the `src` parses to its current source,
@@ -924,6 +957,7 @@ fn replaying<'s, 'i>(scope: &mut v8::PinScope<'s, 'i>, id: NodeId, steps: impl F
             m.told = clock;
         }
     }
+    crate::dom::dom(scope).arena.media_moved(id);
     go_on(scope, id);
 }
 // The playback of the element `id`, where it moves: the task that goes on with it queued for when it next owes something
@@ -1135,7 +1169,9 @@ fn run_task_steps(scope: &mut v8::PinScope<'_, '_>, id: NodeId, [el, load, task,
             if !current(scope) {
                 return;
             }
-            crate::dom::dom(scope).arena.media_mut(id).network = NETWORK_IDLE;
+            let arena = &mut crate::dom::dom(scope).arena;
+            arena.media_mut(id).network = NETWORK_IDLE;
+            arena.media_moved(id);
             fire(scope, el, "suspend");
             if current(scope) {
                 queue_task(scope, id, Task::Metadata, None);
@@ -1167,6 +1203,7 @@ fn run_task_steps(scope: &mut v8::PinScope<'_, '_>, id: NodeId, [el, load, task,
     if matches!(task, Task::Loop | Task::Data | Task::Enough) {
         replaying(scope, id, |_| ());
     }
+    crate::dom::dom(scope).arena.media_moved(id);
     for (i, ty) in events.iter().enumerate() {
         if !current(scope) {
             return;
@@ -1175,9 +1212,12 @@ fn run_task_steps(scope: &mut v8::PinScope<'_, '_>, id: NodeId, [el, load, task,
             RESOLVE => settle_play(scope, el, PLAYED),
             ABORT_PLAY => settle_play(scope, el, ABORTED),
             SEEK_STABLE => {
-                let m = crate::dom::dom(scope).arena.media_mut(id);
+                let arena = &mut crate::dom::dom(scope).arena;
+                let m = arena.media_mut(id);
                 m.seeks = m.seeks.saturating_sub(1);
-                if m.seeks > 0 || marched(scope, id, false, &events[i + 1..]) {
+                let sought = m.seeks == 0;
+                arena.media_moved(id);
+                if !sought || marched(scope, id, false, &events[i + 1..]) {
                     break;
                 }
             }

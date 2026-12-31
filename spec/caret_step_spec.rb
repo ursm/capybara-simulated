@@ -509,4 +509,55 @@ RSpec.describe 'stepping a caret by a character' do
       })()
     JS
   end
+
+  # In vertical lines an arrow goes the way it points: along the lines up and down, over them left and right, the next one
+  # left of its line in `vertical-rl` and right of it in `vertical-lr`; `modify` has `left` and `right` for back and forward
+  # all the same (Chrome 159, Firefox 162, 2026-12-31).
+  it 'follows the lines of a vertical writing mode' do
+    s = session_for('<!DOCTYPE html><meta charset=utf-8><div id=e contenteditable>abcde<br>fghij<br>klmno</div><textarea id=t rows=5 cols=9></textarea>')
+    s.execute_script("t.value = 'abcde\\nfghij\\nklmno'")
+    moves = {
+      'horizontal-tb' => ['abcde@3', 'klmno@3', 'fghij@2', 'fghij@4', 3, 15, 8, 10],
+      'vertical-rl'   => ['fghij@2', 'fghij@4', 'klmno@3', 'abcde@3', 8, 10, 15, 3],
+      'vertical-lr'   => ['fghij@2', 'fghij@4', 'abcde@3', 'klmno@3', 8, 10, 3, 15]
+    }
+    moves.each do |mode, expected|
+      s.execute_script("e.style.writingMode = t.style.writingMode = '#{mode}'")
+      hosts = %i[up down left right].map {|key|
+        s.execute_script('e.focus(); getSelection().collapse(e.childNodes[2], 3)')
+        s.send_keys(key)
+        s.evaluate_script("(() => { #{focus_js} return desc(); })()")
+      }
+      areas = %i[up down left right].map {|key|
+        s.execute_script('t.focus(); t.setSelectionRange(9, 9)')
+        s.send_keys(key)
+        s.evaluate_script('t.selectionStart')
+      }
+      expect(hosts + areas).to eq(expected), mode
+      modified = s.evaluate_script(<<~JS)
+        (() => {
+          #{focus_js}
+          return ['left', 'right', 'backward', 'forward'].map((way) => { getSelection().collapse(e.childNodes[2], 3); getSelection().modify('move', way, 'line'); return desc(); });
+        })()
+      JS
+      expect(modified).to eq(%w[abcde@3 klmno@3 abcde@3 klmno@3]), mode
+    end
+  end
+
+  # …of the block the caret is in, whatever its editing host's.
+  it 'follows the lines of the block the caret is in' do
+    moves = {
+      %w[vertical-rl horizontal-tb] => ['abcde@3', 'klmno@3', 'fghij@2', 'fghij@4'],
+      %w[horizontal-tb vertical-rl] => ['fghij@2', 'fghij@4', 'klmno@3', 'abcde@3']
+    }
+    moves.each do |(outer, inner), expected|
+      s = session_for("<!DOCTYPE html><meta charset=utf-8><div id=e contenteditable style='writing-mode:#{outer}'><p id=p style='writing-mode:#{inner}'>abcde<br>fghij<br>klmno</p></div>")
+      got = %i[up down left right].map {|key|
+        s.execute_script('e.focus(); getSelection().collapse(p.childNodes[2], 3)')
+        s.send_keys(key)
+        s.evaluate_script("(() => { #{focus_js} return desc(); })()")
+      }
+      expect(got).to eq(expected), "#{inner} in #{outer}"
+    end
+  end
 end

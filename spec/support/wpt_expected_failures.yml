@@ -3252,8 +3252,6 @@ css/css-view-transitions/window-resize-aborts-transition-before-ready.html:
 css/css-view-transitions/window-resize-aborts-transition.html:
 - 'View transitions: Resizing viewport skips the transition'
 - "[harness] TIMEOUT"
-css/cssom/CSSStyleSheet-template-adoption.html:
-- adoptedStyleSheets won't be cleared when adopting into/from <template>s
 css/cssom/adoptedstylesheets-observablearray.html:
 - adoptedStyleSheets defineProperty should reject accessors that become non-callable
   during descriptor conversion
@@ -3273,12 +3271,6 @@ css/cssom/font-family-serialization-001.html:
 - Serialization of <generic-family>
 - 'Specified: quoted multi-word name normalizes to unquoted'
 css/cssom/font-variant-shorthand-serialization.html:
-- CSS-wide keyword in one longhand
-- CSS-wide keyword in shorthand
-- 'font-variant-ligatures: none serialization with non-default value for another longhand'
-- 'font-variant: none serialization'
-- 'font-variant: normal serialization'
-- 'font-variant: normal with non-default longhands'
 - 'font: menu serialization'
 css/cssom/getComputedStyle-detached-subtree.html:
 - 'getComputedStyle returns no style for element in non-rendered iframe (display:
@@ -3377,12 +3369,6 @@ css/motion/offset-rotate-004.html:
 - "== css/motion/offset-rotate-ref.html"
 css/motion/offset-rotate-005.html:
 - "== css/motion/offset-rotate-ref.html"
-css/selectors/focus-visible-024.html:
-- ":focus-visible matches after accesskey on BUTTON"
-- ":focus-visible matches after accesskey on DIV"
-css/selectors/focus-visible-025.html:
-- ":focus-visible matches after accesskey on BUTTON after previous mouse focus"
-- ":focus-visible matches after accesskey on DIV after previous mouse focus"
 css/selectors/invalidation/has-with-host-ancestor.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 custom-elements/connected-callback-before-insertion-steps.html:
@@ -3541,19 +3527,6 @@ dom/idlharness.window.js:
 - XSLTProcessor must be primary interface of new XSLTProcessor()
 dom/lists/DOMTokenList-coverage-for-attributes.html:
 - a.relList in http://www.w3.org/1998/Math/MathML namespace should be DOMTokenList.
-dom/nodes/Document-insertion-mutated-in-unload.https.html:
-- Document after() when an unload handler appends an element to the document
-- Document append() when an unload handler appends an element to the document
-- Document appendChild() when an unload handler appends an element to the document
-- Document before() when an unload handler appends an element to the document
-- Document insertBefore() when an unload handler appends an element to the document
-- Document insertBefore() with a null child when an unload handler appends an element
-  to the document
-- Document prepend() when an unload handler appends an element to the document
-- Document replaceChildren() when an unload handler appends an element to the document
-dom/nodes/ParentNode-replaceChildren-mutated-in-unload.https.html:
-- ParentNode.replaceChildren() when an unload handler moves the parent into the new
-  child
 dom/nodes/ParentNode-replaceChildren.html:
 - Document.replaceChildren() with a DocumentFragment containing a single element,
   replacing an existing doctype and element.
@@ -11415,15 +11388,7 @@ html/dom/elements/global-attributes/the-lang-attribute-011.html:
 - If there are multiple Content-Language HTTP headers, the UA will recognize the language
   declared in the first header.
 html/dom/elements/the-innertext-and-outertext-properties/getter.html:
-- <img> contents ignored ("<img src='about:blank' class='poke'>")
 - <object> contents ignored ("<div><object>abc")
-- <optgroup> containing <optgroup> ("<select><optgroup class='poke-optgroup'></select>")
-- <select> containing text node child ("<select class='poke'></select>")
-- <textarea> contents ignored ("<textarea>abc")
-- Replaced element <canvas> with display:block should be treated as block-level ("<div>abc
-  <canvas style='display:block'></canvas> def")
-- display:block <script> is rendered ("<div><script style='display:block'>abc")
-- display:block <style> is rendered ("<div><style style='display:block'>abc")
 html/dom/idlharness.any.js:
 - 'DedicatedWorkerGlobalScope interface: internal [[SetPrototypeOf]] method of global
   platform object - setting to a new value via Object.setPrototypeOf should throw
@@ -12400,16 +12365,6 @@ html/semantics/forms/the-select-element/select-pseudo-open-picker-hidden.html:
 - select should no longer match :open when it gets disabled.
 - select should no longer match :open when it gets removed from the DOM.
 - select should no longer match :open when it loses focus via blur().
-html/semantics/interactive-elements/commands/option/option-accesskey-dirtiness.html:
-- The access key of an option sets its dirtiness when it toggles the option in a select
-  with multiple
-- The access key of the selected option of a dropdown box sets its dirtiness
-- "[harness] TIMEOUT"
-html/semantics/interactive-elements/commands/option/option-accesskey.html:
-- The access key of an option picks it in a dropdown box
-- The access key of an option picks it in a list box
-- The access key of an option toggles it in a select with multiple
-- "[harness] TIMEOUT"
 html/semantics/interactive-elements/the-details-element/details-toggle-source.html:
 - 'ToggleEvent.source on <details> elements: click details.'
 html/semantics/interactive-elements/the-dialog-element/dialog-light-dismiss-pointer-capture.html:
@@ -13346,9 +13301,6 @@ html/webappapis/dynamic-markup-insertion/opening-the-input-stream/abort-refresh-
   header with timeout 0 (XMLHttpRequest)
 - document.open() aborts documents that are queued for navigation through Refresh
   header with timeout 0 (fetch())
-html/webappapis/dynamic-markup-insertion/opening-the-input-stream/document.open-02.html:
-- document.open should redirect to window.open when called with three arguments
-- document.open should throw when it has no window and is called with three arguments
 html/webappapis/dynamic-markup-insertion/opening-the-input-stream/event-listeners.window.js:
 - Standard event listeners are to be removed from Window for a non-active document
   that is the associated Document of a Window (frame is removed)
@@ -15317,23 +15269,6 @@ selection/bidi/modify-move-by-character.html:
 - 'Mixed context in auto-dir paragraph: move right 3 chars'
 - 'RTL-LTR context in LTR paragraph: move left 3 chars'
 - 'RTL-LTR context in LTR paragraph: move right 3 chars'
-selection/caret-position-should-be-correct-while-moveup-movedown.html:
-- Caret position should be correct in move left with line granularity for vertical-lr
-  div when selection was top to bottom
-- Caret position should be correct in move left with line granularity for vertical-rl
-  div when selection was bottom to top
-- Caret position should be correct in move left with paragraph granularity for vertical-lr
-  div when selection was top to bottom
-- Caret position should be correct in move left with paragraph granularity for vertical-rl
-  div when selection was bottom to top
-- Caret position should be correct in move right with line granularity for vertical-lr
-  div when selection was bottom to top
-- Caret position should be correct in move right with line granularity for vertical-rl
-  div when selection was top to bottom
-- Caret position should be correct in move right with paragraph granularity for vertical-lr
-  div when selection was bottom to top
-- Caret position should be correct in move right with paragraph granularity for vertical-rl
-  div when selection was top to bottom
 selection/crashtests/selectall-and-find-svg-text-on-selectstart.html:
 - "[crashtest] never dropped test-wait"
 selection/drag-selection-contenteditable-to-out-of-flow-user-select-none.html:

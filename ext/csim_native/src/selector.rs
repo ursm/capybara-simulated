@@ -544,8 +544,11 @@ impl<'a> Element for NodeRef<'a> {
             "user-invalid" => arena.is_user_valid_pseudo(id) == Some(false),
             "in-range" => arena.is_in_range(id) == Some(true),
             "out-of-range" => arena.is_in_range(id) == Some(false),
-            "paused" => arena.is_paused(id) == Some(true),
-            "playing" => arena.is_paused(id) == Some(false),
+            "paused" => arena.media_classes(id).is_some_and(|m| m.paused),
+            "playing" => arena.media_classes(id).is_some_and(|m| !m.paused),
+            "seeking" => arena.media_classes(id).is_some_and(|m| m.seeking),
+            "buffering" => arena.media_classes(id).is_some_and(|m| m.buffering),
+            "muted" => arena.media_classes(id).is_some_and(|m| m.muted),
             "defined" => arena.is_defined(id),
             "required" => arena.requiredness(id) == Some(true),
             "optional" => arena.requiredness(id) == Some(false),
@@ -553,7 +556,8 @@ impl<'a> Element for NodeRef<'a> {
             "modal" => arena.is_modal(id),
             "fullscreen" => arena.is_fullscreen(id),
             "filtered" => arena.is_filtered(id),
-            // No history, no autofill, no picture-in-picture: nothing is any of them.
+            // No history, no autofill, no picture-in-picture, no stalled download, no volume a page may not set: nothing is
+            // any of them.
             _ => false,
         }
     }
@@ -656,6 +660,11 @@ fn is_native_pseudo_class(name: &str) -> bool {
             | "paused"
             | "picture-in-picture"
             | "playing"
+            | "seeking"
+            | "buffering"
+            | "stalled"
+            | "muted"
+            | "volume-locked"
             | "required"
             | "optional"
             | "defined"

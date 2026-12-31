@@ -797,10 +797,10 @@ fn scrolled_from(arena: &RealmArena, id: NodeId) -> impl Iterator<Item = NodeId>
 }
 // The one PageUp / PageDown in the editing host `root` pages through, and how far a page of it is: the nearest a user scrolls
 // down, seven eighths of its scrollport (Chrome; Firefox a line less than all of it).
-pub(crate) fn page_box(arena: &RealmArena, root: NodeId) -> (NodeId, f64) {
+pub(crate) fn page_box(arena: &RealmArena, root: NodeId) -> (NodeId, [f64; 2]) {
     let scrolls = |&p: &NodeId| Some(p) == arena.layout_root || user_scrolls(arena, p)[1] && scroll_range(arena, p).is_some_and(|range| range[1][0] < range[1][1]);
     let pager = scrolled_from(arena, root).find(scrolls).unwrap_or(root);
-    (pager, page_of(arena, pager)[1])
+    (pager, page_of(arena, pager))
 }
 fn page_of(arena: &RealmArena, p: NodeId) -> [f64; 2] {
     scrollport(arena, p, Some(p) == arena.layout_root).map_or([0.0; 2], |[.., w, h]| [w, h].map(|side| (side * PAGE).floor()))

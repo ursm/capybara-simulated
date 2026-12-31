@@ -24,6 +24,8 @@ pub(crate) fn holds_value(n: &NodeData) -> bool {
     matches!(&*n.local_name, "input" | "select" | "textarea")
 }
 
+// Those that the user agent's sheet gives no box, in a page the engine does not style.
+const UNRENDERED_TAGS: [&str; 6] = ["head", "script", "style", "template", "noscript", "title"];
 // A replaced element or a control, whose content is no text of the page's.
 fn is_widget_tag(tag: &str) -> bool {
     CARET_VOID_TAGS.contains(&tag) || matches!(tag, "select" | "textarea" | "meter" | "progress")
@@ -458,7 +460,7 @@ impl Walk<'_> {
         } else if self.styled {
             crate::rendered::generates_text_box(self.engine, self.arena, id, n, self.now)
         } else {
-            !crate::rendered::is_invisible_tag(&n.local_name)
+            !UNRENDERED_TAGS.contains(&&*n.local_name)
         }
     }
     fn block(&self, id: NodeId) -> bool {

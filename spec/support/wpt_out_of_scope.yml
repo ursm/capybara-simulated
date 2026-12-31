@@ -168711,6 +168711,86 @@ dom/nodes/Document-createEvent.https.html:
     APIs is the UA''s choice, which a desktop with no touch screen — headless Chrome
     and Firefox, measured — makes as this driver does (no ontouch* anywhere, createEvent(''touchevent'')
     NotSupportedError).'
+dom/nodes/Document-insertion-mutated-in-unload.https.html:
+- name: Document after() when an unload handler appends an element to the document
+  reason: >-
+    The test's frame hears `unload` as it is removed from the page, which no frame
+    does here: HTML's removing steps fire none ("destroy a document and its descendants"),
+    and CLAUDE.md keeps to the text there, against Chrome 159 and Firefox 162, as
+    Chromium is trying it (whatwg/html#10194; 2026-12-24). What the test is about,
+    the validity asked again once the frame is gone, is held by spec/insertion_validity_spec.rb
+    through `navigateerror`.
+- name: Document append() when an unload handler appends an element to the document
+  reason: >-
+    The test's frame hears `unload` as it is removed from the page, which no frame
+    does here: HTML's removing steps fire none ("destroy a document and its descendants"),
+    and CLAUDE.md keeps to the text there, against Chrome 159 and Firefox 162, as
+    Chromium is trying it (whatwg/html#10194; 2026-12-24). What the test is about,
+    the validity asked again once the frame is gone, is held by spec/insertion_validity_spec.rb
+    through `navigateerror`.
+- name: Document appendChild() when an unload handler appends an element to the document
+  reason: >-
+    The test's frame hears `unload` as it is removed from the page, which no frame
+    does here: HTML's removing steps fire none ("destroy a document and its descendants"),
+    and CLAUDE.md keeps to the text there, against Chrome 159 and Firefox 162, as
+    Chromium is trying it (whatwg/html#10194; 2026-12-24). What the test is about,
+    the validity asked again once the frame is gone, is held by spec/insertion_validity_spec.rb
+    through `navigateerror`.
+- name: Document before() when an unload handler appends an element to the document
+  reason: >-
+    The test's frame hears `unload` as it is removed from the page, which no frame
+    does here: HTML's removing steps fire none ("destroy a document and its descendants"),
+    and CLAUDE.md keeps to the text there, against Chrome 159 and Firefox 162, as
+    Chromium is trying it (whatwg/html#10194; 2026-12-24). What the test is about,
+    the validity asked again once the frame is gone, is held by spec/insertion_validity_spec.rb
+    through `navigateerror`.
+- name: >-
+    Document insertBefore() when an unload handler appends an element to the document
+  reason: >-
+    The test's frame hears `unload` as it is removed from the page, which no frame
+    does here: HTML's removing steps fire none ("destroy a document and its descendants"),
+    and CLAUDE.md keeps to the text there, against Chrome 159 and Firefox 162, as
+    Chromium is trying it (whatwg/html#10194; 2026-12-24). What the test is about,
+    the validity asked again once the frame is gone, is held by spec/insertion_validity_spec.rb
+    through `navigateerror`.
+- name: >-
+    Document insertBefore() with a null child when an unload handler appends an element
+    to the document
+  reason: >-
+    The test's frame hears `unload` as it is removed from the page, which no frame
+    does here: HTML's removing steps fire none ("destroy a document and its descendants"),
+    and CLAUDE.md keeps to the text there, against Chrome 159 and Firefox 162, as
+    Chromium is trying it (whatwg/html#10194; 2026-12-24). What the test is about,
+    the validity asked again once the frame is gone, is held by spec/insertion_validity_spec.rb
+    through `navigateerror`.
+- name: Document prepend() when an unload handler appends an element to the document
+  reason: >-
+    The test's frame hears `unload` as it is removed from the page, which no frame
+    does here: HTML's removing steps fire none ("destroy a document and its descendants"),
+    and CLAUDE.md keeps to the text there, against Chrome 159 and Firefox 162, as
+    Chromium is trying it (whatwg/html#10194; 2026-12-24). What the test is about,
+    the validity asked again once the frame is gone, is held by spec/insertion_validity_spec.rb
+    through `navigateerror`.
+- name: >-
+    Document replaceChildren() when an unload handler appends an element to the document
+  reason: >-
+    The test's frame hears `unload` as it is removed from the page, which no frame
+    does here: HTML's removing steps fire none ("destroy a document and its descendants"),
+    and CLAUDE.md keeps to the text there, against Chrome 159 and Firefox 162, as
+    Chromium is trying it (whatwg/html#10194; 2026-12-24). What the test is about,
+    the validity asked again once the frame is gone, is held by spec/insertion_validity_spec.rb
+    through `navigateerror`.
+dom/nodes/ParentNode-replaceChildren-mutated-in-unload.https.html:
+- name: >-
+    ParentNode.replaceChildren() when an unload handler moves the parent into the
+    new child
+  reason: >-
+    The test's frame hears `unload` as it is removed from the page, which no frame
+    does here: HTML's removing steps fire none ("destroy a document and its descendants"),
+    and CLAUDE.md keeps to the text there, against Chrome 159 and Firefox 162, as
+    Chromium is trying it (whatwg/html#10194; 2026-12-24). What the test is about,
+    the validity asked again once the frame is gone, is held by spec/insertion_validity_spec.rb
+    through `navigateerror`.
 dom/nodes/moveBefore/moveBefore-into-disconnecting-subtree-iframe.tentative.html:
 - name: "[harness] ERROR"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -170638,15 +170718,25 @@ editing/other/delete-in-child-of-html.tentative.html:
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 - name: delete from <div> following visible <head> element should be merged with the
-    <div> in the <head>
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
+    visible <style> in the <head>
+  reason: Unratified `.tentative` spec, whose text ("should not be merged with the <style>") neither
+    engine keeps to. Chrome 159 and Firefox 162 both merge the line into a `<style>` or a `<script>`
+    the page shows, as the driver does (measured in an editing host, 2026-12-31).
 - name: delete from <div> following visible <head> element should be merged with the
-    <div> in the <head>
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
+    visible <style> in the <head>
+  reason: Unratified `.tentative` spec, whose text ("should not be merged with the <style>") neither
+    engine keeps to. Chrome 159 and Firefox 162 both merge the line into a `<style>` or a `<script>`
+    the page shows, as the driver does (measured in an editing host, 2026-12-31).
+- name: delete from <div> following visible <script> element should be merged with
+    the visible <script> in the <head>
+  reason: Unratified `.tentative` spec, whose text ("should not be merged with the <style>") neither
+    engine keeps to. Chrome 159 and Firefox 162 both merge the line into a `<style>` or a `<script>`
+    the page shows, as the driver does (measured in an editing host, 2026-12-31).
+- name: delete from <div> following visible <script> element should be merged with
+    the visible <script> in the <head>
+  reason: Unratified `.tentative` spec, whose text ("should not be merged with the <style>") neither
+    engine keeps to. Chrome 159 and Firefox 162 both merge the line into a `<style>` or a `<script>`
+    the page shows, as the driver does (measured in an editing host, 2026-12-31).
 - name: delete in <div> elements after <body> should join them
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
@@ -201420,11 +201510,6 @@ selection/shadow-dom/tentative/Selection-getComposedRanges-range-update.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: 'modify getRangeAt() range: setStart() to disconnected node will collapse
-    and remove the live range from the selection.'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 selection/shadow-dom/tentative/Selection-getComposedRanges-slot.html:
 - name: Setting the range to start on slotted content and end in shadow tree, should
     follow DOM tree order.
@@ -201862,17 +201947,6 @@ shadow-dom/Document-caretPositionFromPoint-input-type-change.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-shadow-dom/accesskey.tentative.html:
-- name: "[harness] TIMEOUT"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: button element with accesskey in the shadow tree of closed mode
-  reason: Tentative accesskey activation, driven via testdriver input injection (WebDriver);
-    neither the tentative accesskey behaviour nor real input injection is modeled.
-- name: button element with accesskey in the shadow tree of open mode
-  reason: Tentative accesskey activation, driven via testdriver input injection (WebDriver);
-    neither the tentative accesskey behaviour nor real input injection is modeled.
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-async-fetch-disconnect-iframe.html:
 - name: Destroying iframe during async adoptedStyleSheets fetch does not crash.
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux

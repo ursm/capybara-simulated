@@ -296,6 +296,14 @@ impl RealmArena {
         (clamped, true)
     }
 
+    // A key that goes to `id`, Tab or its access key: the text entry cursor of a `<textarea>` that has had none is at the start of
+    // its value, where one the driver types into with no key before it is typed at its end.
+    pub(crate) fn enter_text(&mut self, id: NodeId) {
+        if self.get(id).is_some_and(|n| n.is_html_named("textarea")) {
+            self.text_selections.entry(id).or_default();
+        }
+    }
+
     // A child taken out of `id`: a non-dirty `<textarea>`'s value is its child text, so its text entry cursor is clamped
     // to what is left — which an insertion after it does not restore: a replacement of its text leaves it at 0 (Chrome and
     // Firefox; Firefox moves it to 0 for any removal).

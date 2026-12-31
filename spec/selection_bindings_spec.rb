@@ -189,4 +189,45 @@ RSpec.describe 'Selection bindings' do
     JS
     expect(got).to eq([true, true, true, false, false])
   end
+
+  # A range a script takes out of the document is the selection's no more, though it comes back (Chrome 159, Firefox 162),
+  # where a node taken out leaves the range in the document.
+  it 'lets go of a range that leaves the document' do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><p id=p>one <b>two</b></p><p id=q>three</p>']] })
+    session.visit '/'
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const s = getSelection(), away = document.createElement('div'), other = document.implementation.createHTMLDocument('').body;
+        away.append('x');
+        const after = (change) => {
+          const range = document.createRange();
+          range.selectNodeContents(p);
+          s.removeAllRanges();
+          s.addRange(range);
+          let threw = '';
+          try { change(range); } catch (e) { threw = e.name; }
+          return [s.rangeCount, s.type, s.isCollapsed, String(s), threw];
+        };
+        return [
+          after((range) => range.selectNodeContents(away)),
+          after((range) => { range.selectNodeContents(away); range.selectNodeContents(p); }),
+          after((range) => { range.setStart(other, 0); range.selectNodeContents(p); }),
+          after((range) => { range.selectNodeContents(away); s.extend(p, 1); }),
+          after((range) => { range.selectNodeContents(away); s.removeRange(range); }),
+          after((range) => { range.selectNodeContents(away); range.selectNodeContents(p); s.addRange(range); }),
+          after((range) => { range.selectNodeContents(q); q.remove(); })
+        ];
+      })()
+    JS
+    none = [0, 'None', true, '']
+    expect(got).to eq([
+      [*none, ''],
+      [*none, ''],
+      [*none, ''],
+      [*none, 'InvalidStateError'],
+      [*none, 'NotFoundError'],
+      [1, 'Range', false, 'one two', ''],
+      [1, 'Caret', true, '', '']
+    ])
+  end
 end

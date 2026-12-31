@@ -2,11 +2,12 @@
 // host's shadow tree after the host, before its children — given its new node document, and its custom element registry
 // association what the algorithm has it be in it, a shadow root's adopted stylesheets dropped (construct-stylesheets:
 // "adopting a shadow host will empty adoptedStyleSheets" — every one of them was constructed in the document it
-// leaves), a custom element's adoptedCallback enqueued and a template's adopting steps run (HTML §4.12.3), its contents
-// adopted into the new document's inert template document — and a document's target element, which `:target` matches
-// in its node document alone, noted where it leaves it. What a node adopted has to do besides is the bindings': the
-// names of its elements the new realm's named properties answer by;
-// the op hands back the nodes that have it to do. And "clone a node"'s registries and documents for an imported clone.
+// leaves) but between a document and the one of its templates' contents (Chrome, Firefox), a custom element's
+// adoptedCallback enqueued and a template's adopting steps run (HTML §4.12.3), its contents adopted into the new document's
+// inert template document — and a document's target element, which `:target` matches in its node document alone, noted where
+// it leaves it. What a node adopted has to do besides is the bindings': the names of its elements the new realm's named
+// properties answer by; the op hands back the nodes that have it to do. And "clone a node"'s registries and documents for an
+// imported clone.
 
 use crate::ce_reactions::{ADOPTED, FIRST_REGISTRY, NULL, TRACKING, UNSET};
 use crate::dom::{nid_arg, nodes_value, realm, realm_id, NodeId, NodeKind, STATE_CUSTOM};
@@ -193,14 +194,19 @@ fn adopt_tree<'s>(
     for (owner, id) in targets {
         realm(scope, cid).target_adopted(owner, id, into);
     }
-    // (…a shadow root's adopted list emptied, and the cascade it moves stale where it had sheets)
+    // (…a shadow root's adopted list emptied, and the cascade it moves stale where it had sheets — kept where it is in the
+    // document they were constructed in yet, or in that of its templates' contents)
     for sr in shadow_roots {
+        let arena = &crate::dom::dom(scope).arena;
+        let Some(list) = arena.adopted_sheets.get(&sr) else { continue };
+        let home = arena.realm_document(list.realm);
+        let kept = into.is_some() && (into == home || home.is_some_and(|home| crate::documents::template_document_of(scope, home) == into));
         let arena = &mut crate::dom::dom(scope).arena;
-        if arena.adopted_sheets.remove(&sr).is_none() {
-            continue;
+        if !kept {
+            arena.adopted_sheets.remove(&sr);
         }
         let handle = arena.get(sr).and_then(|n| crate::node_handle::holding(&n.link));
-        if let Some(objects) = handle.as_ref().and_then(|h| h.get()).and_then(|h| crate::node_handle::adopted_sheet_objects(scope, h, false)) {
+        if let Some(objects) = handle.as_ref().filter(|_| !kept).and_then(|h| h.get()).and_then(|h| crate::node_handle::adopted_sheet_objects(scope, h, false)) {
             crate::adopted_sheets::set_array_length(scope, objects, 0);
         }
         realm(scope, cid).stale_cascade(cid, true);

@@ -1853,6 +1853,10 @@ fn measure(arena: &RealmArena, id: NodeId, whole: bool) -> Option<(Extent, Vec<N
     // (…white space that hangs being no overflow)
     let mut e = Extent { outer: arena.unhung.get(&id).copied().unwrap_or([x, y, x + w, y + h]), inflow: NO_REACH, kids: NO_REACH };
     let node = arena.get(id)?;
+    // (…the root's no further, where what overflows it is ink alone: `clipped_reach`)
+    if Some(id) == arena.layout_root && laid(arena, node).is_some_and(|b| b.contained) {
+        return Some((e, Vec::new(), Vec::new()));
+    }
     // (…its LINE BOXES' content, which the scrollable overflow holds as it holds boxes — a `nowrap` line, an unbreakable
     // word — and which the end padding follows as an in-flow child's margin box does; a line that holds nothing of any
     // width, a `<br>`'s, is only that: Chrome and Firefox scroll a box for its own and none for one in a box in it)
@@ -1978,9 +1982,12 @@ fn measure(arena: &RealmArena, id: NodeId, whole: bool) -> Option<(Extent, Vec<N
 // puts it (CSS Overflow 3 §2.2, "accounting for transforms by projecting each box onto the plane of the element") — None
 // where that is nowhere — but content that overflows a CLIPPING box is scrollable within it, in the axes it clips, and no
 // content of what is around it (Chrome, a 200px `overflow: auto` box over 2400px of rows gives html / body / box 681 / 200
-// / 2400).
+// / 2400); nor is what overflows one under layout containment, "ink overflow" (CSS Contain 2 §3.3).
 fn clipped_reach(arena: &RealmArena, around: NodeId, c: NodeId, b: Option<&Box>) -> Option<[f64; 4]> {
-    let mut reach = on_deep_stack(|| extent(arena, c))?.outer;
+    let mut reach = match b {
+        Some(b) if b.contained => [b.x, b.y, b.x + b.w, b.y + b.h],
+        _ => on_deep_stack(|| extent(arena, c))?.outer,
+    };
     if let Some(b) = b.filter(|b| b.clip & (crate::layout::CLIP_X | crate::layout::CLIP_Y) != 0) {
         // (…no further than its clip edge, where an `overflow-clip-margin` has that outside the box)
         let [x, y, w, h] = clip_edge(arena, c, [b.x, b.y, b.w, b.h]);

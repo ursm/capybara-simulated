@@ -186,6 +186,8 @@ pub(crate) enum Target {
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum By {
     User,
+    // (…by a key that goes to it, Tab or its access key: an `<input>`'s text is selected as it is focused — Chrome, Firefox)
+    Key,
     Script,
 }
 
@@ -212,19 +214,19 @@ pub(crate) fn focusing_steps(scope: &mut v8::PinScope<'_, '_>, target: Target, b
     let top = arena.top_level_realm(realm);
     // (…a script's in a window that has not the system focus — while another has it — that window's own chain)
     let system_chain = arena.focus_chain();
-    let system = by == By::User || system_chain.is_empty() || system_chain.first() == Some(&top);
+    let system = by != By::Script || system_chain.is_empty() || system_chain.first() == Some(&top);
     let current = if system { arena.currently_focused_area(top) } else { arena.window_focused_area(top) };
     if current == Some(area) {
         // (…a keyboard's re-interaction latches its ring again: `send_keys` to the focused element — a script's focus of
         // it changes nothing of it, Chrome)
-        if let (Entry::Element(el), By::User) = (area, by) {
+        if let (Entry::Element(el), By::User | By::Key) = (area, by) {
             arena.latch_focus_ring(el);
         }
         return Some(Some(area));
     }
     let old = current.map_or_else(Vec::new, |c| arena.focus_chain_of(c));
     let new = arena.focus_chain_of(area);
-    focus_update(scope, old, new, Some(area), asked, system)?;
+    focus_update(scope, old, new, Some(area), asked, system, by == By::Key)?;
     // (…a ring or a caret to be shown, or no more: a rendering update, whose look at what is under the pointer finds what a `:focus`
     // rule moved, or the dialog shown — Firefox 162 for any move of the focus, Chrome 159 for all but some, a button's `blur()`,
     // 2026-12-29)
@@ -302,7 +304,7 @@ pub(crate) fn deactivate(arena: &mut RealmArena, el: NodeId) {
 //   does where it is what was focused, `iframe.focus()` (`asked`) from outside it: Chrome's and HTML's, Firefox firing none
 //   there either; then it hears its `blur` as well once the focus leaves it (`container_focused`), wherever in it that went
 //   meanwhile. (Focused with the focus in it already, it is on both chains: nothing, HTML's and Firefox's.)
-fn focus_update(scope: &mut v8::PinScope<'_, '_>, mut old: Vec<Entry>, mut new: Vec<Entry>, target: Option<Entry>, asked: Option<NodeId>, system: bool) -> Option<()> {
+fn focus_update(scope: &mut v8::PinScope<'_, '_>, mut old: Vec<Entry>, mut new: Vec<Entry>, target: Option<Entry>, asked: Option<NodeId>, system: bool, by_key: bool) -> Option<()> {
     let arena = &mut crate::dom::dom(scope).arena;
     arena.focus_updates = arena.focus_updates.wrapping_add(1);
     let update = arena.focus_updates;
@@ -371,10 +373,18 @@ fn focus_update(scope: &mut v8::PinScope<'_, '_>, mut old: Vec<Entry>, mut new: 
                     arena.enter(realm).change_armed(el);
                     arena.latch_focus_ring(el);
                 }
+                if by_key {
+                    arena.enter_text(el);
+                }
+                let selects = by_key && arena.get(el).is_some_and(|n| n.is_html_named("input") && arena.selection_applies(n, true));
                 if k > 0 && !moves.hears(arena, el, true) {
                     continue;
                 }
                 let related = if k + 1 == new.len() { related_focus } else { None };
+                if selects {
+                    let control = crate::dom::node_value(scope, Some(el));
+                    crate::dom::call_host_step(scope, "selectText", &[control])?;
+                }
                 fire_focus_event(scope, "focusGained", el, related)?;
                 if crate::dom::dom(scope).arena.focus_updates != update {
                     return Some(());
@@ -505,7 +515,7 @@ fn focus_leaves_page(scope: &mut v8::PinScope<'_, '_>, realm: i32) -> Option<()>
             arena.designate(realm, None);
         }
     }
-    focus_update(scope, old, Vec::new(), None, None, true)
+    focus_update(scope, old, Vec::new(), None, None, true, false)
 }
 
 // HTML "update the rendering"'s focus fixup for realm `realm`'s document: "if the focused area of doc is not a focusable
@@ -659,10 +669,9 @@ fn sequential_navigation(scope: &mut v8::PinScope<'_, '_>, cid: i32, reverse: bo
             if let Some(active) = arena.realm_state(realm).and_then(|st| st.active) {
                 deactivate(arena, active);
             }
-            arena.enter(to_realm).keyboard_modality();
             // (…a frame with nothing focusable in it a stop as its document, not itself what is focused: Chrome, Firefox)
             let stop = crate::focus::child_document_realm(arena, next).map_or(Target::Element(next), Target::Viewport);
-            let area = focusing_steps(scope, stop, By::User)?;
+            let area = focus_by_key(scope, to_realm, stop)?;
             // (…a date or time control entered from its end, at its picker's button: Chrome, Firefox)
             let arena = &mut crate::dom::dom(scope).arena;
             if reverse && crate::focus::document_focus(arena, next) == Some(next) {
@@ -682,6 +691,12 @@ fn sequential_navigation(scope: &mut v8::PinScope<'_, '_>, cid: i32, reverse: bo
             Some(false)
         },
     }
+}
+
+// The focusing steps for `target`, in realm `realm`, by a key that goes to it: its ring shown.
+fn focus_by_key(scope: &mut v8::PinScope<'_, '_>, realm: i32, target: Target) -> Option<Option<Entry>> {
+    crate::dom::dom(scope).arena.enter(realm).keyboard_modality();
+    focusing_steps(scope, target, By::Key)
 }
 
 // `window.focus()` of realm `realm`'s window: HTML "run the focusing steps with current" (its navigable) — its document's
@@ -711,7 +726,7 @@ fn focus_window(scope: &mut v8::PinScope<'_, '_>, realm: i32) -> Option<()> {
     }
     let old = arena.current_focus_chain(top);
     let new = arena.focus_chain_of(area);
-    focus_update(scope, old, new, Some(area), None, true)?;
+    focus_update(scope, old, new, Some(area), None, true, false)?;
     // (…and the look of any move of the focus: `focusing_steps`)
     crate::pointer::owe_look(scope, realm);
     Some(())
@@ -727,12 +742,13 @@ pub(crate) fn window_takes_system_focus(scope: &mut v8::PinScope<'_, '_>, top: i
     let arena = &crate::dom::dom(scope).arena;
     let area = arena.kept_area(top);
     let new = arena.focus_chain_of(area);
-    focus_update(scope, Vec::new(), new, Some(area), None, true)
+    focus_update(scope, Vec::new(), new, Some(area), None, true, false)
 }
 
 // ── the ops ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     crate::dom::register(scope, ns, "focusingSteps", focusing_steps_op);
+    crate::dom::register(scope, ns, "accessKeyFocus", access_key_focus_op);
     crate::dom::register(scope, ns, "focusMethod", focus_method_op);
     crate::dom::register(scope, ns, "unfocusingSteps", unfocusing_steps_op);
     crate::dom::register(scope, ns, "focusViewport", focus_viewport_op);
@@ -830,6 +846,14 @@ fn focusing_steps_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
         }
     }
     let _ = focus_by_user(scope, el, args.get(2).is_true());
+}
+// __dom.accessKeyFocus(nid): …for the element whose access key the user pressed, shown.
+fn access_key_focus_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(el) = crate::dom::nid_arg(scope, &args, 0) else { return };
+    let Some(realm) = crate::dom::dom(scope).arena.document_realm_of(el) else { return };
+    let Some(area) = focus_by_key(scope, realm, Target::Element(el)) else { return };
+    owe_fixup_of(scope, area);
+    show_focused(scope, area);
 }
 // …of any element the user moves the focus to, the box it is in scrolled to it where it `shows` it (None: a script was
 // terminated).

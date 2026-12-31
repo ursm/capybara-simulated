@@ -28,6 +28,12 @@ RSpec.describe 'innerText line breaks' do
     JS
   end
 
+  def evaluate(script)
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><body>']] })
+    session.visit '/'
+    session.evaluate_script(script)
+  end
+
   # An empty block still generates a box, and a box on its own line is a line break.
   it 'breaks around an empty block' do
     expect(inner_text('abc<div></div>def')).to eq("abc\ndef")
@@ -385,5 +391,32 @@ RSpec.describe 'innerText line breaks' do
 
   it 'breaks no line at a `display: contents` child of a flex container' do
     expect(inner_text('<div style="display:flex">a<b style="display:contents"> c <i> e </i> f </b>d</div>')).to eq("a c\ne\nf d")
+  end
+
+  # A replaced element shown as a block is one: a line of its own (HTML's step "If node's used value of 'display' is
+  # block-level"; a meter and a progress too: Chrome 159 and Firefox 162, 2026-12-31).
+  it 'breaks the lines round a replaced element shown as a block' do
+    %w[canvas img video iframe progress meter button].each do |tag|
+      expect(inner_text("<div>abc <#{tag} style='display:block'></#{tag}> def</div>")).to eq("abc\ndef"), tag
+    end
+  end
+
+  # What is rendered is its computed display's to say, a script's and a style sheet's too, which the page's own rules can
+  # show; what a control or an image holds is not (Chrome, Firefox).
+  it 'writes a script that is shown, and nothing written in a control or an image' do
+    expect(inner_text('x<script style="display:block">abc</script>y')).to eq("x\nabc\ny")
+    expect(inner_text('x<style style="display:inline">b{}</style>y')).to  eq('xb{}y')
+    expect(inner_text('x<script>abc</script>y')).to                       eq('xy')
+    expect(inner_text('x<textarea>abc</textarea>y')).to                   eq('xy')
+    texts = evaluate(<<~JS)
+      ['textarea', 'img', 'input', 'select', 'wbr'].map((name) => {
+        const el = document.body.appendChild(document.createElement(name));
+        el.append('abc');
+        const shown = el.innerText;
+        el.style.display = 'none';
+        return [name, shown, el.innerText];
+      })
+    JS
+    expect(texts).to eq(%w[textarea img input select wbr].map {|name| [name, '', 'abc'] })
   end
 end

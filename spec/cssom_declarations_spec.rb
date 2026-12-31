@@ -243,4 +243,28 @@ RSpec.describe 'CSSOM declaration blocks' do
       'Lato', 'Lato', 'Lato', '"serif"', '"inherit"', '"1x"', '"a,b"', '"Lato Medium"', 'Lato Medium', 'Lato, serif', 'emoji', 'emoji', 'ui-serif', '"math"'
     ].map {|family| [family, family] })
   end
+
+  # (css-fonts-4 §2.7: `font` resets it, `font-variant` takes it)
+  it 'has font-variant-emoji among the longhands of font and font-variant' do
+    got = page.evaluate_script(<<~'JS')
+      ['font-variant: small-caps text', 'font-variant: unicode common-ligatures', 'font-variant: text emoji', 'font-variant-emoji: text; font: 12px serif', 'font: 12px serif; font-variant-emoji: text'].map((css) => {
+        const { style } = Object.assign(document.createElement('p'), { style: css });
+        return [style.fontVariant, style.fontVariantEmoji, style.font];
+      })
+    JS
+    expect(got).to eq([
+      ['small-caps text', 'text', ''],
+      ['common-ligatures unicode', 'unicode', ''],
+      ['', '', ''],
+      ['normal', 'normal', '12px serif'],
+      ['text', 'text', '']
+    ])
+  end
+
+  it 'takes no CSS-wide keyword among the font families' do
+    got = page.evaluate_script(<<~'JS')
+      ['"x", revert-layer', 'x, revert-rule', 'x, inherit', 'revert-layer', '"x", "revert-layer"'].map((family) => CSS.supports('font-family', family))
+    JS
+    expect(got).to eq([false, false, false, true, true])
+  end
 end

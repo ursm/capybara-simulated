@@ -255,6 +255,31 @@ RSpec.describe 'adoptedStyleSheets ObservableArray + shadow encapsulation' do
     JS
     expect(out).to eq(['rgb(10, 0, 0)', 0, 'rgb(0, 0, 0)'])
   end
+
+  # …but not by a move into a template's contents, or out of them, a document of the page's own: the text has every adoption
+  # empty it (Chrome 159, Firefox 162, 2026-12-31).
+  it "keeps a shadow root's list as its host goes into a template and out of it" do
+    session = simulated_session(app)
+    session.visit '/'
+    out = session.evaluate_script(<<~JS)
+      (() => {
+        const host = document.createElement('div'), template = document.createElement('template');
+        const root = host.attachShadow({mode: 'open'});
+        root.innerHTML = '<b>z</b>';
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync('b { color: rgb(10, 0, 0) }');
+        root.adoptedStyleSheets = [sheet];
+        template.content.append(host);
+        const inside = root.adoptedStyleSheets.length;
+        document.body.append(host);
+        const shown = getComputedStyle(root.firstChild).color;
+        document.implementation.createHTMLDocument('').createElement('template').content.append(host);
+        return [inside, shown, root.adoptedStyleSheets.length];
+      })()
+    JS
+    expect(out).to eq([1, 'rgb(10, 0, 0)', 0])
+  end
+
   # A constructed sheet's media list is the one its option says, and applies by whatever is written to it since (Chrome
   # and Firefox).
   it 'applies a constructed sheet by its media list as it stands' do

@@ -215,6 +215,12 @@ fn template_document_slot<'s>(scope: &mut v8::PinScope<'s, '_>, doc: v8::Local<'
     }
     record.get(scope, key.into()).and_then(|v| v8::Local::<v8::Object>::try_from(v).ok())
 }
+// …of the document `doc`, where one of its templates has had contents.
+pub(crate) fn template_document_of(scope: &mut v8::PinScope<'_, '_>, doc: NodeId) -> Option<NodeId> {
+    let object = v8::Local::<v8::Object>::try_from(crate::dom::node_value(scope, Some(doc))).ok()?;
+    let kept = template_document_slot(scope, object, None)?;
+    crate::node_handle::nid_of(scope, kept.into())
+}
 // …let go of as the next document loads into the Document object `doc`, which may be of the other kind.
 pub(crate) fn forget_template_document(scope: &mut v8::PinScope<'_, '_>, doc: NodeId) {
     let object = crate::dom::node_value(scope, Some(doc));

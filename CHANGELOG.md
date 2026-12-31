@@ -90,6 +90,10 @@
   it. A test finds, reads, clicks and fills in what is in one as before, but where a skipped section clips its contents
   (`overflow: hidden`), which are not visible until the page has scrolled there, as through Selenium.
 - `contain-intrinsic-size: auto …` remembers the size a box had, for `content-visibility: hidden` too.
+- `innerText` is the text of a `<script>` or a `<style>` that is shown, and none of what is written in a `<textarea>` or an image; and an
+  image, a canvas or a control shown as a block is on a line of its own there.
+- What reaches out of a `contain: layout` box no longer makes the box round it scroll.
+- A scroll snap container snaps again each time a transform moves what it is snapped to.
 
 ### Styles
 
@@ -140,6 +144,10 @@
 - `attr(DATA-X)` finds the attribute in any case on an HTML element.
 - `FontFace` has `width`, and a `@font-face` its `font-width`, beside `stretch` and `font-stretch`; and `font-family: "Arial"`
   reads back as `Arial`, as in Chrome and Firefox.
+- **`:muted`, `:seeking` and `:buffering`** match a `<video>` or an `<audio>` by its state (`:stalled` and `:volume-locked` are known, and
+  match none).
+- `font-variant-emoji` is a property, and `font` and `font-variant` reset it.
+- A shadow root keeps its `adoptedStyleSheets` as its host is moved into a `<template>`'s contents and out of them.
 
 ### Canvas
 
@@ -218,6 +226,11 @@
   points alone.
 - An SVG shape with a `pathLength` of 0 has no dashes, one of no size no `getBBox()` nor points along it, and the moves of a path that
   nothing is drawn from are not in its box. A text of `text-rendering: geometricPrecision` measures the same at any zoom.
+- **Tab selects the text of the `<input>` it goes to**, as it does in browsers, so what is typed next replaces it: it was typed at the
+  text's end. Into a `<textarea>` it is typed at the start, or where the caret was.
+- **An access key works**: `send_keys([:alt, :shift, 'k'])` focuses and clicks the element with `accesskey="k"`, and picks an option.
+- The arrow keys go by the lines of a vertical text (`writing-mode`): up and down along them, left and right from one to another.
+- A page's selection is empty once its range has been moved into another document, and stays so when it is moved back.
 
 ### Navigation
 
@@ -267,6 +280,7 @@
   (`getSelection.call(popup)`, the getters `Object.getOwnPropertyDescriptor()` finds) throw a SecurityError, where some read what it
   holds. What its `postMessage()` refuses is refused with the page's own errors, and once its frame is removed it has none of its
   frames. An object made with a window as its prototype keeps what is written to it, which went to the window.
+- `document.open(url, name, features)` opens a window, as `window.open` does.
 
 ### Content Security Policy
 
