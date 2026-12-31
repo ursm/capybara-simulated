@@ -331,8 +331,8 @@ pub(crate) fn adopt(scope: &mut v8::PinScope<'_, '_>, cid: i32, parent: NodeId, 
 }
 
 // A removed subtree's removing steps: its frames' browsing contexts discarded (the bindings'), then the engine's — its
-// boxes no longer where anchors placed them (`anchors::removed`), its CSS animations over (`StyleEngine::removed`), a popover hidden, a dialog modal no more, focus and hover
-// gone with it (dialogs.rs `removing_steps`), in the realm whose tree it left — whose change of an element's state moves
+// boxes no longer where anchors placed them (`anchors::removed`), its CSS animations over (`StyleEngine::removed`), a popover hidden, a dialog modal no more, focus, hover and
+// the pointer's capture gone with it (dialogs.rs `removing_steps`), in the realm whose tree it left — whose change of an element's state moves
 // the settle generation (`note_state_changed`).
 fn removing_steps(scope: &mut v8::PinScope<'_, '_>, steps: v8::Local<'_, v8::Array>, node: NodeId, parent: NodeId) -> Option<()> {
     let frames = crate::dom::dom(scope).arena.leaving_elements(node, true);
@@ -344,6 +344,7 @@ fn removing_steps(scope: &mut v8::PinScope<'_, '_>, steps: v8::Local<'_, v8::Arr
         // (…past what its handlers inserted themselves, which asked)
         crate::dom::dom(scope).arena.frames_discarded = true;
     }
+    crate::pointer::removed(scope, node);
     if let Some(cid) = cid {
         let (arena, engine) = crate::dom::arena_and_engine(scope, cid);
         crate::anchors::removed(arena, node);
@@ -571,7 +572,7 @@ fn change_children_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
 
 // DOM "move" (`moveBefore`) of `node` into `parent` before `child` (none: last) — the checks passed — as its edges and
 // the engine's moving steps go: out of its old parent and into the new one with the live ranges' and NodeIterators'
-// steps of each, the scroll offsets in it kept (it stays connected: none of the bindings' removing or insertion steps
+// steps of each, the scroll offsets in it kept and the sheets of its `<link>`s (it stays connected: none of the bindings' removing or insertion steps
 // — the engine's radio group and registry steps of an insertion run, as Chrome's do: a checked radio moved into
 // another group unchecks the rest of it), recorded as a removal from the old parent and an insertion into the new one;
 // a form the parser gave a control in it no longer its owner where they are no longer in the same tree (HTML's moving
@@ -586,11 +587,14 @@ fn move_child(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, parent: N
     let old = arena.parent_of(node);
     let (previous, next) = (arena.sibling(node, -1), arena.sibling(node, 1));
     let scrolls = arena.scrolls_in(node);
+    arena.moving = true;
     if old.is_some() {
         crate::dom::take_out(scope, cid, node);
     }
     crate::dom::insert_nodes(scope, cid, parent, &[node], child);
-    realm(scope, cid).scrolls_kept(scrolls);
+    let arena = realm(scope, cid);
+    arena.moving = false;
+    arena.scrolls_kept(scrolls);
     if old != Some(parent) {
         if let Some(old) = old {
             crate::text_tracks::children_removed(scope, old, &[node]);

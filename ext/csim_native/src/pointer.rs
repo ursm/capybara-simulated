@@ -2334,6 +2334,15 @@ fn has_capture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     rv.set_bool(mine && id.is_some() && crate::dom::dom(scope).mouse.pending_capture == id);
 }
 
+// The subtree of `node` taken out of its tree: an element in it that has the pointer captured, or is to, does no longer, put back at
+// once or not (Chrome 159, Firefox 162; a `moveBefore()` keeps it). What the capture's loss tells is the next pointer event's.
+pub(crate) fn removed(scope: &mut v8::PinScope<'_, '_>, node: NodeId) {
+    let dom = crate::dom::dom(scope);
+    if dom.mouse.pending_capture.is_some_and(|c| dom.arena.shadow_including_ancestor(node, c)) {
+        dom.mouse.pending_capture = None;
+    }
+}
+
 // __dom.pointerOrientation(tiltX, tiltY, altitudeAngle, azimuthAngle) -> Float64Array [tiltX, tiltY, altitudeAngle,
 // azimuthAngle] (`orientation`; undefined for a member not given).
 fn orientation_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {

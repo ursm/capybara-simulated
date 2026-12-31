@@ -1270,6 +1270,8 @@ pub(crate) struct RealmArena {
     // How many changes of the tree gave a sheet owner a new sheet (sheet_owners.rs), which a change's record asks of
     // (mutation.rs `record_child_list`)…
     pub(crate) sheet_renewals: u32,
+    // …and whether a change under way is a move (`moveBefore`, mutation.rs `move_child`), which takes an element's state along.
+    pub(crate) moving: bool,
     // The `<style>` elements owed a `load` since their sheets were made (sheet_owners.rs `renew_sheet`).
     pub(crate) style_loads_owed: Vec<NodeId>,
     // The `<img>`s owed "update the image data" by a change of their `<picture>`'s `<source>`s, or their move into or

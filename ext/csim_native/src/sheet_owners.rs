@@ -1,7 +1,7 @@
 // The sheet an owner has — an HTML or SVG `<style>`, an HTML `<link>`, an `<?xml-stylesheet?>` — is a new one each time
 // HTML says it obtains one: its style block updated (its children or their text changed, "update a style block"), the
-// owner inserted or removed (it is then in another document, or none), and the attribute changes that select its
-// resource. Each owner counts the sheets it has had (`NodeData::sheet_gen`); the bindings make the CSSOM sheet of the one
+// owner inserted or removed (it is then in another document, or none) — or a `<style>` moved (`moveBefore`), where a `<link>`
+// moved keeps its sheet, in its new place — and the attribute changes that select its resource. Each owner counts the sheets it has had (`NodeData::sheet_gen`); the bindings make the CSSOM sheet of the one
 // it counts now, and one of a count before has no owner node (CSSOM: the old sheet is removed from the document), and
 // its `@font-face` rules are new FontFaces. The tree changes are counted here, as the edges are written, by whatever path
 // writes them; the attribute changes by the bindings' change steps (`renewSheet`).
@@ -97,8 +97,9 @@ impl RealmArena {
         style_is_css(n).then_some((title, false))
     }
 
-    // `nodes` were inserted into `parent` or removed from it: every owner among their shadow-including inclusive
-    // descendants obtains a new sheet, and so does `parent`, a style element whose block changed.
+    // `nodes` were inserted into `parent`, removed from it or moved (`moving`): every owner among their shadow-including
+    // inclusive descendants obtains a new sheet — but a `<link>` moved, whose sheet has another place among the rest — and so
+    // does `parent`, a style element whose block changed.
     pub(crate) fn sheet_owners_moved(&mut self, parent: NodeId, nodes: &[NodeId]) {
         // (…and a document given a document element — or losing it — has a cascade to make, or none: its own to rebuild,
         // as a sheet's renewal is, sheet_feed.rs `fresh` having made none without one)
@@ -110,7 +111,12 @@ impl RealmArena {
             let Some(n) = self.get(id) else { continue };
             stack.extend(n.children.iter().copied());
             stack.extend(n.shadow_root);
-            renewed |= self.renew_sheet(id);
+            if self.moving && n.is_html_named("link") {
+                self.sheet_epoch += 1;
+                renewed = true;
+            } else {
+                renewed |= self.renew_sheet(id);
+            }
         }
         if renewed {
             self.sheet_renewals = self.sheet_renewals.wrapping_add(1);
