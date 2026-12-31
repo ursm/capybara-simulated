@@ -32,9 +32,9 @@ module Capybara
       # snapshot cache's do (V8Runtime::SNAPSHOT_STALE_S). Age, not version: the directory is shared by every tree and
       # every process on the machine, each of which may run another V8.
       STALE_S = 7 * 24 * 3600
-      # The blobs a process holds: an app's bundles many times over. A big inline script that carries a request's own data
-      # is another source, and another blob, on every visit; one let go of is read from disk again.
-      MEM_BYTES = 64 << 20
+      # The blobs a process holds, more than an app's bundles come to: a big inline script that carries a request's own data
+      # is another source, and another blob, on every visit. One let go of is read from disk again.
+      MEM_BYTES = 256 << 20
 
       @lock     = Mutex.new
       @mem      = BytesLru.new(MEM_BYTES)
@@ -63,7 +63,7 @@ module Capybara
           path = disk_path_for(sha, version_tag, kind)
           blob = File.binread(path) rescue nil
           return nil unless blob
-          # (…its use marked, once a process — `@mem` answers it after — so `prune` keeps a blob that is read and never written)
+          # (…its use marked, as it is read — `@mem` answers it after, for as long as it holds it — so `prune` keeps a blob that is read and never written)
           File.utime(nil, nil, path) rescue nil
           @lock.synchronize { @mem[key] || @mem.store(key, blob, blob.bytesize) }
         end

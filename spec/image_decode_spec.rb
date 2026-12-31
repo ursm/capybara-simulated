@@ -582,7 +582,10 @@ RSpec.describe 'image decode' do
   end
 
   # (…the pixels of 24 images of 8 MB, each its own: a page that shows other photos on every visit has other pixels)
-  it 'keeps 128 MB of decoded pixels, however few images they are of' do
+  it 'keeps so many bytes of decoded pixels, however few images they are of' do
+    browser     = Capybara::Simulated::Browser
+    held_before = browser.class_variable_get(:@@image_cache)
+    browser.class_variable_set :@@image_cache, Capybara::Simulated::BytesLru.new(64 << 20)
     png = lambda {|n|
       chunk = ->(type, data) { [data.bytesize].pack('N') + type + data + [Zlib.crc32(type + data)].pack('N') }
       rows  = ("\0".b + [n].pack('C') * 2000) * 1000
@@ -610,6 +613,8 @@ RSpec.describe 'image decode' do
     session.visit '/'
     GC.start
     held = ObjectSpace.each_object(String).count {|s| s.bytesize == 8_000_000 }
-    expect([got, held]).to match([24, be_between(8, 19)])
+    expect([got, held]).to match([24, be_between(4, 11)])
+  ensure
+    browser.class_variable_set :@@image_cache, held_before
   end
 end

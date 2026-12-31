@@ -4359,8 +4359,9 @@ module Capybara
       # changed on the server decodes afresh, and a test's new bytes at a reused URL
       # are never shadowed by a previous test's pixels. Bounded by the pixels' bytes, not a
       # count — a photo's are tens of megabytes, an icon's a few kilobytes — so an app
-      # cycling through many distinct images can't grow it past that.
-      IMAGE_CACHE_BYTES  = 128 << 20
+      # cycling through many distinct images can't grow it past that, and a page of
+      # photos, a hundred megabytes or two, is decoded once.
+      IMAGE_CACHE_BYTES  = 512 << 20
       @@image_cache      = BytesLru.new(IMAGE_CACHE_BYTES)
       @@image_cache_lock = Mutex.new
 

@@ -109,7 +109,7 @@ RSpec.describe 'native arena reclamation (generational)', engine_global: true do
     expect(session.all('#root .tag', visible: :all).size).to eq(1)
   end
 
-  # A page of 40,000 nodes leaves as many free slots, some 20 MB, which go back once the pages after it have used a
+  # A page of 40,000 nodes leaves as many free slots, some 40 MB, which go back once the pages after it have used a
   # fraction of them for a while (dom.rs `shed_slots`): the last page's nodes are all below what the arena always keeps.
   it "gives a big page's slots back once the pages after it have no use for them" do
     session.execute_script("document.getElementById('root').innerHTML = '<i></i>'.repeat(40000)")
@@ -121,7 +121,7 @@ RSpec.describe 'native arena reclamation (generational)', engine_global: true do
         return Math.max(...elements.map(el => __dom.nidOf(el) % IDX_BITS));
       })()
     JS
-    expect(highest).to be < 1 << 14
+    expect(highest).to be < 1 << 13
     expect(session.find('#root .tag').text).to eq('x')
   end
 end

@@ -47,13 +47,17 @@ RSpec.describe Capybara::Simulated::ScriptCache do
   end
 
   # (…a big inline script that carries a request's own data is a source, and a blob, of its own on every visit)
-  it 'holds 64 MB of blobs, the others on disk' do
+  it 'holds so many bytes of blobs, the others on disk' do
+    held_before = described_class.instance_variable_get(:@mem)
+    described_class.instance_variable_set :@mem, Capybara::Simulated::BytesLru.new(16 << 20)
     size = (1 << 20) + 4321
-    80.times {|n| described_class.store(format('%064d', n), 'tag', n.chr * size) }
+    30.times {|n| described_class.store(format('%064d', n), 'tag', n.chr * size) }
     described_class.flush!
     GC.start
     held = ObjectSpace.each_object(String).count {|s| s.bytesize == size }
-    expect(held).to be_between(50, 70)
+    expect(held).to be_between(10, 18)
     expect(described_class.lookup(format('%064d', 0), 'tag')).to eq("\0" * size)
+  ensure
+    described_class.instance_variable_set :@mem, held_before
   end
 end

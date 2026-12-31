@@ -48,7 +48,7 @@ const INDEX_MASK: i64 = (1 << INDEX_BITS) - 1;
 const GEN_MAX: u32 = (1 << (NID_BITS - INDEX_BITS)) - 1;
 // The slots an arena keeps whatever its pages use (some 9 MB), and how many pages it waits before it gives any of the rest
 // back (`RealmArena::shed_slots`): a suite whose big page comes every few examples keeps that page's room.
-const KEPT_SLOTS: usize = 1 << 14;
+const KEPT_SLOTS: usize = 1 << 13;
 const SHED_AFTER_PAGES: u32 = 16;
 
 // A stable reference to an arena node: which slot, and which generation of it. Held both as the JS

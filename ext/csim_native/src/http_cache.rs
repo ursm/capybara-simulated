@@ -284,9 +284,10 @@ const POLICY_FIELDS: [&str; 8] = ["cache-control", "pragma", "expires", "date", 
 const MAX_ENTRIES: usize = 4096;
 const MAX_BYTES: usize = 256 << 20;
 const MAX_ENTRY_BYTES: usize = MAX_BYTES / 8;
-// …and of what an app renders per request — its pages and JSON (`Stored::rendered`) — that no use takes without asking the
-// app again, so many bytes past a reset: a suite makes them by the example, a record's page at a URL of its own (some 25 MB
-// in Avo's 396), and no navigation after the reset takes one (`lookup_page`).
+// …and of what an app renders per request — its pages and JSON (`Stored::rendered`) — that are
+// asked of the app again at each use but a fetch's that says otherwise (`force-cache`, `only-if-cached`), so many bytes past
+// a reset: a suite makes them by the example, a record's page at a URL of its own (some 25 MB in Avo's 396), and no
+// navigation after the reset takes one (`lookup_page`).
 const MAX_RENDERED_BYTES: usize = 16 << 20;
 
 // A stored response's header fields — each name lowercased, its field lines combined as one value (`combine`) — and what
@@ -638,7 +639,7 @@ impl HttpCache {
     // #lookup_page(url) -> …for a navigation, of the page or of a frame: none stored, nor refreshed by a 304, before
     // the session's last reset, whatever asked for it then. Chrome 159 and Firefox 162 keep a fresh page across
     // Capybara's reset, and show it; here it would have what an example sees go by which ran before it, of rows rolled
-    // back since. What a page loads and a script fetches stays: assets, the app's to version.
+    // back since. What a page loads and a script fetches stays — assets, the app's to version — but for what `session_reset` sheds.
     fn lookup_page(&self, url: RString) -> Option<Entry> {
         self.lookup(url).filter(|entry| entry.0.kept().resets == self.resets())
     }
