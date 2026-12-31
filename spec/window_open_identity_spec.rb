@@ -26,6 +26,34 @@ RSpec.describe 'window.open choosing an existing navigable' do
     expect(poll_until { session.evaluate_script('frames[0]?.frames[0]?.result') }).to eq([true, true, true, true, true])
   end
 
+  # HTML's `document.open(url, name, features)`: "If this is not fully active, then throw an "InvalidAccessError"", else the
+  # window open steps.
+  it 'opens a window by document.open() of three arguments, and none of a document with no window' do
+    session = simulated_session(->(env) { [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=utf-8><title>#{env['PATH_INFO']}</title><p>kept</p>"]] })
+    session.visit '/'
+    opened = session.window_opened_by { session.execute_script("window.opened = document.open('/other', '', '')") }
+    session.within_window(opened) { expect(session.title).to eq('/other') }
+    expect(session.evaluate_script("[opened.closed, document.querySelector('p').textContent]")).to eq([false, 'kept'])
+    threw = "(() => { try { document.implementation.createHTMLDocument('').open('/x', '', ''); } catch (e) { return e.name; } })()"
+    expect(session.evaluate_script(threw)).to eq('InvalidAccessError')
+  end
+
+  # …the window as the script that asks has it (Chrome 159, Firefox 162), as `window.open` answers.
+  it "answers document.open() of three arguments with the caller's WindowProxy" do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><iframe id=fr srcdoc="<p>x</p>"></iframe>']] })
+    session.visit '/'
+    got = session.evaluate_script(<<~JS)
+      [
+        fr.contentDocument.open('', '_self', '') === fr.contentWindow,
+        fr.contentDocument.open('', '_top', '') === window,
+        Document.prototype.open.call(fr.contentDocument, '', '_self', '') === fr.contentWindow,
+        document.open('', '_self', '') === window,
+        fr.contentDocument.querySelector('p').textContent
+      ]
+    JS
+    expect(got).to eq([true, true, true, true, 'x'])
+  end
+
   # …and navigates its own window with history handling "auto": a new entry, even as its document loads, where a
   # `location.href` set then replaces it (HTML "Location-object navigate"; Chrome: `open(url, '_self')` pushes).
   %w[_self me].each do |target|

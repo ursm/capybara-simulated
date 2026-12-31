@@ -276,6 +276,7 @@
   (`getSelection.call(popup)`, the getters `Object.getOwnPropertyDescriptor()` finds) throw a SecurityError, where some read what it
   holds. What its `postMessage()` refuses is refused with the page's own errors, and once its frame is removed it has none of its
   frames. An object made with a window as its prototype keeps what is written to it, which went to the window.
+- `document.open(url, name, features)` opens a window, as `window.open` does.
 
 ### Content Security Policy
 
