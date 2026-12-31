@@ -1588,6 +1588,14 @@ impl Input {
     fn orthogonal_fill(&self) -> f64 {
         (self.orthogonal_room(self.orth_room) - Input::m(self.mt) - Input::m(self.mb)).max(0.0)
     }
+    // The room a replaced box of a ratio alone has for its width in a parent that has `room` for it: that, or — an orthogonal one —
+    // what its ratio makes of the room along its own lines.
+    fn ratio_room(&self, room: f64) -> f64 {
+        if !self.orthogonal {
+            return room;
+        }
+        replaced_box(&Input { height: f64::NAN, min_h: f64::NAN, max_h: f64::NAN, ..*self }, self.orthogonal_fill()).1
+    }
     // …with the heights of `other`.
     fn with_heights(self, Input { height, min_h, max_h, .. }: Input) -> Input {
         Input { height, min_h, max_h, ..self }
@@ -9725,7 +9733,8 @@ fn flex_row_sizes(
             (k.width + extra).max(edges)
         } else if k.replaced {
             content_based[p] = true;
-            replaced_own_width(&k, Some((content_w - Input::m(k.ml) - Input::m(k.mr)).max(0.0)))?
+            let room = (content_w - Input::m(k.ml) - Input::m(k.mr)).max(0.0);
+            replaced_own_width(&k, Some(if k.ratio_only { inputs[c].get().ratio_room(room) } else { room }))?
         } else {
             content_based[p] = true;
             // What the item's CONTENT wants, its BASIS-LESS edges corrected to the real ones: a percentage
@@ -14248,10 +14257,9 @@ fn shrink_to_fit_width(
     children: &[Vec<usize>],
 ) -> Option<f64> {
     let k = inputs[c].get();
-    // (…a replaced box of a ratio alone, with no size to shrink to, takes the room — an orthogonal one the room along its own
-    // lines, this width what its ratio makes of that)
+    // (…a replaced box of a ratio alone, with no size to shrink to, takes the room)
     if k.replaced && k.ratio_only {
-        return Some(if k.orthogonal { replaced_box(&k, k.orthogonal_fill()).1 } else { room });
+        return Some(k.ratio_room(room));
     }
     let (imin, imax) = if k.display == DISPLAY_TABLE && !k.orthogonal {
         // (…of a table, as its own layout has it, whatever its percentage columns add to its container)
