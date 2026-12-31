@@ -192,9 +192,12 @@ RSpec.describe 'a hijacked XHR' do
       [200, {'content-length' => '9', 'rack.hijack' => ->(_) { raise 'boom' }}, []]
     })
     raising, Capybara.raise_server_errors = Capybara.raise_server_errors, false
+    # (…as the driver is told: `has_title?` lets go of what it was told by then each time it looks)
+    told = []
+    allow(session.driver).to receive(:app_raised).and_wrap_original {|app_raised, error| told << error.message; app_raised.call(error) }
     session.visit '/'
     expect(session.has_title?('TypeError', wait: 10)).to be true
-    expect(session.driver.take_app_errors.values.map(&:message)).to eq ['boom']
+    expect(told).to eq ['boom']
   ensure
     Capybara.raise_server_errors = raising
   end
