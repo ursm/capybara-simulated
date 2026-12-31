@@ -447,11 +447,15 @@ fn style_flush_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackA
 // what starts the transitions a change since the last flush owes — the event loop woken for the frames one it started
 // needs from now on (timers.rs `wake_for_rendering`).
 pub(crate) fn styled(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<(), Terminated> {
-    crate::viewport::take(scope, cid)?;
-    brought_up(scope, cid)?;
+    fed(scope, cid)?;
     crate::dom::flush_style(scope, cid)?;
     crate::timers::wake_for_rendering(scope, cid);
     Ok(())
+}
+// …and all of that but the flush: what a question of the engine's own that styles what it asks about needs.
+pub(crate) fn fed(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<(), Terminated> {
+    crate::viewport::take(scope, cid)?;
+    brought_up(scope, cid)
 }
 // …realm `cid`'s, whichever realm's code reads it: the current one's here, another's by its own bindings, whose steps fetch
 // its sheets and take its frame viewport (native-query-shadow.js `styleFlushOf`).
