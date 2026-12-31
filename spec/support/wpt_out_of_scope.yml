@@ -138961,6 +138961,45 @@ css/css-break/underflow-from-next-page-print.html:
     and nothing a script or a session can ask reads a printed page. Fragmentation
     itself is in scope, over the columns of a multi-column container.'
 css/css-conditional/container-queries/idlharness.html:
+- name: CSSSupportsConditionRule interface object length
+  reason: 'No engine ships it: `CSSSupportsConditionRule` (css-conditional-5 #the-csssupportscondition-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the interface, and drop an
+    `@supports-condition` rule; measured 2026-12-31). Ruled out of scope by the user
+    2026-12-31 (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: CSSSupportsConditionRule interface object name
+  reason: 'No engine ships it: `CSSSupportsConditionRule` (css-conditional-5 #the-csssupportscondition-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the interface, and drop an
+    `@supports-condition` rule; measured 2026-12-31). Ruled out of scope by the user
+    2026-12-31 (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'CSSSupportsConditionRule interface: attribute name'
+  reason: 'No engine ships it: `CSSSupportsConditionRule` (css-conditional-5 #the-csssupportscondition-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the interface, and drop an
+    `@supports-condition` rule; measured 2026-12-31). Ruled out of scope by the user
+    2026-12-31 (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'CSSSupportsConditionRule interface: existence and properties of interface
+    object'
+  reason: 'No engine ships it: `CSSSupportsConditionRule` (css-conditional-5 #the-csssupportscondition-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the interface, and drop an
+    `@supports-condition` rule; measured 2026-12-31). Ruled out of scope by the user
+    2026-12-31 (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'CSSSupportsConditionRule interface: existence and properties of interface
+    prototype object'
+  reason: 'No engine ships it: `CSSSupportsConditionRule` (css-conditional-5 #the-csssupportscondition-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the interface, and drop an
+    `@supports-condition` rule; measured 2026-12-31). Ruled out of scope by the user
+    2026-12-31 (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'CSSSupportsConditionRule interface: existence and properties of interface
+    prototype object''s "constructor" property'
+  reason: 'No engine ships it: `CSSSupportsConditionRule` (css-conditional-5 #the-csssupportscondition-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the interface, and drop an
+    `@supports-condition` rule; measured 2026-12-31). Ruled out of scope by the user
+    2026-12-31 (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'CSSSupportsConditionRule interface: existence and properties of interface
+    prototype object''s @@unscopables property'
+  reason: 'No engine ships it: `CSSSupportsConditionRule` (css-conditional-5 #the-csssupportscondition-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the interface, and drop an
+    `@supports-condition` rule; measured 2026-12-31). Ruled out of scope by the user
+    2026-12-31 (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
 - name: ContainerQueryList interface object length
   reason: 'No engine ships it: `Element.matchContainer()` and `ContainerQueryList`
     (css-conditional-5 #the-matchContainer-method) is in neither Chrome 159 nor Firefox
@@ -139486,6 +139525,313 @@ css/css-flexbox/parsing/flex-basis-stretch-function.html:
     "fit-content(10px)")` and `"stretch(10px)"` false, for `width` too (the keywords
     they have); measured 2026-12-30). Ruled out of scope by the user 2026-12-30 (CLAUDE.md
     rule 1) until Chrome or Firefox ships it.'
+css/css-font-loading/idlharness.https.html:
+- name: 'FontFace interface: attribute features'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFace interface: attribute palettes'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFace interface: attribute variations'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFace interface: fontFace must inherit property "features" with the proper
+    type'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFace interface: fontFace must inherit property "palettes" with the proper
+    type'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFace interface: fontFace must inherit property "variations" with the
+    proper type'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: FontFaceFeatures interface object length
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: FontFaceFeatures interface object name
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFaceFeatures interface: existence and properties of interface object'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFaceFeatures interface: existence and properties of interface prototype
+    object'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFaceFeatures interface: existence and properties of interface prototype
+    object''s "constructor" property'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFaceFeatures interface: existence and properties of interface prototype
+    object''s @@unscopables property'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: FontFacePalette interface object length
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: FontFacePalette interface object name
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFacePalette interface: attribute length'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFacePalette interface: attribute usableWithDarkBackground'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFacePalette interface: attribute usableWithLightBackground'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFacePalette interface: existence and properties of interface object'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFacePalette interface: existence and properties of interface prototype
+    object'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFacePalette interface: existence and properties of interface prototype
+    object''s "constructor" property'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFacePalette interface: existence and properties of interface prototype
+    object''s @@unscopables property'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFacePalette interface: iterable<DOMString>'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: FontFacePalettes interface object length
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: FontFacePalettes interface object name
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFacePalettes interface: attribute length'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFacePalettes interface: existence and properties of interface object'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFacePalettes interface: existence and properties of interface prototype
+    object'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFacePalettes interface: existence and properties of interface prototype
+    object''s "constructor" property'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFacePalettes interface: existence and properties of interface prototype
+    object''s @@unscopables property'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFacePalettes interface: iterable<FontFacePalette>'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: FontFaceVariationAxis interface object length
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: FontFaceVariationAxis interface object name
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFaceVariationAxis interface: attribute axisTag'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFaceVariationAxis interface: attribute defaultValue'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFaceVariationAxis interface: attribute maximumValue'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFaceVariationAxis interface: attribute minimumValue'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFaceVariationAxis interface: attribute name'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFaceVariationAxis interface: existence and properties of interface object'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFaceVariationAxis interface: existence and properties of interface prototype
+    object'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFaceVariationAxis interface: existence and properties of interface prototype
+    object''s "constructor" property'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFaceVariationAxis interface: existence and properties of interface prototype
+    object''s @@unscopables property'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: FontFaceVariations interface object length
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: FontFaceVariations interface object name
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFaceVariations interface: existence and properties of interface object'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFaceVariations interface: existence and properties of interface prototype
+    object'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFaceVariations interface: existence and properties of interface prototype
+    object''s "constructor" property'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFaceVariations interface: existence and properties of interface prototype
+    object''s @@unscopables property'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+- name: 'FontFaceVariations interface: setlike<FontFaceVariationAxis>'
+  reason: 'No engine ships it: what a `FontFace` tells of its font: `features`, `variations`
+    and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)
+    is in neither Chrome 159 nor Firefox 162 (both lack the three members and the
+    five interfaces; measured 2026-12-31). Ruled out of scope by the user 2026-12-31
+    (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
 css/css-fonts/variations/font-weight-matching.html:
 - name: Test @font-face matching for weight 100
   reason: 'Glyph SHAPING (kerning): every face of the test is a CSSTest Weights font,
@@ -202797,6 +203143,45 @@ streams/readable-streams/owning-type.tentative.any.js:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+svg/idlharness.window.js:
+- name: ShadowAnimation interface object length
+  reason: 'No engine ships it: `ShadowAnimation` (SVG 2 #InterfaceShadowAnimation)
+    is in neither Chrome 159 nor Firefox 162 (both lack the interface; measured 2026-12-31).
+    Ruled out of scope by the user 2026-12-31 (CLAUDE.md rule 1) until Chrome or Firefox
+    ships it.'
+- name: ShadowAnimation interface object name
+  reason: 'No engine ships it: `ShadowAnimation` (SVG 2 #InterfaceShadowAnimation)
+    is in neither Chrome 159 nor Firefox 162 (both lack the interface; measured 2026-12-31).
+    Ruled out of scope by the user 2026-12-31 (CLAUDE.md rule 1) until Chrome or Firefox
+    ships it.'
+- name: 'ShadowAnimation interface: attribute sourceAnimation'
+  reason: 'No engine ships it: `ShadowAnimation` (SVG 2 #InterfaceShadowAnimation)
+    is in neither Chrome 159 nor Firefox 162 (both lack the interface; measured 2026-12-31).
+    Ruled out of scope by the user 2026-12-31 (CLAUDE.md rule 1) until Chrome or Firefox
+    ships it.'
+- name: 'ShadowAnimation interface: existence and properties of interface object'
+  reason: 'No engine ships it: `ShadowAnimation` (SVG 2 #InterfaceShadowAnimation)
+    is in neither Chrome 159 nor Firefox 162 (both lack the interface; measured 2026-12-31).
+    Ruled out of scope by the user 2026-12-31 (CLAUDE.md rule 1) until Chrome or Firefox
+    ships it.'
+- name: 'ShadowAnimation interface: existence and properties of interface prototype
+    object'
+  reason: 'No engine ships it: `ShadowAnimation` (SVG 2 #InterfaceShadowAnimation)
+    is in neither Chrome 159 nor Firefox 162 (both lack the interface; measured 2026-12-31).
+    Ruled out of scope by the user 2026-12-31 (CLAUDE.md rule 1) until Chrome or Firefox
+    ships it.'
+- name: 'ShadowAnimation interface: existence and properties of interface prototype
+    object''s "constructor" property'
+  reason: 'No engine ships it: `ShadowAnimation` (SVG 2 #InterfaceShadowAnimation)
+    is in neither Chrome 159 nor Firefox 162 (both lack the interface; measured 2026-12-31).
+    Ruled out of scope by the user 2026-12-31 (CLAUDE.md rule 1) until Chrome or Firefox
+    ships it.'
+- name: 'ShadowAnimation interface: existence and properties of interface prototype
+    object''s @@unscopables property'
+  reason: 'No engine ships it: `ShadowAnimation` (SVG 2 #InterfaceShadowAnimation)
+    is in neither Chrome 159 nor Firefox 162 (both lack the interface; measured 2026-12-31).
+    Ruled out of scope by the user 2026-12-31 (CLAUDE.md rule 1) until Chrome or Firefox
+    ships it.'
 svg/types/scripted/SVGGeometryElement.isPointInStroke-open-subpath-ends-meet.tentative.html:
 - name: 'open_butt: (40,40) is in the corner, outside both butt caps'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux

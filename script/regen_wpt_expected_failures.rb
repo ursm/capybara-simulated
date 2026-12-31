@@ -208,10 +208,10 @@ COLOUR_ALPHA = %r{
   ) |
   \Ahtml/dom/idlharness\.https\.html\ HTMLInputElement\ interface:\ .*\balpha\b
 }x
-# The features of the newer drafts that neither engine has (`CSS.supports` false, the member or the interface missing), ruled
-# out together (2026-12-30) until one ships them: each by its spec (and the id there), and what the two answered. What the
-# driver has of one stays, and is tested. Matched with a file's name and its subtest's, a space between — no
-# file's error or timeout, which may come of something else.
+# The features that neither engine has (`CSS.supports` false, the member or the interface missing), ruled out until one ships
+# them — the newer drafts' together (2026-12-30), those of older tests after (2026-12-31): each by its spec (and the id
+# there), and what the two answered. What the driver has of one stays, and is tested. Matched with a file's name and its
+# subtest's, a space between — no file's error or timeout, which may come of something else.
 NEITHER_SHIPS = {
   %r{\Acss/css-anchor-position/position-anchor-match-parent[.-]} =>
     ['`position-anchor: match-parent` (css-anchor-position-1 #position-anchor)', 'both have `CSS.supports("position-anchor", "match-parent")` false'],
@@ -265,10 +265,18 @@ NEITHER_SHIPS = {
   %r{\Awebsockets/constructor/(?:option-bag|target-address-space)\.any\.js } =>
     ['the options bag of the `WebSocket` constructor, `protocols` and `targetAddressSpace` (whatwg/websockets#76, open: not in the standard yet)',
      'both take `{}` for a subprotocol and throw a SyntaxError, reading no member of it; Chrome has `protocols` alone behind a flag, off by default',
-     '2026-12-31']
-}.transform_values {|what, answers, measured = '2026-12-30'|
+     '2026-12-31'],
+  %r{\Acss/css-font-loading/idlharness\.https\.html FontFace(?:Features|Variations|VariationAxis|Palettes?|(?= interface: .*\b(?:features|variations|palettes)\b)) } =>
+    ['what a `FontFace` tells of its font: `features`, `variations` and `palettes`, and their interfaces (css-font-loading-3 #font-face-interface)',
+     'both lack the three members and the five interfaces', '2026-12-31', '2026-12-31'],
+  %r{\Acss/css-conditional/container-queries/idlharness\.html CSSSupportsConditionRule } =>
+    ['`CSSSupportsConditionRule` (css-conditional-5 #the-csssupportscondition-interface)',
+     'both lack the interface, and drop an `@supports-condition` rule', '2026-12-31', '2026-12-31'],
+  %r{\Asvg/idlharness\.window\.js ShadowAnimation } =>
+    ['`ShadowAnimation` (SVG 2 #InterfaceShadowAnimation)', 'both lack the interface', '2026-12-31', '2026-12-31']
+}.transform_values {|what, answers, measured = '2026-12-30', ruled = '2026-12-30'|
   "No engine ships it: #{what} is in neither Chrome 159 nor Firefox 162 (#{answers}; measured #{measured}). Ruled out of scope " \
-    'by the user 2026-12-30 (CLAUDE.md rule 1) until Chrome or Firefox ships it.'
+    "by the user #{ruled} (CLAUDE.md rule 1) until Chrome or Firefox ships it."
 }.freeze
 def ruled_out_reason(rel, name = '')
   if rel.start_with?('css/css-masking/') && "#{rel} #{name}".include?('mask-border')
