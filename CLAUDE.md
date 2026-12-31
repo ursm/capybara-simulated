@@ -75,10 +75,11 @@ driver bug) only when one of these holds:
    `VideoTrack(List)` and text tracks out of a media file (2026-12-27); layout and
    animation worklets (2026-12-30), none of which either ships; paint
    worklets (2026-12-30), Chrome's alone; and a colour input's `alpha` (2026-12-30), until one of them ships it: a page
-   would submit another value here than in either; and, until one ships it, each new feature the tests of 2026-12-29 brought that neither
-   has (2026-12-30; `NEITHER_SHIPS` in `script/regen_wpt_expected_failures.rb` names them, with what each engine answered): the `switch`
-   checkbox, the `filter()` image function, the statement form of `@property`, `matchContainer()`, `extended` canvas tone mapping,
-   `link-parameters`, `half-border-box`, the options bag of the `WebSocket` constructor and the like. One either engine has is in scope.
+   would submit another value here than in either; and, until one ships it, each feature that neither has (those the tests of
+   2026-12-29 brought, 2026-12-30; those of older tests, 2026-12-31; `NEITHER_SHIPS` in `script/regen_wpt_expected_failures.rb`
+   names them, with what each engine answered): the `switch` checkbox, the `filter()` image function, the statement form of
+   `@property`, `matchContainer()`, `extended` canvas tone mapping, `link-parameters`, `half-border-box`, the options bag of the
+   `WebSocket` constructor, the `features`, `variations` and `palettes` of a `FontFace` and the like. One either engine has is in scope.
 
 Everything else is in scope — fix it, favouring spec over app-quirk.
 Cost and risk decide **priority and approach (incremental, perf-safe,
