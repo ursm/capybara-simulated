@@ -929,7 +929,8 @@ impl Walk<'_> {
             }
             // (…and what it owes after: its own block-ness, and a block ending it through an inline)
             if is_block {
-                if part.is_empty() {
+                // (…a block nobody can select ends no line of the selection)
+                if part.is_empty() && !(self.reading.is_selected() && selects_none(arena, c, &mut self.selectable)) {
                     self.textless = self.textless.max(before);
                 }
                 // (…its last line's end the end of what it wrote: the collapsible space there renders nothing)
