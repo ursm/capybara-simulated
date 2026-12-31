@@ -93,7 +93,12 @@ RSpec.describe 'percentage heights in quirks mode' do
   # (…whatever height it declares: Chrome and Firefox)
   it 'gives a table with no row no height' do
     table = ->(style, inside = '') { "<table id='t' style='#{style}'>#{inside}</table>" }
-    empty = [table.('height: 50%'), table.('height: 50px; min-height: 20px'), "<div style='display: flex; height: 80px'>#{table.('')}</div>"]
+    empty = [
+      table.('height: 50%'),
+      table.('height: 50px; min-height: 20px'),
+      table.('height: 50px', '<colgroup><col></colgroup>'),
+      "<div style='display: flex; height: 80px'>#{table.('')}</div>"
+    ]
     expect(heights(empty)).to all(eq(0))
     expect(heights([table.('height: 50%', '<tbody></tbody>'), table.('height: 50%', '<tr></tr>')])).to all(eq(0.5))
   end

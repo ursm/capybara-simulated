@@ -873,6 +873,16 @@ Firefox 162, but for those that give a date:
   where DOM's split inserts first (`range_contents_spec.rb`; 2027-01-01).
 - The resolved value of `grid-template` has the tracks of an axis as they are listed (`repeat(2, 1fr)`), where its longhands have the
   sizes in px, of which CSSOM has a shorthand serialized (`grid_track_listing_spec.rb`; 2027-01-01).
+- `<link rel=modulepreload as=text>` fires `error` and requests nothing, though both import text modules, where HTML has "A module preload
+  destination is "json", "style", "text", or a script-like destination" (`preload_destination_spec.rb`; 2027-01-01).
+- A vertical replaced box of a ratio alone asks nothing of an `auto` grid row, where CSS Grid 2 §12.1 has it "assume the available space
+  that it would have if any row with a definite max track sizing function had that size and all other rows were infinite"
+  (`layout_writing_modes_spec.rb`; 2027-01-01).
+- In quirks mode (`quirks_percentage_height_spec.rb`; 2027-01-01): the search for a percentage height's basis stops at a multi-column
+  container, and the root and the body give theirs less their margins, borders and padding, where Quirks §3.5 passes over every block
+  container of an `auto` height, to the initial containing block; and a table with no row or row group has no height of its own whatever
+  it declares, with a caption or a column too, and keeps its borders, where §3.10 has "border-style property of none", and leaves a table
+  with one of those two as it is.
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.
