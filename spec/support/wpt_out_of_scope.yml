@@ -196530,6 +196530,17 @@ html/semantics/forms/the-select-element/customizable-select/select-picker-popove
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+html/semantics/forms/the-select-element/customizable-select/selectedcontent-subtree-mutations.html:
+- name: selectedcontent moved into a select that becomes multiple before the microtask
+    runs is not updated.
+  reason: 'The test holds text HTML has withdrawn (CLAUDE.md rule 1, case 3): it asserts
+    "selectedcontent should not be updated once its select has the multiple attribute."
+    The current text, "perform a select''s pending selectedcontent update": "If select
+    has the multiple attribute, then clone a select''s options into its descendant selectedcontent
+    elements", and of the element: "When the select element has a multiple attribute,
+    the selectedcontent element instead contains a copy of every option element in the
+    select element''s list of options." (2027-01-01; Chrome 159 passes, Firefox 162 has
+    no <selectedcontent>.)'
 html/semantics/forms/the-select-element/customizable-select/selectedcontentelement-attr.tentative.html:
 - name: The selectedcontentelement attribute should set up an association between
     a select and a selectedcontent.

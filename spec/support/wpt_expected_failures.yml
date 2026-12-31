@@ -12213,9 +12213,6 @@ html/semantics/forms/the-select-element/customizable-select/select-pseudo-open-s
 html/semantics/forms/the-select-element/customizable-select/selectedcontent-custom-element-reactions.html:
 - The parser's clone of a custom element is upgraded and connected before the next
   script runs
-html/semantics/forms/the-select-element/customizable-select/selectedcontent-subtree-mutations.html:
-- selectedcontent moved into a select that becomes multiple before the microtask runs
-  is not updated.
 html/semantics/forms/the-select-element/customizable-select/switch-picker-appearance.html:
 - Basic functionality of select picker with appearance:auto
 - Basic functionality of select picker with appearance:none
