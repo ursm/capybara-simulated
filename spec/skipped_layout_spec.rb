@@ -134,6 +134,23 @@ RSpec.describe 'the layout of skipped contents' do
     expect(asked).to eq(%w[/shown.ttf /skipped.ttf])
   end
 
+  it 'is one of all of them, however deep they are nested, as it is asked for whole', :engine_global do
+    session = open_page('<select id="s" size="3"><option>one<option>two</select><div id="d"></div>')
+    session.execute_script(<<~JS)
+      let at = d;
+      for (let k = 0; k < 50; k++) {
+        at = at.appendChild(document.createElement('div'));
+        at.style.contentVisibility = 'hidden';
+      }
+      at.append('text');
+    JS
+    frames session
+    passes = -> { session.evaluate_script('RustyRacer.steps.layoutPasses()') }
+    before = passes.call
+    session.find('#s').send_keys :down
+    expect(passes.call - before).to be < 10
+  end
+
   describe 'leaves as it was' do
     it 'a box of no size clipped away, whatever a box in it skips' do
       session = open_page(<<~HTML)

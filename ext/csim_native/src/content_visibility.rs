@@ -549,12 +549,29 @@ impl RealmArena {
             return false;
         }
         // (…with those of any box in them that what is asked for is in too)
-        wanted.extend(self.skipping_around(asked));
-        if self.content_visibility.opened.borrow().len() + wanted.len() > MOST_OPENED {
-            wanted.extend(self.content_visibility.left_out.borrow().iter());
+        let around = self.skipping_around(asked);
+        let many = self.content_visibility.opened.borrow().len() + wanted.len() + around.len() > MOST_OPENED;
+        if many {
+            wanted = self.left_out_of(Contents::All);
         }
+        // (…and, asked for whole, with those of every box in them, each of which would take a layout of its own to be found)
+        if many || matches!(asked, Contents::All | Contents::Within(_)) {
+            wanted = wanted.into_iter().flat_map(|id| self.skipping_in(id)).collect();
+        }
+        wanted.extend(around);
         self.open_contents(wanted);
         true
+    }
+    // The boxes in box `id`, itself among them, that skip their contents.
+    fn skipping_in(&self, id: NodeId) -> Vec<NodeId> {
+        let (mut out, mut todo) = (Vec::new(), vec![id]);
+        while let Some(at) = todo.pop() {
+            if crate::rendered::skips(self, at) {
+                out.push(at);
+            }
+            todo.extend(self.get(at).into_iter().flat_map(|n| flat_children(self, n)));
+        }
+        out
     }
     // …those of the boxes around it that skip them, before a layout.
     pub(crate) fn open_around(&self, asked: Contents<'_>) {
