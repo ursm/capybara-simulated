@@ -186,6 +186,8 @@
   Nothing moves it before that: its content emptied and filled again meanwhile, it is where it was.
 - A scroller in a closed `<details>`, or in other skipped contents, is adjusted as it is shown by what was last seen of it, however
   much was changed, removed or hidden meanwhile.
+- A scroller moved back to the end of content that shrank keeps in place what it shows there as the content changes again, and one whose
+  content runs the other way from now on is at its start.
 - **A range is slid by the pointer**: a click on the track of an `<input type=range>` brings its thumb there, and `drag_to` from it takes
   the thumb along, with an `input` for each value and a `change` at the release. A click on the thumb leaves it where it is. A thumb the
   page draws (`::-webkit-slider-thumb` of `appearance: none`) is as wide as its style has it.

@@ -31,7 +31,7 @@ use style::values::computed::OverflowAnchor;
 
 use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeId, RealmArena};
-use crate::geometry::{box_children, box_style, contained, flat_inclusive_ancestor, flat_parent, has_offset, laid, placed_box, reach, scroll_shift, scrolled_children, transform_chain, transformed_rect};
+use crate::geometry::{box_children, box_style, contained, flat_inclusive_ancestor, flat_parent, has_offset, laid, placed_box, reach, scroll_range, scroll_shift, scrolled_children, transform_chain, transformed_rect};
 use crate::layout::{CLIP_SCROLLS, CLIP_X, CLIP_Y, POSITION_ABSOLUTE, POSITION_FIXED, POSITION_STICKY};
 use crate::scroll_into_view::{inset, rect_in, scroll_padding};
 use crate::walk::Side;
@@ -318,12 +318,16 @@ fn settled(arena: &RealmArena, s: NodeId, held: &mut Held, triggers: &Triggers, 
     }
     let Held { anchor, offset, .. } = held;
     let Some(at) = sc.at(arena, anchor.node) else { return false };
+    let Some([min, max]) = scroll_range(arena, s).map(|range| range[sc.axis]) else { return false };
     let delta = at - anchor.at;
     // (…nor by one in a box that goes with other scrolling than the scroller's, that of what it is placed by: anchors.rs)
     if delta == 0.0 || !within(arena, &sc, Some(anchor.node), |n| crate::anchors::is_carried(arena, n)) {
-        return true;
+        // (…one the range alone scrolled has its anchor selected anew, §2.1.1: Firefox 162; Chrome 159 keeps the one it had. The
+        // range an adjustment ends at does not, being one "originating from scroll anchoring": both)
+        return (min..=max).contains(offset);
     }
-    if suppressed(arena, s, anchor.node, triggers) {
+    // (…nor for an offset the scroller has no more of, scrolled from its other edge now: Chrome and Firefox)
+    if *offset < 0.0 && min == 0.0 || *offset > 0.0 && max == 0.0 || suppressed(arena, s, anchor.node, triggers) {
         return false;
     }
     let Some(node) = arena.get(s) else { return false };

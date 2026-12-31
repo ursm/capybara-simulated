@@ -301,6 +301,36 @@ RSpec.describe 'scroll anchoring' do
     end
   end
 
+  # …and one whose range its layout turned the other way has no offset left to adjust (Chrome 159, Firefox 162).
+  it 'leaves a scroller of the other direction at its start' do
+    session = simulated_session(page_app(<<~HTML))
+      <div id="s" style="height:200px;overflow:auto;display:flex;flex-direction:column-reverse">
+        #{'<div style="flex:none;height:50px"></div>' * 12}
+      </div>
+    HTML
+    session.visit '/'
+    ['s.scrollTop = -270', "s.style.display = 'block'"].each do |script|
+      session.execute_script(script)
+      session.driver.browser.advance_virtual_clock_ms(100)
+    end
+    expect(session.evaluate_script('s.scrollTop')).to eq(0)
+  end
+
+  # …nor does one moved back to where its content ends now keep the anchor it had: it selects another there (CSS Scroll
+  # Anchoring 1 §2.1.1, "The scroll position of the scrolling box changes"; Firefox 162, where Chrome 159 keeps it: 290).
+  it 'selects another anchor where its content ends' do
+    session = simulated_session(page_app(<<~HTML))
+      <style>.row { height: 50px }</style>
+      <div id="s" style="height:200px;overflow:auto">#{(1..12).map {|i| %(<div class="row" id="r#{i}"></div>) }.join}</div>
+    HTML
+    session.visit '/'
+    ['s.scrollTop = 350', 'r12.remove(); r11.remove(); r10.remove(); s.offsetTop', "r7.style.height = '90px'"].each do |script|
+      session.execute_script(script)
+      session.driver.browser.advance_virtual_clock_ms(100)
+    end
+    expect(session.evaluate_script('s.scrollTop')).to eq(250)
+  end
+
   # …and in a `content-visibility: auto` box far away, by the rendering update that shows it: no script reads a thing.
   it 'adjusts a scroller as the page is scrolled to it' do
     session = simulated_session(page_app(<<~HTML))
