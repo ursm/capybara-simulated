@@ -111,6 +111,9 @@ jobs:
       - uses: ./.github/actions/rust-cache
       - run: bundle exec rake compile
 
+      # Ubuntu lets no unprivileged process count its own instructions (4); 2 does, for user space alone.
+      - run: sudo sysctl kernel.perf_event_paranoid=2
+
       # A bare `rspec` (no ci-rspec retry): the counts are deterministic and the instructions steady
       # well within what is allowed them, so a red is a real change.
       - run: bundle exec rspec spec/perf_gate
