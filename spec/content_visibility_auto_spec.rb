@@ -503,19 +503,132 @@ RSpec.describe 'content-visibility: auto' do
       end
     end
 
-    it 'stops their CSS animations, which go on from there as they are shown' do
-      inner = '<style>@keyframes grow { from { width: 0 } to { width: 100px } }</style><div id="g" style="height:100px;animation:grow .2s linear forwards">g</div>'
-      got   = answer(auto(inner:), <<~JS)
-        const at = [];
-        for (const type of ['animationstart', 'animationend']) g.addEventListener(type, () => at.push(type));
-        const wait = (ms) => new Promise((done) => setTimeout(done, ms));
-        await wait(500);
-        at.push(getComputedStyle(g).width, g.getAnimations()[0].playState);
-        scrollTo(0, 9000);
-        await wait(500);
-        return [...at, getComputedStyle(g).width];
-      JS
-      expect(got).to eq(['0px', 'running', 'animationstart', 'animationend', '100px'])
+    describe 'of their animations and transitions' do
+      # `#g` moved 100px in a second by `kind`, `heard` of what that tells, and `now()`: the state and time of it, and where its style
+      # has `#g`.
+      def animated(kind, script, **page)
+        start = {
+          animation:  'g.className = "slides"; const it = g.getAnimations()[0];',
+          transition: 'g.className = "eases"; getComputedStyle(g).marginLeft; g.style.marginLeft = "100px"; const it = g.getAnimations()[0];',
+          script:     'const it = g.animate([{marginLeft: 0}, {marginLeft: "100px"}], {duration: 1000, fill: "forwards"}); it.onfinish = () => heard.push("finish");'
+        }
+        style = <<~HTML
+          <style>
+            @keyframes slide { from { margin-left: 0 } to { margin-left: 100px } }
+            .slides { animation: slide 1s linear forwards }
+            .eases { transition: margin-left 1s linear }
+          </style>
+        HTML
+        answer(style + auto(**page), <<~JS)
+          const heard = [];
+          for (const type of ['animationstart', 'animationend', 'transitionstart', 'transitionend']) document.addEventListener(type, () => heard.push(type));
+          const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+          const near = (n, step) => Math.round(n / step) * step;
+          await frames();
+          #{start.fetch(kind)}
+          let finished = false;
+          it.finished.then(() => { finished = true });
+          const now = () => [it.playState, near(it.currentTime, 200), near(parseFloat(getComputedStyle(g).marginLeft), 20), finished, heard.splice(0)];
+          #{script}
+        JS
+      end
+
+      # Where css-contain-2 §4 has them "not advance in their timeline".
+      it 'lets one that was running run on, and tells of it, and shows it, once they are shown again' do
+        script = <<~JS
+          await wait(400);
+          scrollTo(0, 9000);
+          await wait(1200);
+          const away = [...now(), document.getAnimations().length];
+          scrollTo(0, 0);
+          await frames(5);
+          return [away, now()];
+        JS
+        expect(animated(:animation, script, above: 0)).to eq([['finished', 1600, 40, false, ['animationstart'], 1], ['finished', 1000, 100, true, ['animationend']]])
+        expect(animated(:transition, script, above: 0)).to eq([['finished', 1600, 40, false, ['transitionstart'], 1], ['finished', 1000, 100, true, ['transitionend']]])
+        expect(animated(:script, script, above: 0)).to eq([['finished', 1000, 100, true, ['finish'], 1], ['finished', 1000, 100, true, []]])
+      end
+
+      it 'does as much where the contents of a box are hidden as one runs' do
+        script = <<~JS
+          await wait(400);
+          v.style.contentVisibility = 'hidden';
+          await wait(400);
+          const away = now();
+          v.style.contentVisibility = 'visible';
+          await frames(5);
+          return [away, now()];
+        JS
+        shown = {animation: 'animationstart', transition: 'transitionstart'}.map {|kind, started| [animated(kind, script, above: 0), started] }
+        expect(shown).to all(satisfy {|(away, back), started| away == ['running', 800, 40, false, [started]] && back == ['running', 800, 80, false, []] })
+        expect(animated(:script, script, above: 0).first).to eq(['running', 800, 80, false, []])
+      end
+
+      # Pending till then by the text, as in Firefox; Chrome has it run.
+      it 'starts one made in them once they are shown, as of when a script read it' do
+        script = <<~JS
+          await wait(340);
+          const away = [...now(), it.pending];
+          scrollTo(0, 9000);
+          await frames(5);
+          const shown = now();
+          await wait(800);
+          return [away, shown, now()];
+        JS
+        expect(animated(:animation, script)).to eq([['running', 0, 0, false, [], true], ['running', 400, 40, false, ['animationstart']], ['finished', 1000, 100, true, ['animationend']]])
+        expect(animated(:transition, script)).to eq([['running', 0, 0, false, [], true], ['running', 400, 40, false, ['transitionstart']], ['finished', 1000, 100, true, ['transitionend']]])
+      end
+
+      # …which neither engine makes before that: a section's entrance is seen as the user comes to it.
+      it 'starts one nothing has read as they are shown' do
+        style  = '<style>@keyframes slide { to { margin-left: 100px } } #g { animation: slide 1s linear forwards }</style>'
+        script = <<~JS
+          await new Promise((done) => setTimeout(done, 1500));
+          %s
+          await frames(5);
+          const [it] = g.getAnimations();
+          return [it.playState, it.currentTime < 200];
+        JS
+        shown = [
+          [auto, 'scrollTo(0, 9000);'],
+          ['<div id="v" style="content-visibility:hidden"><div id="g">text</div></div>', 'v.style.contentVisibility = "visible";'],
+          ['<details id="v"><summary>more</summary><div id="g">text</div></details>', 'v.open = true;']
+        ].map {|body, show| answer(style + body, format(script, show)) }
+        expect(shown).to all(eq(['running', true]))
+        read = 'getComputedStyle(g).marginLeft; await new Promise((done) => setTimeout(done, 1500)); scrollTo(0, 9000);'
+        expect(answer(style + auto, format(script, read))).to eq(['finished', false])
+      end
+
+      # Firefox's, with the text; Chrome has it run on from there.
+      it 'starts one a script has moved from where that left it' do
+        script = 'await wait(300); it.currentTime = 200; await wait(600); scrollTo(0, 9000); await frames(5); return [it.playState, it.currentTime < 400]'
+        expect(animated(:animation, script)).to eq(['running', true])
+      end
+
+      it 'cancels a transition that has ended in them, whose end nothing was told of' do
+        cancel = 'heard.length = 0; document.addEventListener("transitioncancel", () => heard.push("cancel")); %s; await frames(5); return heard'
+        script = "await wait(400); scrollTo(0, 9000); await wait(1200); #{cancel}"
+        gone   = ['g.style.cssText = "transition:none;margin-left:7px"', 'g.style.display = "none"']
+        expect(gone.map {|change| animated(:transition, format(script, change), above: 0) }).to all(eq(['cancel']))
+      end
+
+      it 'cancels one that loses its timeline' do
+        script = <<~JS
+          document.addEventListener('animationcancel', () => heard.push('cancel'));
+          await wait(400);
+          scrollTo(0, 9000);
+          await wait(200);
+          it.timeline = null;
+          await frames();
+          return [g.getAnimations().length, heard];
+        JS
+        expect(animated(:animation, script, above: 0)).to eq([0, %w[animationstart cancel]])
+      end
+
+      it 'tells at once of the whole of one that began and ended in them' do
+        script = 'await wait(1200); const away = now(); scrollTo(0, 9000); await frames(5); return [away, now()]'
+        expect(animated(:animation, script)).to eq([['running', 0, 0, false, []], ['finished', 1000, 100, true, %w[animationstart animationend]]])
+      end
     end
   end
 

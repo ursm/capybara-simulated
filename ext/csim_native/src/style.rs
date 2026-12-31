@@ -2704,17 +2704,17 @@ impl StyleEngine {
         op(&mut self.web_animations)
     }
 
-    // The document timeline at `now`, before anything reads or moves an animation: those in skipped contents stay where they are.
+    // The document timeline at `now`, before anything reads or moves an animation.
     pub(crate) fn timeline_to(&mut self, arena: &RealmArena, now: f64) {
         if self.web_animations.timeline_time != Some(now) {
-            self.stop_skipped(arena);
+            self.find_skipped_animations(arena);
             self.web_animations_op(|model| model.set_timeline_time(now));
         }
     }
-    // The CSS animations and transitions of what the page skips now, stopped until it is shown (CSS Contain 2 §4: "existing
-    // animations do not advance in their timeline"; Firefox. Chrome's go on, with no event or style of theirs until then).
-    pub(crate) fn stop_skipped(&mut self, arena: &RealmArena) {
+    // The CSS animations and transitions of what the page skips now (`Animations::skipped`).
+    pub(crate) fn find_skipped_animations(&mut self, arena: &RealmArena) {
         if !arena.content_visibility.may_skip() {
+            self.web_animations.skipped.clear();
             return;
         }
         let model = &self.web_animations;
@@ -2722,8 +2722,20 @@ impl StyleEngine {
             let owner = model.animations.get(id).and_then(|a| a.css.as_ref()?.owner.as_ref());
             owner.is_some_and(|owner| owner.pseudo.is_some() && crate::rendered::skips(arena, owner.node) || crate::content_visibility::in_skipped_contents(arena, owner.node))
         };
-        let stopped = model.css_by_owner.iter().filter(skipped).collect();
-        self.web_animations.stopped = stopped;
+        let skipped = model.css_by_owner.iter().filter(skipped).collect();
+        self.web_animations.skipped = skipped;
+    }
+
+    // A script read the style of `id`: with it, on a page that may skip it, those of the CSS animations of what it is in.
+    pub(crate) fn read_animations_around(&mut self, arena: &RealmArena, id: NodeId) {
+        let model = &mut self.web_animations;
+        if model.css_by_owner.is_empty() || !arena.content_visibility.may_skip() {
+            return;
+        }
+        for at in crate::geometry::flat_ancestry(arena, id) {
+            let read: Vec<_> = model.css_by_owner.of_node(at).collect();
+            read.into_iter().for_each(|id| model.read(id));
+        }
     }
 
     // A shorthand's value in `style`, as CSSOM's `getPropertyValue` gives it: its longhands' resolved values serialized
@@ -3655,9 +3667,8 @@ impl StyleEngine {
             self.restyled_to.clear();
         }
         self.clock = now_ms;
-        // (…with the time as it was, one to be stopped is by the next frame, which one that no more is runs on from)
-        if self.web_animations.timeline_time != Some(now_ms) || !self.web_animations.stopped.is_empty() {
-            self.stop_skipped(arena);
+        if self.web_animations.timeline_time != Some(now_ms) {
+            self.find_skipped_animations(arena);
         }
         self.web_animations.set_timeline_time(now_ms);
         let restyle = self.web_animations.take_targets_to_restyle();

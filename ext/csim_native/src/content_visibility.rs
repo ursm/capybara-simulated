@@ -608,7 +608,8 @@ fn update_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
 
 // Realm `cid`'s page told of each `auto` box that has started or stopped skipping its contents since it was last told, a task
 // each (css-contain-2 §4.3) — and of one first looked at, whichever it does (both engines and the WPT), or skipped with what it is
-// in before it was (Firefox; Chrome tells nothing of that).
+// in before it was (Firefox; Chrome tells nothing of that). One update's in the order of the document, whatever made them: the
+// text has none, nor has Firefox one that holds from page to page, and Chrome's goes by the cause.
 fn tell(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     let arena = realm(scope, cid);
     let mut changes: Vec<_> = arena.content_visibility.known.borrow().iter().filter_map(|(_, id, known)| {

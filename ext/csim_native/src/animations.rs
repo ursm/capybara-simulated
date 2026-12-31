@@ -358,6 +358,15 @@ pub(crate) struct Effect {
     pub(crate) orphaned: bool,
 }
 
+// When the pending task of an animation in skipped contents is due: as those are shown, neither engine having made it before
+// (nor Firefox gone on with one a script has moved since); or, once a script has read it, at the next frame, its time then.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Due {
+    Shown,
+    Read,
+    At(f64),
+}
+
 // A task an animation has pending until its timeline's next frame (§4.4.4 – §4.4.10): a play or a pause that takes
 // its time from the frame it becomes ready in.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -456,6 +465,8 @@ pub(crate) struct Animation {
     pub(crate) playback_rate: f64,
     pub(crate) pending_playback_rate: Option<f64>,
     pub(crate) pending: Option<PendingTask>,
+    // …and when that task is due to have run, of one in skipped contents (`Animations::skipped`).
+    due: Due,
     previous_current_time: Option<f64>,
     // A finish notification queued for the next microtask checkpoint (§4.4.15), which `finish_notification` runs.
     pub(crate) finish_notification_queued: bool,
@@ -505,9 +516,11 @@ pub(crate) struct Animations {
     // The elements whose animations' properties changed — an effect came or went, or its keyframes changed — since a
     // flush last took them (`take_retargeted`) to look again at what they set (`StyleEngine::reconcile_animated`).
     retargeted: Vec<NodeId>,
-    // The CSS animations and transitions of elements in contents the page skips, which stop where they are until those are shown
-    // (`StyleEngine::stop_skipped`).
-    pub(crate) stopped: rustc_hash::FxHashSet<AnimationId>,
+    // The CSS animations and transitions of what is in contents the page skips (`StyleEngine::find_skipped_animations`). Time
+    // goes on for them, but nothing is told or styled of it until those contents are shown: Chrome and Firefox both, where
+    // css-contain-2 §4 has them "not advance in their timeline". One made in them is pending until then (Firefox and the text;
+    // Chrome has one a script has read run), and starts as `Animation::due` says.
+    pub(crate) skipped: rustc_hash::FxHashSet<AnimationId>,
     // The CSS animations each target owns, which style asks about every restyle.
     pub(crate) css_by_owner: ByTarget<AnimationId>,
     // Style change events that started transitions, counted: a transition's place among its owner's.
@@ -916,6 +929,7 @@ impl Animations {
                 playback_rate: 1.0,
                 pending_playback_rate: None,
                 pending: None,
+                due: Due::Shown,
                 previous_current_time: None,
                 finish_notification_queued: false,
                 ready: PromiseState { generation: 0, settled: true },
@@ -937,6 +951,7 @@ impl Animations {
     pub(crate) fn set_timeline(&mut self, id: AnimationId, timeline: Option<f64>) {
         let Some(a) = self.animations.get_mut(&id) else { return };
         a.timeline = timeline;
+        a.due = Due::Shown;
         if a.start_time.is_some() {
             a.hold_time = None;
         }
@@ -1080,8 +1095,16 @@ impl Animations {
     // …a script moved where it stands on its timing: its start time, its current time, its effect or its effect's timing
     // — which, a CSS animation's, no rendering update has looked at since (`Css::seeked`).
     pub(crate) fn script_timed(&mut self, id: AnimationId) {
-        if let Some(css) = self.animations.get_mut(&id).and_then(|a| a.css.as_mut()) {
+        let Some(a) = self.animations.get_mut(&id) else { return };
+        a.due = Due::Shown;
+        if let Some(css) = a.css.as_mut() {
             css.seeked = true;
+        }
+    }
+    // …and a script read it, or a style it is in.
+    pub(crate) fn read(&mut self, id: AnimationId) {
+        if let Some(a) = self.animations.get_mut(&id).filter(|a| a.pending.is_some() && a.due == Due::Shown) {
+            a.due = Due::Read;
         }
     }
 
@@ -1164,6 +1187,7 @@ impl Animations {
             a.ready.replace(false);
         }
         a.pending = Some(PendingTask::Play);
+        a.due = Due::Shown;
         self.update_finished_state(id, false, false);
         Ok(())
     }
@@ -1194,6 +1218,7 @@ impl Animations {
             a.ready.replace(false);
         }
         a.pending = Some(PendingTask::Pause);
+        a.due = Due::Shown;
         self.update_finished_state(id, false, false);
         Ok(())
     }
@@ -1286,7 +1311,9 @@ impl Animations {
         };
         let timeline = self.timeline_time_of(&self.animations[&id]);
         let current = self.current_time(id);
-        self.animations.get_mut(&id).unwrap().pending_playback_rate = Some(rate);
+        let a = self.animations.get_mut(&id).unwrap();
+        a.pending_playback_rate = Some(rate);
+        a.due = Due::Shown;
         if self.animations[&id].pending.is_some() {
             return;
         }
@@ -1416,7 +1443,7 @@ impl Animations {
                 continue;
             }
             // (…a pending task left to the update's commit, after its animation frame callbacks — `commit_pending`)
-            if pending.is_none() && !self.stopped.contains(&id) {
+            if pending.is_none() && !self.skipped.contains(&id) {
                 self.update_finished_state(id, false, false);
             }
         }
@@ -1424,7 +1451,8 @@ impl Animations {
         // but for one this update's own earlier steps made: `Css::fresh`)
         self.in_update = false;
         for &id in &ids {
-            let owes = !self.stopped.contains(&id) && self.animations.get(&id).is_some_and(|a| {
+            // (…one in skipped contents once those are shown, or as it loses its timeline)
+            let owes = self.animations.get(&id).filter(|a| a.timeline.is_none() || !self.skipped.contains(&id)).is_some_and(|a| {
                 a.css.as_ref().is_some_and(|c| {
                     a.pending.is_none() || (matches!(c.kind, crate::css::CssKind::Transition(_)) && !c.fresh)
                 })
@@ -1445,14 +1473,22 @@ impl Animations {
     // queued for that next update to send (a `cancel()` in its `ready` reaction owes an `animationcancel` from there).
     pub(crate) fn commit_pending(&mut self, now: f64) {
         self.set_timeline_time(now);
-        let mut ids: Vec<(u64, AnimationId)> = self.animations.iter().filter(|(id, a)| a.pending.is_some() && !self.stopped.contains(id)).map(|(&id, a)| (a.sequence, id)).collect();
+        let mut ids: Vec<(u64, AnimationId)> = self.animations.iter().filter(|(_, a)| a.pending.is_some()).map(|(&id, a)| (a.sequence, id)).collect();
         ids.sort_unstable();
         for (_, id) in ids {
             let a = &self.animations[&id];
-            match (a.pending, self.timeline_time_of(a)) {
-                (Some(PendingTask::Play), Some(ready)) => self.run_pending_play(id, ready),
-                (Some(PendingTask::Pause), Some(ready)) => self.run_pending_pause(id, ready),
-                _ => continue,
+            let Some((task, now)) = a.pending.zip(self.timeline_time_of(a)) else { continue };
+            let due = a.due;
+            if self.skipped.contains(&id) {
+                if due == Due::Read {
+                    self.animations.get_mut(&id).unwrap().due = Due::At(now);
+                }
+                continue;
+            }
+            let ready = if let Due::At(time) = due { time } else { now };
+            match task {
+                PendingTask::Play => self.run_pending_play(id, ready),
+                PendingTask::Pause => self.run_pending_pause(id, ready),
             }
             self.touch(id);
             if let Some(css) = self.animations.get_mut(&id).and_then(|a| a.css.as_mut()) {
@@ -1472,20 +1508,14 @@ impl Animations {
         if self.inactive || self.timeline_time == Some(now) {
             return;
         }
-        let passed = now - self.timeline_time.replace(now).unwrap_or(now);
-        // (…one that is stopped starting later by as long)
-        for id in &self.stopped {
-            if let Some(start) = self.animations.get_mut(id).and_then(|a| a.start_time.as_mut()) {
-                *start += passed;
-            }
-        }
+        self.timeline_time = Some(now);
         // (…every animation whose current time the timeline's carries: a start time and no hold — one that has just
         // run past its end included — and whose finished state follows, as a frame's would: held at its end.)
         // (In composite order: what each queues — a finish notification — goes out in it.)
         let mut moving: Vec<(u64, AnimationId)> = self
             .animations
             .iter()
-            .filter(|(id, a)| a.start_time.is_some() && a.hold_time.is_none() && a.pending.is_none() && !self.stopped.contains(id))
+            .filter(|(id, a)| a.start_time.is_some() && a.hold_time.is_none() && a.pending.is_none() && !self.skipped.contains(id))
             .map(|(&id, a)| (a.sequence, id))
             .collect();
         moving.sort_unstable();
@@ -1551,9 +1581,12 @@ impl Animations {
         }
         let mut best: Option<f64> = None;
         for (&id, a) in &self.animations {
-            let due = if a.timeline.is_none() || self.stopped.contains(&id) {
+            let due = if a.timeline.is_none() {
                 None
-            } else if a.pending.is_some() {
+            } else if self.skipped.contains(&id) {
+                (a.pending.is_some() && a.due == Due::Read).then_some(0.0)
+            } else if a.pending.is_some() || a.hold_time.is_none() && self.play_state(id) == PlayState::Finished {
+                // (…one that ended in skipped contents now shown, its finished state yet to follow)
                 Some(0.0)
             } else if self.play_state(id) == PlayState::Running && a.playback_rate != 0.0 {
                 let current = self.current_time(id).unwrap_or(0.0);
@@ -1619,6 +1652,10 @@ impl Animations {
         let Some(timing) = a.effect.and_then(|e| self.computed_timing(e)) else { return false };
         // (…one still running as its document went, too, though it has no current time any more: Chrome and Firefox)
         if self.inactive && a.start_time.is_some() && timing.local_time.is_none() {
+            return true;
+        }
+        // (…and one that has run on past its end in contents the page skips, until they are shown: both again)
+        if self.skipped.contains(&id) && timing.local_time.is_some() && a.start_time.is_some() && a.hold_time.is_none() {
             return true;
         }
         timing.progress.is_some()

@@ -589,7 +589,12 @@ fn resolved_value_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     let pseudo = (!args.get(1).is_null_or_undefined()).then(|| args.get(1).to_rust_string_lossy(scope));
     let name = args.get(2).to_rust_string_lossy(scope);
     let laid_out = args.get(3).is_true();
-    match settled_read(scope, |engine, arena, now| resolved_value(engine, arena, id, pseudo.as_deref(), &name, laid_out, now)) {
+    let value = settled_read(scope, |engine, arena, now| {
+        let value = resolved_value(engine, arena, id, pseudo.as_deref(), &name, laid_out, now);
+        engine.read_animations_around(arena, id);
+        value
+    });
+    match value {
         Some(Resolved::Value(v)) => {
             if let Some(s) = v8::String::new(scope, &v) {
                 rv.set(s.into());

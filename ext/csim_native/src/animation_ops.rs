@@ -75,7 +75,7 @@ fn frame_delay(scope: &mut v8::PinScope<'_, '_>, realm: i32, iterations: bool) -
         }
         let Some(arena) = d.arena.enter_known(realm) else { return };
         engine.timeline_to(arena, now);
-        engine.stop_skipped(arena);
+        engine.find_skipped_animations(arena);
         delay = engine.web_animations.next_frame_delay(iterations);
     });
     let event_loop = &dom(scope).arena.event_loop;
@@ -818,6 +818,8 @@ fn anim_adopt(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         let model = &mut engine.web_animations;
         let Some(a) = model.animations.get_mut(&id) else { return };
         a.handled = true;
+        model.read(id);
+        let Some(a) = model.animations.get(&id) else { return };
         let effect = a.effect;
         let (name, kind) = match &a.css {
             Some(css) => (Some(css.name()), if css.transition().is_some() { "transition" } else { "animation" }),

@@ -7201,7 +7201,7 @@ fn style_tick_unguarded(
     // gone from the document since the last canceled or let go before it sends their events, by the timeline as it moved.)
     engine.timeline_to(arena, now);
     engine.cancel_unstyled(arena);
-    engine.stop_skipped(arena);
+    engine.find_skipped_animations(arena);
     engine.web_animations_op(|animations| animations.tick(now));
     // (…the transitions it saw end their owners' still past this flush, which precedes their events: until the next)
     let ended = engine.web_animations.ended_transitions.clone();
@@ -7234,7 +7234,7 @@ fn style_commit_pending(
         let now = realm_clock(scope);
         let d = dom(scope);
         let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return };
-        engine.stop_skipped(arena);
+        engine.find_skipped_animations(arena);
         engine.web_animations_op(|animations| animations.commit_pending(now));
         crate::pickers::flush(engine, arena, now);
         let failures = engine.take_verify_failures();
