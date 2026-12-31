@@ -154,8 +154,8 @@ RSpec.describe 'the message of an uncaught exception' do
         [['Uncaught boom', 'string'], ['Uncaught boom', true]],
         [['Uncaught TypeError: t', 'object'], ['Uncaught TypeError: t', true]],
         [['Uncaught rp', 'string'], ['Uncaught rp', true]],
-        # (…which compiled none of its own handler)
-        [["Uncaught SyntaxError: Unexpected token '='", true]]
+        # (…a script that does not parse is not run: a plain event, HTML "run a worker" and Firefox, where Chrome has its message)
+        [[nil, false]]
       ]
     )
   end

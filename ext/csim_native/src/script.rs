@@ -825,6 +825,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "setScriptFlags", set_script_flags_op);
     crate::dom::register(scope, ns, "prepareScript", prepare_script_op);
     crate::dom::register(scope, ns, "runClassicScript", run_classic_script_op);
+    crate::dom::register(scope, ns, "classicScriptParses", classic_script_parses_op);
     crate::dom::register(scope, ns, "scriptCompiledBefore", script_compiled_before_op);
 }
 
@@ -928,6 +929,13 @@ fn run_classic_script_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
         }
         watched(scope, |scope| script.run(scope));
     }
+}
+// __dom.classicScriptParses(source) — whether `source` parses as a classic script: one that does not has an error to
+// rethrow (HTML "create a classic script"), told from one that threw as it ran.
+fn classic_script_parses_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Ok(source) = v8::Local::<v8::String>::try_from(args.get(0)) else { return };
+    v8::tc_scope!(let tc, scope);
+    rv.set_bool(v8::Script::compile(tc, source, None).is_some());
 }
 // Capybara::Simulated::Native.javascript_content(content_type) -> whether a response's `Content-Type` (Fetch "extract a
 // MIME type") is a JavaScript MIME type, for the host's worker and service worker scripts.

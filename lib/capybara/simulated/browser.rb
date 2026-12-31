@@ -102,6 +102,11 @@ module Capybara
       # Capybara's outer synchronize gets one retry against the new
       # context.
       POST_NAV_POLL_GRACE_POLLS = 10
+      # How far, in ms, the page's clock may get ahead of the real one while something real is awaited (`outside_awaited?`)
+      # before a wait's retries keep to it (`keep_to_real_time`). A second lets what an action set off — a debounce, the
+      # nearest timer (`FF_HORIZON_MS`) — come at once all the same, and stays well within what a client allows its server's
+      # heartbeat (Action Cable's: a ping each 3 s, the connection stale after 6).
+      OUTSIDE_LEAD_MS = 1000
       # Deterministic virtual-clock model (replaces the old wall-sync, where each
       # tick advanced by REAL wall-elapsed and so coupled virtual time to JS/Ruby/GC
       # speed — a faster `visible_text` shifted WHEN debounces fired, e.g. Avo
@@ -338,6 +343,15 @@ module Capybara
         # (…the settle generation a wait last sampled, by the realm whose document it was of: `polling?`)
         @last_polled_gens             = {}
         @idle_settle_polls            = 0
+        # (…the requests the page's scripts made, how many a wait last saw, and, since the last action or navigation, when
+        # each was last made and how long after the time before, and until when the page counts as polling: `note_asked`)
+        @asks                         = 0
+        @asks_polled                  = 0
+        @asked                        = {}
+        @polls_until                  = 0.0
+        # (…and the page's clock and the real one where the first was last level with the second: `keep_to_real_time`)
+        @level_clock                  = 0.0
+        @level_real                   = 0.0
         # (…and the clock as a matcher last looked at the page or slept: `retry_wait?`)
         @clock_at_look                = nil
         @ticking                      = false
@@ -1297,8 +1311,8 @@ module Capybara
       # worker's answer, a socket's frame (`own_work_pending?`) — and its workers' timers, a service worker's among them,
       # which fall due on this window's clock (a worker waiting `setTimeout(400)` to post to its clients never posted
       # while the only polls were in a window that is not its host's): every window's event loop runs, a background one's with no
-      # command sent to it, as a browser's does — but never on what is open-ended (a worker that only listens, a long poll),
-      # which would keep every failing matcher of the active window waiting out its wait.
+      # command sent to it, as a browser's does — but not on what is open-ended: a worker that only listens, which nothing but a
+      # window tells anything, or a connection left open, silent, which has no step to run (`polling?` asks for it apart).
       def steps_pending?
         @timers_active == true || worker_timers_pending? || !@sw_navigations_due.empty? || own_work_pending? ||
           (sw_registered? && Native.sw_client_navs_queued(@sw_partition, @window_number))
@@ -2050,6 +2064,7 @@ module Capybara
         # window after every action while an untouched idle page still fails fast.
         @polling_grace     = POLLING_GRACE_POLLS
         @idle_settle_polls = 0
+        waited_on_afresh
       end
 
       # Every user-action entry point (set / send_keys / select / unselect)
@@ -2933,6 +2948,8 @@ module Capybara
       # chainable, DOM tree, …) that the marshaller would recurse into)
       def execute_script(code, args = [])
         run_script('execScript', code, args, SCRIPT_TIMEOUT)
+        # (…what it set off given the lead an action's is: `keep_to_real_time`)
+        level_clocks
         nil
       end
 
@@ -2976,6 +2993,8 @@ module Capybara
           drain_task_intents
           break if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
 
+          # (…at the real clock's pace where what it waits on is real)
+          keep_to_real_time
           # (…awake the moment a worker posts, what the script may be waiting on, where one runs; none of it waited for a job's
           # or a lifecycle step's task queued here, this tick's to run)
           unless sw_task_queued?
@@ -3135,12 +3154,15 @@ module Capybara
         # (…a service worker's another window hosts among it, whose answer this window's page may wait on)
         return true if worker_drive_pending? || sw_host_work_pending? || event_source_pending? || hijack_fetch_answered? || keepalive_pending? || window_message_pending? ||
                        window_tasks_takeable? || websocket_pending? || image_fetches_awaited?
+        # …and a connection something outside the page may send through at any moment, silent as it is: what comes is the
+        # server's to say, or the test's, and no state of the page tells whether it will — so the wait is as long as it was
+        # given, as it is in a browser.
+        return true if outside_open? || background_windows.any?(&:outside_open?)
         # …and a worker whose own timers are still to fire counts as the page's own do: it runs on its own thread and
         # clock, and what it posts when they fire is what a wait is for — `setTimeout(() => postMessage('w2'), 300)`
         # arrived after the wait had given up, because nothing on THIS page was pending. Under the same idle gate, so a
-        # worker's forever `setInterval` (a heartbeat) cannot make every negative matcher wait out its whole timeout — nor a
-        # long poll held open (a MessageBus subscription, which answers only when something is published).
-        if @timers_active || worker_timers_pending? || background_steps_pending? || hijack_fetch_held?
+        # worker's forever `setInterval` (a heartbeat) cannot make every negative matcher wait out its whole timeout.
+        if @timers_active || worker_timers_pending? || background_steps_pending?
           # (…the document's of the window it addresses: the page's, or a window's `in_window` — a matcher in one waits on
           # none of the other's redraws)
           gen  = @runtime.settle_gen(@top_realm_id)
@@ -3158,6 +3180,12 @@ module Capybara
             @idle_settle_polls = 0
             @polling_grace = POLLING_GRACE_POLLS
             return true
+          end
+          # (…nor is a page idle that asks its server something as its timers fire: one polling for a job to be done
+          # changes nothing until it is, which takes the job's time, not the page's)
+          if @asks != @asks_polled
+            @asks_polled       = @asks
+            @idle_settle_polls = 0
           end
           @idle_settle_polls += 1
           return true if @idle_settle_polls < IDLE_SETTLE_POLLS
@@ -3228,12 +3256,81 @@ module Capybara
       def retry_slept(matcher)
         asked, @retry_sleep = @retry_sleep, nil
         return false unless asked && matcher
-        return true if asked == :free || @ticking || @event_loop_running || !@runtime.at_top_level?
+        return true if @ticking || @event_loop_running || !@runtime.at_top_level?
+
+        keep_to_real_time
+        return true if asked == :free
 
         tick_real_time
         @clock_at_look = @runtime.clock
         true
       end
+
+      # Whether a connection of this window's is open, or being made, that its server may send something through at any moment: a
+      # WebSocket's, an event stream's — a worker's too — or a long poll's, held until there is something to say.
+      def outside_open? = websocket_reader_active? || event_source_reader_active? || hijack_fetch_held?
+
+      # Whether a wait may be for something that takes real time, which no step of the page's clock brings nearer: what an
+      # open connection's server says, a worker's script at work, the answer to a request the page makes again and again.
+      private def outside_awaited? = outside_open? || worker_drive_under_way? || @runtime.clock < @polls_until || background_windows.any?(&:outside_open?)
+
+      # …one of the page's scripts' requests made (a fetch()'s, an XMLHttpRequest's, an event stream's), told from the ones
+      # before by what it asks: the same asked a third time, a poll or more after the last, is a page waiting for another
+      # answer — until it has let a few turns go by.
+      private def note_asked(request, body = nil)
+        @asks += 1
+        asked     = [request['method'], request['url'], body].hash
+        now       = @runtime.clock
+        last, gap = @asked[asked]
+        since     = last ? now - last : 0
+        return if last && since < POLL_TICK_STEP_MS
+
+        @polls_until  = [@polls_until, now + since * POLLING_TURNS].max if gap
+        @asked[asked] = [now, last && since]
+      end
+      POLLING_TURNS = 3
+
+      # The page's clock and the real one level from here: what a wait runs the page ahead by is counted from now.
+      private def level_clocks
+        @level_clock = @runtime.clock
+        @level_real  = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      end
+      # …as something comes from outside, a page behind the real clock not to make up for it: one that ran the time it lagged
+      # by in a moment would hear its server say nothing for as long. One ahead stays so, however often it is spoken to.
+      private def catch_up_clocks
+        level_clocks if page_lead.negative?
+      end
+      private def page_lead = @runtime.clock - @level_clock - (Process.clock_gettime(Process::CLOCK_MONOTONIC) - @level_real) * 1000
+      # …as an action, or a page's beginning, has them, with nothing asked again since.
+      private def waited_on_afresh
+        level_clocks
+        @asked.clear
+        @polls_until = 0.0
+      end
+
+      # A pause on the driver's thread — between two tries of a matcher, or two looks at a script's answer, or a test's own
+      # sleep — made as long as it takes the real clock to catch up with the page's, less OUTSIDE_LEAD_MS, where something real
+      # is awaited. A poll steps the page 100 ms in the 10 it takes, which is what makes a wait on timers short; one on a
+      # server's word is as long as the server takes, and a page whose clock runs ten times as fast meanwhile gives its server
+      # up for dead (Action Cable reconnects, what was broadcast meanwhile lost), or the job it polls for. A step's length at
+      # most, less where something comes; what is left past that is let go of. The page's clock itself is moved by none of it:
+      # only how long its steps take depends on the real one.
+      private def keep_to_real_time
+        ahead = page_lead - OUTSIDE_LEAD_MS
+        return unless ahead.positive? && outside_awaited?
+
+        longest = POLL_TICK_STEP_MS * 2
+        @level_clock += ahead - longest if ahead > longest
+        left = [ahead, longest].min
+        # (…cut short by what comes no more than a step at a time: a server that speaks all the while would have it so each time)
+        while left.positive? && !(ahead <= POLL_TICK_STEP_MS && outside_heard?)
+          Simulated.pause OUTSIDE_LISTEN_MS / 1000.0
+          left -= OUTSIDE_LISTEN_MS
+        end
+      end
+      OUTSIDE_LISTEN_MS = 5
+      # …whether something came that the next step delivers.
+      private def outside_heard? = websocket_pending? || event_source_pending? || hijack_fetch_answered? || worker_outbox_pending?
 
       # Advance the virtual JS clock and fire timers that came due.
       # When `step_ms` is omitted, advance by `horizon_fast_forward_step` — a
@@ -3740,7 +3837,8 @@ module Capybara
         end
         # (1) Background async (cheap Ruby-side checks, no V8 crossing) we must let
         #     land before jumping the clock: advance one fixed step, reset the guard.
-        if worker_pending? || event_source_pending? || hijack_fetch_pending? || keepalive_pending? || websocket_pending? || image_fetches_pending? || agent_notices_pending?
+        # (…a connection a server may send through among it: the clock is to keep to the real one, `keep_to_real_time`)
+        if worker_pending? || event_source_pending? || hijack_fetch_answered? || outside_awaited? || keepalive_pending? || websocket_pending? || image_fetches_pending? || agent_notices_pending?
           @ff_transient_polls = 0
           return POLL_TICK_STEP_MS
         end
@@ -3783,7 +3881,10 @@ module Capybara
       # …a test's `sleep` on the driver's thread (`SleepHook`), to the nearest ms — but none from inside a call of the
       # host's into the window or a step under way, which a step must not nest in (`retry_slept`).
       def slept_ms(ms)
-        advance_virtual_clock_ms(ms.round) unless @event_loop_running || !@runtime.at_top_level?
+        return if @event_loop_running || !@runtime.at_top_level?
+
+        keep_to_real_time
+        advance_virtual_clock_ms(ms.round)
       end
       # …the app's `sleep` in the middle of a request the driver made of it on this thread (`SleepHook`), as a server takes its
       # time: the page's event loop runs on meanwhile, a timer's `stop()` or its `location` reaching the fetch under way — but
@@ -3887,6 +3988,7 @@ module Capybara
         @polling_grace      = nil
         @last_polled_gens   = {}
         @idle_settle_polls  = 0
+        waited_on_afresh
         @clock_at_look      = nil
         @ff_transient_polls = 0
         # No read of the previous document owes anything — see `tick_for_read`, `read_round_trip`.
@@ -4443,6 +4545,7 @@ module Capybara
       # `worker` the WorkerSink of the worker that opens it — none for the window's)
       def event_source_open(request, worker = nil)
         request = request.to_h
+        note_asked request
         queue   = worker || @event_source_queue
         # (…a worker's request of the worker's cookie site, which its thread knows)
         record  = Thread.current[:csim_worker_record]
@@ -4513,6 +4616,7 @@ module Capybara
         return 0 if @event_source_threads.empty? && @event_source_queue.empty?
         events = event_source_poll
         return 0 if events.empty?
+        catch_up_clocks
         # (…each a task of its own — see deliver_window_messages — of the realm whose source opened its connection, a
         # frame's still loading its document too: none of a realm gone since, nor of a connection closed since. Its realm
         # let go of with the last event its reader queues: its connection is over)
@@ -4791,8 +4895,11 @@ module Capybara
         env = hop_env(facts, nil, r['dest'])
         apply_request_headers(env, handshake.request_fields)
         env['rack.hijack?']  = true
-        env['rack.hijack']   = -> { app_io }
-        env['rack.hijack_io'] = app_io
+        taken = false
+        env['rack.hijack']   = lambda {
+          taken = true
+          env['rack.hijack_io'] = app_io
+        }
         # The app hijacks + writes the 101 (synchronously, or on its own event
         # loop thread — Action Cable handles the upgrade on a separate thread, so
         # `@app.call` may return before the handshake bytes appear; the reader
@@ -4801,11 +4908,17 @@ module Capybara
         # (No handshake timeout: a server that never writes the 101 leaks the
         # reader+socket until its teardown — acceptable, real servers always respond.)
         begin
-          @app.call(env)
+          status, _headers, body = hijacked_by_header(env, @app.call(env))
         rescue Exception => e # rubocop:disable Lint/RescueException
           @driver&.app_raised(e) if app_exception?(e)
           raise
         end
+        # (…answered as any other request is, by a 404 where no such endpoint is mounted: no connection, and none to wait on)
+        unless taken || status.to_i == -1
+          body.close if body.respond_to?(:close)
+          raise 'websocket handshake refused'
+        end
+
         @websocket_lock.synchronize do
           @websocket_sockets[id]     = connection = WsEnd.new(csim_io, Mutex.new, false)
           @websocket_app_sockets[id] = app_io
@@ -4879,6 +4992,7 @@ module Capybara
         @websocket_queue_head = nil
         events.concat(drain_queue(@websocket_queue))
         return 0 if events.empty?
+        catch_up_clocks
         # `__setcookie` is handled Ruby-side (store the handshake cookie in the jar) and NOT
         # forwarded to JS; the reader queues it before `__open`, so document.cookie sees it in onopen.
         js_events = events.reject do |e|
@@ -5127,22 +5241,23 @@ module Capybara
       # backpressure beyond the existing sync `rackFetch` cost.
       #
       # The contract is generic: any middleware that follows the
-      # Rack hijack protocol works, not just `message_bus`. JS-side
-      # XHR's async path routes every request here; sync XHRs
+      # Rack hijack protocol works, not just `message_bus`. A page's
+      # `fetch()` and async XHRs route every request here (long-poll.js); sync XHRs
       # (`xhr.open(_, _, false)`, deprecated) stay on `rackFetch`
       # because the hijack contract can't satisfy a synchronous XHR
       # response anyway.
       # Returns a response hash or nil for a network error (immediate — middleware didn't
       # hijack) or a `{'handle' => N}` token (deferred — middleware
       # hijacked the connection and a background thread is reading
-      # the pipe). The JS-side XHR checks the return shape to pick
+      # the pipe). The JS side checks the return shape to pick
       # between inline processing and waiting for
       # `deliverHijackedFetches`.
-      # (…`request` an XHR's, described by name as a realm's every request to the host is: `rack_fetch_request`)
+      # (…`request` described by name as a realm's every request to the host is: `rack_fetch_request`)
       def rack_fetch_async(request, body)
         request = request.to_h
+        note_asked(request, body)
         # `rack_fetch` already handles redirects, cookie merge, the asset cache shortcut and download detection — an async
-        # XHR stays on that single source of truth, its Rack call offered `rack.hijack` as a server (Puma) offers every
+        # request stays on that single source of truth, its Rack call offered `rack.hijack` as a server (Puma) offers every
         # request: middleware that takes it holds the connection open until something publishes through it (a long poll),
         # and one that does not answers as it would anyway.
         # (…the pipe read from the moment the middleware takes it, so a write larger than the pipe holds never blocks it)
@@ -5150,13 +5265,17 @@ module Capybara
         hijacked = false
         env_extras = {
           'rack.hijack?' => true,
+          HIJACK_UNDONE  => -> {
+            hijacked = false
+            rack_fetch_async_abort(id)
+          },
           'rack.hijack'  => lambda {
             read_io, write_io = IO.pipe
             hijacked = true
-            @hijack_fetch_threads[id] = Thread.new do
+            @hijack_fetch_threads[id] = Thread.new {
               Thread.current.report_on_exception = false
               run_hijacked_pipe_read(id, read_io, @hijack_fetch_queue, request['method'].to_s.casecmp?('HEAD'))
-            end
+            }.tap {|reader| reader[:csim_long_poll_pipe] = read_io }
             write_io
           }
         }
@@ -5172,6 +5291,10 @@ module Capybara
           answered, redirected = Thread.current[:csim_fetch_target] || [resolve_against_current(request['url'].to_s).to_s, false]
           @hijack_fetch_contexts[id] = {url: answered, redirected: redirected, cookie_context: Thread.current[:csim_fetch_cookie_context], realm: request['clientRealm'].to_i}
           {'handle' => id}
+        rescue Exception # rubocop:disable Lint/RescueException
+          # (…raised by an app that had taken the connection: nobody is to answer it)
+          rack_fetch_async_abort(id)
+          raise
         ensure
           Thread.current[:csim_fetch_target]         = nil
           Thread.current[:csim_fetch_cookie_context] = nil
@@ -5179,15 +5302,18 @@ module Capybara
       end
 
       def rack_fetch_async_abort(id)
-        thread = @hijack_fetch_threads.delete(id.to_i)
-        thread&.kill
+        # (…its pipe closed here, so the app's next write fails: a reader stopped before it began closes nothing)
+        if (reader = @hijack_fetch_threads.delete(id.to_i))
+          reader.kill.join(1)
+          reader[:csim_long_poll_pipe].close
+        end
         @hijack_fetch_contexts.delete(id.to_i)
         nil
       end
 
       def hijack_fetch_pending? = hijack_fetch_held? || hijack_fetch_answered?
       # …a hijacked response read but not yet delivered, and a hijacked connection still open: a long poll held until
-      # something to say comes, which may be never (`polling?` waits on one only under its idle gate).
+      # something to say comes, which may be never.
       def hijack_fetch_answered? = !@hijack_fetch_queue.empty?
       def hijack_fetch_held? = !@hijack_fetch_threads.empty?
 
@@ -5198,6 +5324,7 @@ module Capybara
         return 0 unless hijack_fetch_answered?
         raw = drain_queue(@hijack_fetch_queue)
         return 0 if raw.empty?
+        catch_up_clocks
         by_realm = Hash.new {|h, k| h[k] = [] }
         raw.each do |r|
           context = @hijack_fetch_contexts.delete(r['handle']) or next
@@ -5218,9 +5345,17 @@ module Capybara
         raw.size
       end
 
+      # …the long polls of the window's document, as it goes: let go of, each connection closed on the app — but those of the
+      # windows a navigation of the page leaves.
+      private def drop_document_long_polls
+        return if @hijack_fetch_contexts.empty?
+
+        kept = @runtime.window_realm_trees
+        @hijack_fetch_contexts.reject {|_, context| kept.include?(context[:realm]) }.each_key {|id| rack_fetch_async_abort(id) }
+      end
+
       def reset_hijacked_fetches
-        @hijack_fetch_threads.each_value(&:kill)
-        @hijack_fetch_threads.clear
+        @hijack_fetch_threads.keys.each {|id| rack_fetch_async_abort(id) }
         @hijack_fetch_queue.clear
         @hijack_fetch_contexts.clear
       end
@@ -10363,7 +10498,7 @@ module Capybara
             graph_fetch = worker_module_fetch(handle, controller.to_i, url.to_s, shared ? 'sharedworker' : 'worker', credentials, @worker_host.worker_module_policy(handle), @worker_host.worker_module_csp_check(handle))
             run_worker_module(rt, body, url.to_s, handle, outbox, graph_fetch)
           else
-            rt.call('runWorkerScript', url.to_s, body)
+            rt.call('runWorkerScript', url.to_s, body) or raise WorkerScriptFailed, "the worker's script does not parse: #{url}"
           end
         end
         rt.drain_microtasks
@@ -10788,6 +10923,8 @@ module Capybara
           Native.fetched_module(response, abs) or raise ModuleScriptUnavailable, abs
         end
       end
+      # (…a classic worker's script with an error to rethrow, which ends the worker with a plain `error` at its Worker)
+      class WorkerScriptFailed < StandardError; end
       # (…a module script the graph cannot have: unfetched or failed)
       class ModuleScriptUnavailable < StandardError; end
 
@@ -10903,7 +11040,11 @@ module Capybara
       # realm's own document, its frame's ancestors given — and `body` its bytes: the response, its server's sleeps
       # counted rather than run on the event loop (`server_timed`), as long as they came to its `'slept'` — the virtual
       # ms an XMLHttpRequest's lands after it was made, its timeout racing them.
-      def realm_fetch_request(request, body) = server_timed { rack_fetch_request(request, body) }
+      def realm_fetch_request(request, body)
+        request = request.to_h
+        note_asked(request, body)
+        server_timed { rack_fetch_request(request, body) }
+      end
       # A worker's import from the network (`importScripts`, subresource-host.js `H_IMPORT_NETWORK`), on its thread: its
       # server's sleeps counted, run on no event loop, and the worker's clock moved on by them as its script waits inside it
       # (`clock_moved_by`, as a sync XHR's answer moves it) — what it does next, its messages' times, observing them: the
@@ -13103,6 +13244,7 @@ module Capybara
             terminate_document_workers
             sw_unload_document_clients
             drop_document_websockets
+            drop_document_long_polls
           }
         )
         # (…the page's next document a fetch group of its own: its keepalive quota anew)
@@ -13697,7 +13839,7 @@ module Capybara
       # refused comes to it as well, for a 404, and what it raises of that is no error of the test's: it goes up to what asked, a
       # network error)
       def app_call(env, deferring: false, own_host: true)
-        return rack_response(in_app_call { @app.call(env) }) unless deferring
+        return hijacked_by_header(env, rack_response(in_app_call { @app.call(env) })) unless deferring
 
         in_app_call {
           Thread.handle_interrupt(EventSourceCancelled => :never) {
@@ -13715,7 +13857,34 @@ module Capybara
         # (…as the stack a browser run has: Capybara::Server::Middleware records it, and Puma answers every client a 500 of
         # its message and backtrace, no Content-Type — Puma 8 under Capybara, measured)
         @driver&.app_raised(e)
+        env[HIJACK_UNDONE]&.call
         puma_error_response(e)
+      end
+      # What a request offered `rack.hijack` has called where the app took it and then raised: the 500 is its answer.
+      HIJACK_UNDONE = 'csim.hijack_undone'
+      # …an answer whose `rack.hijack` header takes the connection once the head has gone out on it (Rack SPEC "partial hijack"),
+      # where the request offered it: the head written, the rest the app's to write, now or later, the body ignored. (…but a
+      # redirect's, which is followed whatever is written after it)
+      private def hijacked_by_header(env, response)
+        status, headers, body = response
+        take = env['rack.hijack?'] && headers.respond_to?(:to_h) && headers.to_h['rack.hijack']
+        return response if !take.respond_to?(:call) || [301, 302, 303, 307, 308].include?(status.to_i)
+
+        body.close if body.respond_to?(:close)
+        fields = headers.to_h.except('rack.hijack').flat_map {|name, value| Array(value).flat_map {|v| v.to_s.split("\n") }.map {|v| "#{name}: #{v}\r\n" } }
+        io     = env['rack.hijack'].call
+        io.write "HTTP/1.1 #{status.to_i} \r\n#{fields.join}\r\n"
+        # (…on a thread of its own, as a server's is: it may write for as long as it likes)
+        Thread.new do
+          take.call io
+        rescue SystemCallError, IOError
+          # (…the page gone, and its connection with it)
+          io.close
+        rescue Exception => e # rubocop:disable Lint/RescueException
+          @driver&.app_raised(e) if app_exception?(e)
+          io.close
+        end
+        [-1, {}, []]
       end
       # …what the app answered, where Puma can write it: one whose headers or body it cannot iterate — no Rack response at
       # all, an app's `nil`, a branch's stray value — is the 500 of the error writing it raises, which Puma answers every

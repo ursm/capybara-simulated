@@ -63,7 +63,7 @@ module Capybara
       def begin_module_graph(src, url, policy, fetch_import, failed)
         module_steps(fetch_import, url.to_s => [src, url.to_s, 'text/javascript', policy])
         @ctx.attach('@moduleWorkerRun', lambda do |result|
-          linked_graph(result, url).evaluate(report: '@steps.reportError')
+          linked_graph(result, url).evaluate(report: '@steps.reportWorkerModuleError')
           nil
         rescue ModuleGraphFailed, RustyRacer::ParseError, RustyRacer::RuntimeError => e
           failed.call("#{e.class}: #{e.message}")

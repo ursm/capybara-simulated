@@ -3,8 +3,8 @@ require_relative 'support/session_teardown'
 
 # A worker's failures, as HTML fires them at its Worker: a script that could not be fetched, a simple `error` event; an
 # exception its script or a listener threw, "report an exception" in the worker — an ErrorEvent of its message and place
-# at the worker's global first and, unless a listener there canceled it, one at a dedicated worker's Worker (a shared
-# worker's goes to no SharedWorker) — and the worker runs on.
+# at the worker's global first and, unless a listener there canceled it, one at a dedicated worker's Worker, or at a
+# SharedWorker of what its script threw as it was run (shared_worker_error_spec.rb) — and the worker runs on.
 RSpec.describe 'Worker errors' do
   let(:app) {
     lambda do |env|
@@ -37,7 +37,8 @@ RSpec.describe 'Worker errors' do
       '/boom.js | ErrorEvent | Uncaught Error: boom | /boom.js | 2',
       '/boom.js | ErrorEvent | Uncaught Error: inhandler | /boom.js | 1',
       '/missing.js | Event |  |  | ',
-      'echo hi'
+      'echo hi',
+      'shared ErrorEvent'
     ])
   end
 
