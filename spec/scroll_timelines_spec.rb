@@ -378,11 +378,11 @@ RSpec.describe 'scroll-driven animations' do
       script = <<~JS
         await frames();
         const offsets = (inset) => { const t = new ViewTimeline({subject: a, inset}); return [text(t.startOffset), text(t.endOffset)]; };
-        const taken = ['10px', '5% auto', [CSS.px(10)], [CSS.percent(5), new CSSKeywordValue('auto')], new Set([CSS.pt(15)])].map(offsets);
+        const taken = ['10px', '5% auto', [CSS.px(10)], [CSS.percent(5), new CSSKeywordValue('auto')], ['auto', CSS.px(10)], new Set([CSS.pt(15)])].map(offsets);
         const refused = ['junk', '', '1em', '1vw', [], [CSS.px(1), CSS.px(2), CSS.px(3)], [CSS.ms(1)], [CSS.em(1)], [new CSSKeywordValue('none')]].map((inset) => thrown(() => offsets(inset)));
         return [taken, [...new Set(refused)]];
       JS
-      taken = [%w[110px 340px], %w[100px 340px], %w[110px 340px], %w[100px 340px], %w[120px 330px]]
+      taken = [%w[110px 340px], %w[100px 340px], %w[110px 340px], %w[100px 340px], %w[110px 350px], %w[120px 330px]]
       expect(answer(passing, script)).to eq([taken, ['TypeError']])
     end
 

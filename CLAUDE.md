@@ -860,6 +860,10 @@ Firefox 162, but for those that give a date:
   at every adoption (`adopted_stylesheets_spec.rb`; 2026-12-31).
 - An insertion is checked again once the steps of its removals have run, and refused with the removals standing, where DOM checks once
   (`insertion_validity_spec.rb`; 2026-12-31).
+- Of scroll-driven animations (`scroll_timelines_spec.rb`; 2026-12-31): an `animation-range` that names a view's range on a scroll
+  progress timeline, which scroll-animations-1 gives none, keeps the offset beside the name; `updateTiming({iterations: Infinity})` of
+  an animation on a progress timeline is a TypeError, where the text has each iteration last no time; and the list a `ViewTimeline`
+  takes as its `inset` may have the string `'auto'`, where the text has a `CSSNumericValue` or a `CSSKeywordValue`.
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.
