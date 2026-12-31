@@ -5,7 +5,7 @@
 // read by its bindings with no call before they ask the engine anything (generations.js `observationsAskable`).
 //
 // Owed by whatever can move what they observe: an `observe()` (its first notification is owed whatever the geometry),
-// a scroll (`INTERSECTION`, `POST_LAYOUT`, `CONTENT_VISIBILITY`), a DOM mutation or a viewport change (all) — each here and
+// a scroll (`INTERSECTION`, `POST_LAYOUT`, `CONTENT_VISIBILITY`, `TIMELINES`), a DOM mutation or a viewport change (all) — each here and
 // in the realms whose observers observe a node of this one's, or through it (foreign_observations.rs); and by an
 // intersection observer's delay running out. The update runs a kind's only where it is owed or the layout moved since it
 // last did (`due`).
@@ -14,7 +14,8 @@
 // the layout until the next — the boxes anchors place, anchors.rs, the scroll states containers are asked for, scroll_state.rs,
 // and where scrolled boxes and those that snap stand, walk_ops.rs `settle_scrolls` — and what is under the mouse pointer once
 // what was there is out of the document or a look at it is asked for, pointer.rs `owe_look`, and how near the viewport the
-// boxes are that skip their contents away from it, content_visibility.rs)
+// boxes are that skip their contents away from it, content_visibility.rs, and where scroll-driven animations' timelines are,
+// scroll_timelines.rs)
 
 use crate::dom::{realm_id, RealmState, GEN_OBSERVATIONS, GEN_OBSERVERS};
 
@@ -25,7 +26,8 @@ pub(crate) const PLUGINS: u32 = 4;
 pub(crate) const POST_LAYOUT: u32 = 8;
 pub(crate) const POINTED: u32 = 16;
 pub(crate) const CONTENT_VISIBILITY: u32 = 32;
-const ALL: u32 = INTERSECTION | RESIZE | PLUGINS | POST_LAYOUT | POINTED | CONTENT_VISIBILITY;
+pub(crate) const TIMELINES: u32 = 64;
+const ALL: u32 = INTERSECTION | RESIZE | PLUGINS | POST_LAYOUT | POINTED | CONTENT_VISIBILITY | TIMELINES;
 
 impl RealmState {
     // The kinds this realm has observers observing anything of, told to its bindings (`GEN_OBSERVERS`) — what a
@@ -37,7 +39,8 @@ impl RealmState {
             | u32::from(!self.waiting_plugins.is_empty()) * PLUGINS
             | u32::from(self.anchors.has_styled() || self.scroll_states.asked() || self.settles_scrollers()) * POST_LAYOUT
             | u32::from(self.look_asked || self.pointed.is_some() && self.hover_lost) * POINTED
-            | u32::from(self.content_visibility.any()) * CONTENT_VISIBILITY;
+            | u32::from(self.content_visibility.any()) * CONTENT_VISIBILITY
+            | u32::from(self.follows_scrolls.get()) * TIMELINES;
         self.generations.set(GEN_OBSERVERS, kinds);
         let owed = self.generations.get(GEN_OBSERVATIONS);
         if owed & !kinds != 0 {
@@ -115,7 +118,7 @@ pub(crate) fn owe(scope: &mut v8::PinScope<'_, '_>, cid: i32, kinds: u32) {
 // …realm `cid`'s scrolling: the intersection observations owed, by it and by each realm that observes another realm's node
 // or through its viewport.
 pub(crate) fn scrolled(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
-    owe(scope, cid, INTERSECTION | POST_LAYOUT | CONTENT_VISIBILITY);
+    owe(scope, cid, INTERSECTION | POST_LAYOUT | CONTENT_VISIBILITY | TIMELINES);
     for realm in crate::dom::dom(scope).arena.foreign_viewport_observers() {
         owe(scope, realm, INTERSECTION | CONTENT_VISIBILITY);
     }

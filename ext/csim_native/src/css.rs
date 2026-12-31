@@ -79,7 +79,7 @@ pub(crate) struct CssPlace {
 }
 
 // An event a CSS animation or transition owes (css-animations-2 §4.2, css-transitions-2 §6.1): its type and
-// `elapsedTime` (seconds); the place the animation or transition had when it was queued; and when it was due on the timeline (ms) — which, then the composite order, is the order a rendering
+// `elapsedTime` (`queue_css_events`); the place the animation or transition had when it was queued; and when it was due on the timeline (ms) — which, then the composite order, is the order a rendering
 // update dispatches them in.
 #[derive(Clone, Debug)]
 pub(crate) struct CssEvent {
@@ -153,7 +153,7 @@ impl Animations {
         let Some(a) = self.animations.get(&id) else { return };
         let Some(css) = a.css.as_ref() else { return };
         let Some(place) = css.place() else { return };
-        let timing = a.effect.and_then(|e| self.effects.get(&e)).map(|e| e.timing.clone());
+        let timing = a.effect.and_then(|e| self.effects.get(&e)).map(|e| self.timing_of(e).into_owned());
         let current = self.current_time(id);
         let (phase, iteration) = self.css_phase(id, canceling);
         let (was, was_iteration) = css.previous;
@@ -170,17 +170,19 @@ impl Animations {
         let events = if transition {
             transition_events(was, phase, start, end, ran)
         } else {
-            let into_iteration = (iteration.unwrap_or(0.0) - timing.iteration_start).max(0.0) * timing.duration;
-            animation_events(was, phase, start, end, into_iteration, ran)
+            // (…where the iteration it is in begins, or, going back to it, ends)
+            let iteration = iteration.unwrap_or(0.0);
+            let boundary = if was_iteration.is_some_and(|was| was > iteration) { iteration + 1.0 } else { iteration };
+            animation_events(was, phase, start, end, (boundary - timing.iteration_start).max(0.0) * timing.duration, ran)
         };
         let timeline = self.timeline_time_of(a).unwrap_or(0.0);
-        // (…each due at a time of its timeline, scheduled at the document's — the time every animation's events are
-        // sorted by, whichever timeline it is on)
-        let origin = a.timeline.unwrap_or(0.0);
         let due = |kind: &str, elapsed: f64| match (a.start_time, a.playback_rate) {
             (Some(start), rate) if rate != 0.0 && !kind.ends_with("cancel") => start + (timing.delay + elapsed) / rate,
             _ => timeline,
         };
+        // (…in seconds, or, along a progress timeline, in percent: what Firefox 162 reports, of a time the draft has in milliseconds
+        // alone; Chrome 159 has a 100% be 6.4ms)
+        let unit = if a.on_progress() { 1.0 } else { 1000.0 };
         let queued: Vec<CssEvent> = events
             .iter()
             // (…an interval end that is no number — an infinite iteration count's, its animation set iterating again
@@ -190,9 +192,11 @@ impl Animations {
             .map(|(kind, elapsed)| CssEvent {
                 animation: id,
                 kind,
-                elapsed: elapsed / 1000.0,
+                elapsed: elapsed / unit,
                 place: place.clone(),
-                scheduled: due(kind, elapsed) + origin,
+                // (…each due at a time of its timeline, scheduled at the document's — the time every animation's events are
+                // sorted by, whichever timeline it is on)
+                scheduled: a.scheduled(due(kind, elapsed)),
             })
             .collect();
         self.css_events.extend(queued);
@@ -220,7 +224,7 @@ impl Animations {
         let Some(current) = self.current_time(id).filter(|_| !canceling) else { return (Phase::Idle, None) };
         match a.effect.and_then(|e| self.effects.get(&e)) {
             Some(effect) => {
-                let computed = effect.timing.computed(Some(current), a.playback_rate);
+                let computed = self.timing_of(effect).computed_at(Some(current), a.playback_rate, self.at_boundary(a));
                 (computed.phase, computed.current_iteration)
             },
             None => (Phase::After, None),
@@ -233,15 +237,15 @@ impl Animations {
 }
 
 // The events an animation moving from phase `was` to `now` owes, with their elapsed times (css-animations-2 §4.2): the
-// interval it reports runs from `start` to `end`, `into_iteration` is where the iteration it is in began, and `ran` the
+// interval it reports runs from `start` to `end`, `iteration` is where the last iteration boundary it crossed is, and `ran` the
 // time it had run, which a cancellation reports.
-fn animation_events(was: Phase, now: Phase, start: f64, end: f64, into_iteration: f64, ran: f64) -> Vec<(&'static str, f64)> {
+fn animation_events(was: Phase, now: Phase, start: f64, end: f64, iteration: f64, ran: f64) -> Vec<(&'static str, f64)> {
     use Phase::*;
     match (was, now) {
         (Idle | Before, Active) => vec![("animationstart", start)],
         (Idle | Before, After) => vec![("animationstart", start), ("animationend", end)],
         (Active, Before) => vec![("animationend", start)],
-        (Active, Active) => vec![("animationiteration", into_iteration)],
+        (Active, Active) => vec![("animationiteration", iteration)],
         (Active, After) => vec![("animationend", end)],
         (After, Active) => vec![("animationstart", end)],
         (After, Before) => vec![("animationstart", end), ("animationend", start)],

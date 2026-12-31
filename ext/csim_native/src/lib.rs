@@ -264,6 +264,7 @@ mod scroll_into_view;
 mod scroll_snap;
 mod scroll_state;
 mod scroll_stirs;
+mod scroll_timelines;
 mod skipped_scrollers;
 mod selection;
 mod selector;

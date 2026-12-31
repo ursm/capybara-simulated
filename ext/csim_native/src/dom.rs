@@ -1577,6 +1577,10 @@ pub(crate) struct RealmState {
     pub(crate) pointed: Option<NodeId>,
     pub(crate) pointed_at: Option<u32>,
     pub(crate) look_asked: bool,
+    // Whether any animation is on a scroll-driven timeline, and the geometry generation a rendering update last looked at those
+    // on (scroll_timelines.rs).
+    pub(crate) follows_scrolls: std::cell::Cell<bool>,
+    pub(crate) timelines_looked: Option<u32>,
     // How many changes may have moved a box from under a pointer that stays, or one there (`note_felt`).
     pub(crate) felt: std::cell::Cell<u32>,
     // …and what the last hit test found, with what it saw (hit_test.rs `topmost`).
@@ -2611,6 +2615,8 @@ impl RealmArena {
         self.pointed = None;
         self.pointed_at = None;
         self.look_asked = false;
+        self.follows_scrolls.set(false);
+        self.timelines_looked = None;
         self.last_hit = None;
         self.tree_order = Default::default();
         self.active = None;
@@ -4460,6 +4466,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::foreign_observations::install(scope, ns);
     crate::observations::install(scope, ns);
     crate::content_visibility::install(scope, ns);
+    crate::scroll_timelines::install(scope, ns);
     crate::intersection_observers::install(scope, ns);
     crate::scroll_events::install(scope, ns);
     crate::timers::install(scope, ns, context_id);
@@ -7198,6 +7205,7 @@ fn style_tick_unguarded(
 ) {
     let now = realm_clock(scope);
     let cid = realm_id(scope);
+    crate::scroll_timelines::update(scope, cid, false);
     let d = dom(scope);
     let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return };
     // (The Web Animations' frame first: it moves their timeline, and the flush composes what it moved — those of an owner
@@ -7235,6 +7243,7 @@ fn style_commit_pending(
     let cid = realm_id(scope);
     style_op(scope, cid, |scope| {
         let now = realm_clock(scope);
+        crate::scroll_timelines::update(scope, cid, true);
         let d = dom(scope);
         let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return };
         engine.find_skipped_animations(arena);

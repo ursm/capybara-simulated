@@ -46,6 +46,7 @@ use style::parser::Parse;
 use style::values::specified::position::{PositionTryFallbacksItem, PositionTryFallbacksTryTactic};
 use style::values::specified::Display;
 use style::values::computed::easing::ComputedTimingFunction;
+use style::values::computed::AnimationTimeline;
 use style::values::generics::easing::TimingKeyword;
 use style::values::specified::easing::TimingFunction as SpecifiedTimingFunction;
 use style::style_resolver::{PrimaryStyle, PseudoElementResolution, ResolvedStyle, StyleResolverForElement};
@@ -57,7 +58,7 @@ use style::selector_map::PrecomputedHashSet;
 use style::selector_parser::SnapshotMap;
 use style::servo::attr::{AttrIdentifier, AttrValue as SnapshotValue};
 use style::stylesheets::keyframes_rule::KeyframesStepValue;
-use style::values::specified::animation::{AnimationComposition, AnimationDirection, AnimationFillMode, AnimationPlayState};
+use style::values::specified::animation::{AnimationComposition, AnimationDirection, AnimationFillMode, AnimationPlayState, Scroller as ScrollerKeyword};
 use style::values::specified::color::ColorSchemeFlags;
 use style::values::specified::source_size_list::SourceSizeList;
 use style::values::specified::TransitionBehavior;
@@ -84,10 +85,11 @@ use stylo_dom::ElementState;
 use web_atoms::{local_name, ns, LocalNameStaticSet, Namespace, NamespaceStaticSet};
 
 use crate::animations as waapi;
-use crate::css_animations::CssAnimationStyle;
+use crate::css_animations::{CssAnimationStyle, StyledTimeline};
 use crate::css_transitions::TransitionChange;
 use crate::dom::{NodeId, NodeKind, RealmArena, CHECKMARK, DETAILS_CONTENT, PICKER, PICKER_ICON};
 use crate::scroll_stirs::Restyled;
+use crate::scroll_timelines::{Follows, Scroller};
 use crate::walk::PSEUDOS;
 
 
@@ -3349,6 +3351,7 @@ impl StyleEngine {
             self.start_css_animations(arena);
         }
         self.cancel_unstyled(arena);
+        crate::scroll_timelines::note(&self.web_animations, arena);
         self.web_animations.forget_completed_transitions(|owner| is_rendered(arena, &self.lazy_styles, owner));
     }
     // The CSS animations every style of the document lists started: its frame is rendered again, which restyles nothing.
@@ -3470,6 +3473,7 @@ impl StyleEngine {
                     let timing = waapi::EffectTiming {
                         delay: to_milliseconds(ui.animation_delay_mod(i).seconds()),
                         duration: to_milliseconds(ui.animation_duration_mod(i).seconds()),
+                        auto_duration: ui.animation_duration_mod(i).is_auto(),
                         iterations: ui.animation_iteration_count_mod(i).0 as f64,
                         direction: match ui.animation_direction_mod(i) {
                             AnimationDirection::Normal => waapi::PlaybackDirection::Normal,
@@ -3492,6 +3496,7 @@ impl StyleEngine {
                         implicit_easing: easing,
                         composite,
                         paused: ui.animation_play_state_mod(i) == AnimationPlayState::Paused,
+                        timeline: styled_timeline(&ui.animation_timeline_mod(i), target),
                     })
                 })
                 .collect()
@@ -4827,6 +4832,34 @@ fn declaration_text(declaration: &PropertyDeclaration) -> String {
     value
 }
 
+// The timeline an `animation-timeline` value is of a CSS animation of `target`.
+fn styled_timeline(value: &AnimationTimeline, target: &waapi::Target) -> StyledTimeline {
+    match value {
+        AnimationTimeline::Auto => StyledTimeline::Auto,
+        AnimationTimeline::Timeline(name) if name.value.is_none() => StyledTimeline::None,
+        AnimationTimeline::Timeline(_) => StyledTimeline::Unknown,
+        AnimationTimeline::Scroll(scroll) => {
+            let scroller = match scroll.scroller {
+                ScrollerKeyword::Nearest => Scroller::Nearest(target.clone()),
+                ScrollerKeyword::Root => Scroller::Root,
+                ScrollerKeyword::SelfElement => Scroller::Itself(target.pseudo.is_none().then_some(target.node)),
+            };
+            StyledTimeline::Follows(Follows::Scroll { scroller, axis: scroll.axis })
+        },
+        AnimationTimeline::View(view) => StyledTimeline::Follows(Follows::View { subject: target.clone(), axis: view.axis, inset: view.inset.clone() }),
+    }
+}
+// The box of `target`: an element's its own, a pseudo-element's the one it generates.
+pub(crate) fn target_box(arena: &RealmArena, target: &waapi::Target) -> Option<NodeId> {
+    match &target.pseudo {
+        None => Some(target.node),
+        Some(PseudoElement::Before) => arena.get(target.node)?.pseudo_box(crate::dom::BEFORE),
+        Some(PseudoElement::After) => arena.get(target.node)?.pseudo_box(crate::dom::AFTER),
+        Some(PseudoElement::Marker) => arena.get(target.node)?.pseudo_box(crate::dom::MARKER),
+        Some(pseudo) if is_backed(pseudo) => backing_box(arena, target.node, pseudo),
+        Some(_) => None,
+    }
+}
 // The style an effect's target has: its element's, or the pseudo-element's the traversal made for it — or, of a lazy one,
 // `style_lazy_pseudos`.
 fn target_style(arena: &RealmArena, lazy: &LazyStyles, target: &waapi::Target) -> Option<Arc<ComputedValues>> {

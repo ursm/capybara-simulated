@@ -17,6 +17,7 @@ use crate::animations::{
     Phase, PlayState, Target,
 };
 use crate::css::CssKind;
+use crate::scroll_timelines::Timeline;
 
 // What a CSS transition is besides an animation and its owner (css.rs): the property it transitions; the style change
 // that started it, among its owner's — what transitions of one element sort by (css-transitions-2 §4.1); the value it
@@ -314,7 +315,7 @@ impl Animations {
         });
         e.given = true;
         self.set_target(effect, Some(owner.clone()));
-        let id = self.new_animation(Some(effect), Some(0.0));
+        let id = self.new_animation(Some(effect), Some(Timeline::Document(0.0)));
         let transition = CssTransition {
             property: change.property.clone(),
             generation,

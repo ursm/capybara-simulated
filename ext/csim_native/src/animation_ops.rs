@@ -12,6 +12,7 @@ use crate::animations::{
 };
 use crate::css_animations::Overrides;
 use crate::dom::{dom, nid_arg, realm_id, realm_succeeded, register, style_op, RealmArena};
+use crate::scroll_timelines::Timeline;
 use crate::style::StyleEngine;
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
@@ -227,9 +228,10 @@ fn timing_arg(engine: &StyleEngine, items: &[Item]) -> Result<EffectTiming, Stri
         iteration_start,
         iterations,
         duration,
+        auto_duration,
         direction,
         easing: engine.easing(&easing),
-        written: Some(Box::new(crate::animations::WrittenTiming { auto_duration, easing })),
+        written_easing: Some(easing.into()),
     })
 }
 
@@ -251,11 +253,8 @@ fn timing_items(t: &EffectTiming) -> [Item; 8] {
         PlaybackDirection::Alternate => "alternate",
         PlaybackDirection::AlternateReverse => "alternate-reverse",
     };
-    let easing = t.written.as_ref().map_or_else(|| style_traits::ToCss::to_css_string(&t.easing), |w| w.easing.clone());
-    let duration = match &t.written {
-        Some(w) if w.auto_duration => Item::Text("auto".into()),
-        _ => Item::Number(t.duration),
-    };
+    let easing = t.written_easing.as_deref().map_or_else(|| style_traits::ToCss::to_css_string(&t.easing), str::to_owned);
+    let duration = if t.auto_duration { Item::Text("auto".into()) } else { Item::Number(t.duration) };
     [
         Item::Number(t.delay),
         Item::Number(t.end_delay),
@@ -454,7 +453,7 @@ fn anim_effect_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 fn anim_new(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     with_engine_marking(scope, |scope, engine, _arena| {
         let effect = number_arg(scope, args.get(0)).map(|n| n as EffectId).filter(|&e| e != 0);
-        let timeline = number_arg(scope, args.get(1));
+        let timeline = number_arg(scope, args.get(1)).map(Timeline::Document);
         let id = engine.web_animations_op(|model| model.new_animation(effect, timeline));
         rv.set(v8::Integer::new_from_unsigned(scope, id).into());
     });
@@ -506,7 +505,7 @@ fn anim_call(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
                     Ok(())
                 },
                 "timeline" => {
-                    model.set_timeline(id, arg);
+                    model.set_timeline(id, arg.map(Timeline::Document));
                     Ok(())
                 },
                 "finishNotification" => {
@@ -718,7 +717,7 @@ fn anim_timing(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
         at_time(engine, arena);
         let Some(timing) = engine.web_animations.computed_timing(id) else { return };
         let Some(given) = engine.web_animations.effects.get(&id).map(|e| &e.timing) else { return };
-        let duration = if given.written.as_ref().is_some_and(|w| w.auto_duration) { 0.0 } else { given.duration };
+        let duration = if given.auto_duration { 0.0 } else { given.duration };
         let fill = match given.fill {
             FillMode::None | FillMode::Auto => "none",
             FillMode::Forwards => "forwards",

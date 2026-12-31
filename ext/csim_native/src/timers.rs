@@ -1879,8 +1879,8 @@ fn render_step_due(scope: &mut v8::PinScope<'_, '_>, realm: i32, step: u8) -> bo
             d.arena.images_react_due(realm) || d.arena.realm_state(realm).is_some_and(|s| d.media_query_lists.due(realm, s.generations.get(crate::dom::GEN_MEDIA)))
         }
         // (…those made since the update moved the timeline: what its animation frame callbacks or its style update made,
-        // pending until a frame starts them — animations.rs `commit_pending`)
-        RENDER_COMMIT => dom(scope).styles.contains_key(&realm) && crate::animation_ops::frame_due(scope, realm),
+        // pending until a frame starts them — animations.rs `commit_pending` — and a scroll-driven timeline whose range that moved)
+        RENDER_COMMIT => dom(scope).styles.contains_key(&realm) && (crate::animation_ops::frame_due(scope, realm) || crate::scroll_timelines::in_use(scope, realm)),
         // (…once, and none before there is a body to render — HTML: a document that "allows adding render-blocking elements"
         // may keep from being rendered — nor of a hidden document, which is no document of the update's)
         RENDER_REVEAL => arena.realm_document(realm).is_some_and(|doc| {

@@ -11,12 +11,13 @@ use style::values::computed::easing::ComputedTimingFunction;
 
 use crate::animations::{AnimationId, Animations, CompositeOperation, EffectTiming, Keyframe, PlayState, Target};
 use crate::css::CssKind;
+use crate::scroll_timelines::{Follows, Timeline};
 
 bitflags! {
     // What of a CSS animation a script has set, and its style therefore no longer sets (css-animations-2 §4.1; Gecko's
     // `CSSAnimationProperties`).
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-    pub(crate) struct Overrides: u8 {
+    pub(crate) struct Overrides: u16 {
         const KEYFRAMES = 1 << 0;
         const DURATION = 1 << 1;
         const ITERATIONS = 1 << 2;
@@ -25,6 +26,7 @@ bitflags! {
         const FILL = 1 << 5;
         const COMPOSITION = 1 << 6;
         const PLAY_STATE = 1 << 7;
+        const TIMELINE = 1 << 8;
     }
 }
 
@@ -41,7 +43,7 @@ pub(crate) struct CssAnimation {
 
 // What an element's style says of one of its CSS animations (css-animations-1 §3): the name, its effect's timing,
 // keyframes (from the `@keyframes` rule, each keyframe's easing the one it declares or `animation-timing-function`) and
-// composite, the easing out of a keyframe standing in at 0, and whether `animation-play-state` pauses it.
+// composite, the easing out of a keyframe standing in at 0, whether `animation-play-state` pauses it, and its timeline.
 pub(crate) struct CssAnimationStyle {
     pub(crate) name: String,
     pub(crate) timing: EffectTiming,
@@ -49,6 +51,15 @@ pub(crate) struct CssAnimationStyle {
     pub(crate) implicit_easing: ComputedTimingFunction,
     pub(crate) composite: CompositeOperation,
     pub(crate) paused: bool,
+    pub(crate) timeline: StyledTimeline,
+}
+// …which `animation-timeline` has it on (css-animations-2 §4.9): the document's, none, or a scroll-driven one.
+pub(crate) enum StyledTimeline {
+    Auto,
+    None,
+    Follows(Follows),
+    // …of a name no timeline has: one that is never active, which is not to have none (csswg-drafts#9256).
+    Unknown,
 }
 
 impl Animations {
@@ -108,12 +119,27 @@ impl Animations {
         e.composite = style.composite;
         e.implicit_easing = Some(style.implicit_easing);
         self.set_target(effect, Some(owner.clone()));
-        let id = self.new_animation(Some(effect), Some(0.0));
+        let timeline = self.styled_timeline(style.timeline, None);
+        let id = self.new_animation(Some(effect), timeline);
         let animation =
             CssAnimation { name: style.name, position, overridden: Overrides::empty(), style_paused: style.paused };
         self.own(id, owner, CssKind::Animation(animation));
         let _ = if style.paused { self.pause(id) } else { self.play(id, true) };
         id
+    }
+
+    // The timeline `styled` names, which is `was` where that is the same: each `scroll()` and `view()` of a style is a timeline of
+    // its own.
+    fn styled_timeline(&mut self, styled: StyledTimeline, was: Option<Timeline>) -> Option<Timeline> {
+        match styled {
+            StyledTimeline::Auto => Some(Timeline::Document(0.0)),
+            StyledTimeline::None => None,
+            StyledTimeline::Unknown => Some(Timeline::Progress(0)),
+            StyledTimeline::Follows(follows) => Some(match was {
+                Some(Timeline::Progress(id)) if self.progress.follows(id) == Some(&follows) => Timeline::Progress(id),
+                _ => Timeline::Progress(self.progress.add(follows)),
+            }),
+        }
     }
 
     // A CSS animation its owner's new style still lists: what the style says of it where a script has not said
@@ -129,6 +155,7 @@ impl Animations {
             let (to, from) = (&mut e.timing, &style.timing);
             if !overridden.contains(Overrides::DURATION) {
                 to.duration = from.duration;
+                to.auto_duration = from.auto_duration;
             }
             if !overridden.contains(Overrides::ITERATIONS) {
                 to.iterations = from.iterations;
@@ -160,6 +187,13 @@ impl Animations {
         if let Some(effect) = self.animations[&id].effect.filter(|_| keyframes_changed) {
             self.keyframes_changed(effect);
             self.properties_changed(effect);
+        }
+        if !overridden.contains(Overrides::TIMELINE) {
+            let was = self.animations[&id].timeline;
+            let timeline = self.styled_timeline(style.timeline, was);
+            if timeline != was {
+                self.set_timeline(id, timeline);
+            }
         }
         self.update_finished_state(id, false, false);
         self.touch(id);

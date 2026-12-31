@@ -2,10 +2,12 @@
 // of the effects they play. The engine owns every animation on a page — a script's (`element.animate`) and the ones
 // CSS makes of styles — and a JS `Animation` / `KeyframeEffect` is a handle to one of these.
 //
-// Times are milliseconds, as the API reports them; the document timeline's time is the page's clock. What a script
+// Times are milliseconds, as the API reports them; the document timeline's time is the page's clock — or, of an animation
+// on a scroll-driven timeline, percent of it (scroll_timelines.rs). What a script
 // waits on — the `ready` and `finished` promises, the `finish` / `cancel` / `remove` events — is kept as state here
 // and handed to the handles as `Signal`s: a promise is settled, or an event dispatched, by whoever holds the handle.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use rustc_hash::FxHashMap;
 
@@ -22,6 +24,7 @@ use style::Atom;
 
 use crate::css::{Css, CssEvent, CssKind};
 use crate::dom::NodeId;
+use crate::scroll_timelines::{ProgressTimelines, Timeline, TimelineId};
 
 pub(crate) type AnimationId = u32;
 pub(crate) type EffectId = u32;
@@ -44,7 +47,7 @@ pub(crate) enum PlaybackDirection {
 }
 
 // An effect's timing properties (§4.5.3 – §4.8): its delays, fill, iterations and their duration, direction and
-// easing. A duration of `auto` is 0 for a keyframe effect (§4.9.2).
+// easing. A duration of `auto` is 0 for a keyframe effect (§4.9.2), but on a progress timeline (`along_progress`).
 #[derive(Clone, Debug)]
 pub(crate) struct EffectTiming {
     pub(crate) delay: f64,
@@ -53,18 +56,12 @@ pub(crate) struct EffectTiming {
     pub(crate) iteration_start: f64,
     pub(crate) iterations: f64,
     pub(crate) duration: f64,
+    pub(crate) auto_duration: bool,
     pub(crate) direction: PlaybackDirection,
     pub(crate) easing: ComputedTimingFunction,
-    // What a script wrote that the engine's form loses — none for a timing style gave.
-    pub(crate) written: Option<Box<WrittenTiming>>,
-}
-
-// …a duration of `auto`, and the easing as written, canonical at double precision (easing.rs): what `getTiming()`
-// reports.
-#[derive(Clone, Debug)]
-pub(crate) struct WrittenTiming {
-    pub(crate) auto_duration: bool,
-    pub(crate) easing: String,
+    // The easing as a script wrote it, canonical at double precision (easing.rs), which the engine's form loses: what
+    // `getTiming()` reports. None for a timing style gave.
+    pub(crate) written_easing: Option<Box<str>>,
 }
 
 impl Default for EffectTiming {
@@ -76,9 +73,10 @@ impl Default for EffectTiming {
             iteration_start: 0.0,
             iterations: 1.0,
             duration: 0.0,
+            auto_duration: false,
             direction: PlaybackDirection::Normal,
             easing: ComputedTimingFunction::Keyword(TimingKeyword::Linear),
-            written: None,
+            written_easing: None,
         }
     }
 }
@@ -122,6 +120,20 @@ impl EffectTiming {
         (self.delay + self.active_duration() + self.end_delay).max(0.0)
     }
 
+    // The timing in percent of a progress timeline (web-animations-2, "convert a time-based animation to a proportional
+    // animation"), its delays and iterations sharing `interval` of it as they share their time — an `auto` duration what
+    // its iterations share of it alone, "as it is not possible to mix time and proportions". (…none where they take no time or
+    // one without end, which has no shares)
+    fn along_progress(&self, interval: f64) -> EffectTiming {
+        let share = |part: f64, whole: f64| if whole > 0.0 && whole.is_finite() { part / whole * interval } else { 0.0 };
+        let [delay, duration, end_delay] = if self.auto_duration {
+            [0.0, share(1.0, self.iterations), 0.0]
+        } else {
+            [self.delay, self.duration, self.end_delay].map(|part| share(part, self.end_time()))
+        };
+        EffectTiming { delay, duration, end_delay, ..self.clone() }
+    }
+
     // The timing at local time `local_time` of an effect played at `playback_rate` (whose sign is the animation
     // direction the phase boundaries are resolved by, §4.8.3).
     pub(crate) fn computed(&self, local_time: Option<f64>, playback_rate: f64) -> ComputedTiming {
@@ -129,7 +141,8 @@ impl EffectTiming {
     }
     // …with §4.6.6's ENDPOINT-INCLUSIVE active interval flag: a local time on the boundary the animation is playing
     // towards is in the active interval, not past it — what `commitStyles()` asks (§6.4, "commit computed styles"), so a
-    // finished animation's last frame is what it writes, whichever way it played and whatever its fill.
+    // finished animation's last frame is what it writes, whichever way it played and whatever its fill — and what a progress
+    // timeline at either end of its scroll range has (web-animations-2 "at timeline boundary").
     pub(crate) fn computed_at(&self, local_time: Option<f64>, playback_rate: f64, endpoint_inclusive: bool) -> ComputedTiming {
         let active_duration = self.active_duration();
         let end_time = self.end_time();
@@ -457,10 +470,12 @@ pub(crate) enum AnimationError {
 #[derive(Clone, Debug)]
 pub(crate) struct Animation {
     pub(crate) effect: Option<EffectId>,
-    // The origin time of its timeline — a document timeline, whose time is the document's less it (§4.3.1: the default
-    // one's zero) — or None without one.
-    pub(crate) timeline: Option<f64>,
+    // Its timeline, None without one.
+    pub(crate) timeline: Option<Timeline>,
     pub(crate) start_time: Option<f64>,
+    // Whether its start time is where its progress timeline's start puts it, as a play has it, no script having set one
+    // (web-animations-2 "auto-align start time").
+    auto_align: bool,
     pub(crate) hold_time: Option<f64>,
     pub(crate) playback_rate: f64,
     pub(crate) pending_playback_rate: Option<f64>,
@@ -483,6 +498,21 @@ pub(crate) struct Animation {
     pub(crate) outlived: bool,
 }
 
+impl Animation {
+    pub(crate) fn on_progress(&self) -> bool {
+        matches!(self.timeline, Some(Timeline::Progress(_)))
+    }
+    // An event's scheduled event time, due `at` on its timeline: at the document's time — none on a progress timeline, whose
+    // time is no moment (web-animations-1 §4.4.2 has them of "monotonically increasing" timelines alone).
+    pub(crate) fn scheduled(&self, at: f64) -> f64 {
+        match self.timeline {
+            Some(Timeline::Document(origin)) => at + origin,
+            Some(Timeline::Progress(_)) => f64::NEG_INFINITY,
+            None => at,
+        }
+    }
+}
+
 // The document's animations and effects, and its timeline's time.
 #[derive(Default)]
 pub(crate) struct Animations {
@@ -502,6 +532,8 @@ pub(crate) struct Animations {
     next_sequence: u64,
     // The document timeline's current time (ms), None before the page has one.
     pub(crate) timeline_time: Option<f64>,
+    // …and its progress timelines.
+    pub(crate) progress: ProgressTimelines,
     // Whether the document is fully active no more (`document_inactive`).
     inactive: bool,
     pub(crate) signals: Vec<Signal>,
@@ -546,6 +578,7 @@ impl Animations {
         self.queued.clear();
         self.css_events.clear();
         self.timeline_time = None;
+        self.progress = ProgressTimelines::default();
         self.inactive = true;
     }
     // The model of the next document of a window that is kept (CLAUDE.md: v8_runtime.rb `reuse_frame_realm`), whose scripts
@@ -745,7 +778,7 @@ impl Animations {
         let decides = |p: &OwnedPropertyDeclarationId| matches!(p, Longhand(LonghandId::Display | LonghandId::ContentVisibility | LonghandId::Visibility));
         self.effects.values().any(|e| {
             e.computed.as_ref().is_some_and(|computed| computed.properties.iter().any(|(p, ..)| decides(p)))
-                && e.animation.is_some_and(|id| self.play_state(id) == PlayState::Running)
+                && e.animation.is_some_and(|id| self.play_state(id) == PlayState::Running && !self.animations[&id].on_progress())
         })
     }
 
@@ -893,8 +926,8 @@ impl Animations {
     // One effect's values at its animation's current time, its keyframes `computed`, composited over `underlying` — its phase
     // ENDPOINT-INCLUSIVE where `endpoint_inclusive` (`computed_at`).
     fn compose_effect(&self, animation: AnimationId, effect: &Effect, computed: &ComputedKeyframes, underlying: &mut AnimationValueMap, endpoint_inclusive: bool) {
-        let rate = self.animations[&animation].playback_rate;
-        let timing = effect.timing.computed_at(self.current_time(animation), rate, endpoint_inclusive);
+        let a = &self.animations[&animation];
+        let timing = self.timing_of(effect).computed_at(self.current_time(animation), a.playback_rate, endpoint_inclusive || self.at_boundary(a));
         let (Some(progress), Some(iteration)) = (timing.progress, timing.current_iteration) else { return };
         let accumulate = if effect.iteration_composite_accumulate { iteration } else { 0.0 };
         let implicit_easing = effect.implicit_easing.as_ref();
@@ -915,7 +948,7 @@ impl Animations {
     }
 
     // `new Animation(effect, timeline)` (§4.4 constructor): idle, its ready promise settled.
-    pub(crate) fn new_animation(&mut self, effect: Option<EffectId>, timeline: Option<f64>) -> AnimationId {
+    pub(crate) fn new_animation(&mut self, effect: Option<EffectId>, timeline: Option<Timeline>) -> AnimationId {
         self.next_animation += 1;
         self.next_sequence += 1;
         let id = self.next_animation;
@@ -925,6 +958,7 @@ impl Animations {
                 effect: None,
                 timeline,
                 start_time: None,
+                auto_align: false,
                 hold_time: None,
                 playback_rate: 1.0,
                 pending_playback_rate: None,
@@ -945,13 +979,38 @@ impl Animations {
         id
     }
 
-    // §4.4.1 "setting the timeline of an animation" — a document timeline of `timeline`'s origin time, or none, the
-    // page's handle having told the timelines apart: its hold time dropped where its start time is resolved, so a
-    // finished state is not sticky but follows its current time on the new timeline.
-    pub(crate) fn set_timeline(&mut self, id: AnimationId, timeline: Option<f64>) {
-        let Some(a) = self.animations.get_mut(&id) else { return };
+    // web-animations-2 "set the timeline of an animation", the page's handle having told the timelines apart: onto a progress
+    // timeline it starts where that does, played again — or paused as far as it had come — and off one it goes on as far as it
+    // had come. Its hold time is dropped where its start time is resolved, so a finished state is not sticky but follows its
+    // current time on the new timeline.
+    pub(crate) fn set_timeline(&mut self, id: AnimationId, timeline: Option<Timeline>) {
+        if self.animations.get(&id).is_none_or(|a| a.timeline == timeline && a.on_progress()) {
+            return;
+        }
+        let (state, end) = (self.play_state(id), self.effect_end(id));
+        let come = self.current_time(id).map(|time| if end == 0.0 { 0.0 } else { time / end });
+        let a = self.animations.get_mut(&id).unwrap();
+        let was_on_progress = a.on_progress();
         a.timeline = timeline;
         a.due = Due::Shown;
+        if a.on_progress() {
+            a.auto_align = true;
+            a.start_time = None;
+            a.hold_time = None;
+            self.apply_pending_playback_rate(id);
+            match state {
+                PlayState::Running | PlayState::Finished => self.await_task(id, PendingTask::Play),
+                PlayState::Paused => {
+                    let end = self.effect_end(id);
+                    self.animations.get_mut(&id).unwrap().hold_time = come.map(|come| come * end);
+                },
+                PlayState::Idle => {},
+            }
+        } else if let Some(come) = come.filter(|_| was_on_progress) {
+            let end = self.effect_end(id);
+            let _ = self.set_current_time(id, Some(come * end));
+        }
+        let a = self.animations.get_mut(&id).unwrap();
         if a.start_time.is_some() {
             a.hold_time = None;
         }
@@ -988,9 +1047,24 @@ impl Animations {
         self.update_finished_state(id, false, false);
     }
 
-    // An animation's timeline's current time: the document's less its origin time, None without a timeline.
+    // An animation's timeline's current time: the document's less its origin time, or its progress timeline's — None without
+    // a timeline, and on an inactive one.
     pub(crate) fn timeline_time_of(&self, a: &Animation) -> Option<f64> {
-        self.timeline_time.zip(a.timeline).map(|(time, origin)| time - origin)
+        match a.timeline? {
+            Timeline::Document(origin) => self.timeline_time.map(|time| time - origin),
+            Timeline::Progress(id) => self.progress.time(id),
+        }
+    }
+    // …whether that is a progress timeline's at an end of what it can be (web-animations-2 "at timeline boundary").
+    pub(crate) fn at_boundary(&self, a: &Animation) -> bool {
+        matches!(a.timeline, Some(Timeline::Progress(id)) if self.progress.at_boundary(id))
+    }
+    // `effect`'s timing as its animation runs it: in percent on a progress timeline.
+    pub(crate) fn timing_of<'a>(&self, effect: &'a Effect) -> Cow<'a, EffectTiming> {
+        match effect.animation.and_then(|id| self.animations.get(&id)).filter(|a| a.on_progress()) {
+            Some(_) => Cow::Owned(effect.timing.along_progress(100.0)),
+            None => Cow::Borrowed(&effect.timing),
+        }
     }
 
     // §4.5.4: the end of the animation's effect, 0 without one.
@@ -999,7 +1073,7 @@ impl Animations {
             .get(&id)
             .and_then(|a| a.effect)
             .and_then(|e| self.effects.get(&e))
-            .map_or(0.0, |e| e.timing.end_time())
+            .map_or(0.0, |e| self.timing_of(e).end_time())
     }
 
     // web-animations-2 §4.4.18 "overall progress": its current time over its effect's end, clamped to [0, 1] — 0 or 1 by
@@ -1007,7 +1081,7 @@ impl Animations {
     // time.
     pub(crate) fn overall_progress(&self, id: AnimationId) -> Option<f64> {
         let a = self.animations.get(&id)?;
-        let end = self.effects.get(&a.effect?)?.timing.end_time();
+        let end = self.timing_of(self.effects.get(&a.effect?)?).end_time();
         let time = self.current_time_of(a, a.hold_time)?;
         Some(if end == 0.0 {
             if time < 0.0 { 0.0 } else { 1.0 }
@@ -1061,11 +1135,9 @@ impl Animations {
     }
 
     pub(crate) fn computed_timing_of(&self, e: &Effect) -> Option<ComputedTiming> {
-        let (local, rate) = match e.animation {
-            Some(a) => (self.current_time(a), self.animations[&a].playback_rate),
-            None => (None, 1.0),
-        };
-        Some(e.timing.computed(local, rate))
+        let Some(id) = e.animation else { return Some(e.timing.computed(None, 1.0)) };
+        let a = &self.animations[&id];
+        Some(self.timing_of(e).computed_at(self.current_time(id), a.playback_rate, self.at_boundary(a)))
     }
 
     // §4.4.4 "set the current time" without the finished-state update (the silent part).
@@ -1080,6 +1152,7 @@ impl Animations {
                 Ok(())
             };
         };
+        a.auto_align = false;
         if a.hold_time.is_some() || a.start_time.is_none() || timeline.is_none() || a.playback_rate == 0.0 {
             a.hold_time = Some(seek);
         } else {
@@ -1130,6 +1203,7 @@ impl Animations {
         let timeline = self.timeline_time_of(&self.animations[&id]);
         let previous = self.current_time(id);
         let a = self.animations.get_mut(&id).unwrap();
+        a.auto_align = false;
         if timeline.is_none() && new_start.is_some() {
             a.hold_time = None;
         }
@@ -1151,17 +1225,19 @@ impl Animations {
         self.update_finished_state(id, true, false);
     }
 
-    // `animation.play()` (§4.4.10), with `auto_rewind` (false for a play `updatePlaybackRate` asks for).
+    // `animation.play()` (§4.4.10), with `auto_rewind` (false for a play `updatePlaybackRate` asks for): on a progress
+    // timeline, which rewinds nothing, to start where that does (web-animations-2).
     pub(crate) fn play(&mut self, id: AnimationId, auto_rewind: bool) -> Result<(), AnimationError> {
         let current = self.current_time(id);
         let end = self.effect_end(id);
         let rate = self.effective_playback_rate(id);
         let a = self.animations.get_mut(&id).unwrap();
         let aborted_pause = a.pending == Some(PendingTask::Pause);
-        let mut has_pending_ready_promise = false;
-        let seek = if rate >= 0.0 && auto_rewind && current.is_none_or(|t| t < 0.0 || t >= end) {
+        let aligns = a.on_progress() && auto_rewind;
+        let rewinds = auto_rewind && !aligns;
+        let seek = if rate >= 0.0 && rewinds && current.is_none_or(|t| t < 0.0 || t >= end) {
             Some(0.0)
-        } else if rate < 0.0 && auto_rewind && current.is_none_or(|t| t <= 0.0 || t > end) {
+        } else if rate < 0.0 && rewinds && current.is_none_or(|t| t <= 0.0 || t > end) {
             if end.is_infinite() {
                 return Err(AnimationError::InvalidState);
             }
@@ -1174,22 +1250,31 @@ impl Animations {
         if seek.is_some() {
             a.hold_time = seek;
         }
+        if aligns {
+            a.auto_align = true;
+            a.hold_time = current;
+        }
         if a.hold_time.is_some() {
             a.start_time = None;
         }
-        if a.pending.take().is_some() {
-            has_pending_ready_promise = true;
-        }
-        if a.hold_time.is_none() && seek.is_none() && !aborted_pause && a.pending_playback_rate.is_none() {
+        // (…one waiting on its timeline's start waits for no less: Chrome and Firefox, where the text leaves it not pending)
+        if a.hold_time.is_none() && !aligns && !aborted_pause && a.pending_playback_rate.is_none() {
+            // (…a task it had is none's now)
+            a.pending = None;
             return Ok(());
         }
-        if !has_pending_ready_promise {
-            a.ready.replace(false);
-        }
-        a.pending = Some(PendingTask::Play);
-        a.due = Due::Shown;
+        self.await_task(id, PendingTask::Play);
         self.update_finished_state(id, false, false);
         Ok(())
+    }
+    // `task` scheduled for when the animation is ready, in the place of the one it has: a promise of its own for it where it
+    // has none.
+    fn await_task(&mut self, id: AnimationId, task: PendingTask) {
+        let a = self.animations.get_mut(&id).unwrap();
+        if a.pending.replace(task).is_none() {
+            a.ready.replace(false);
+        }
+        a.due = Due::Shown;
     }
 
     // `animation.pause()` (§4.4.12).
@@ -1202,6 +1287,11 @@ impl Animations {
         let a = self.animations.get_mut(&id).unwrap();
         let seek = match current {
             Some(_) => None,
+            // (…on a progress timeline where that starts, once it does: web-animations-2)
+            None if a.on_progress() => {
+                a.auto_align = true;
+                None
+            },
             None if a.playback_rate >= 0.0 => Some(0.0),
             None if end.is_infinite() => return Err(AnimationError::InvalidState),
             None => Some(end),
@@ -1209,16 +1299,7 @@ impl Animations {
         if seek.is_some() {
             a.hold_time = seek;
         }
-        let mut has_pending_ready_promise = false;
-        if a.pending == Some(PendingTask::Play) {
-            a.pending = None;
-            has_pending_ready_promise = true;
-        }
-        if !has_pending_ready_promise {
-            a.ready.replace(false);
-        }
-        a.pending = Some(PendingTask::Pause);
-        a.due = Due::Shown;
+        self.await_task(id, PendingTask::Pause);
         self.update_finished_state(id, false, false);
         Ok(())
     }
@@ -1478,6 +1559,9 @@ impl Animations {
         for (_, id) in ids {
             let a = &self.animations[&id];
             let Some((task, now)) = a.pending.zip(self.timeline_time_of(a)) else { continue };
+            if a.start_time.or(a.hold_time).is_none() && !a.auto_align {
+                continue;
+            }
             let due = a.due;
             if self.skipped.contains(&id) {
                 if due == Due::Read {
@@ -1486,6 +1570,7 @@ impl Animations {
                 continue;
             }
             let ready = if let Due::At(time) = due { time } else { now };
+            self.align_start(id);
             match task {
                 PendingTask::Play => self.run_pending_play(id, ready),
                 PendingTask::Pause => self.run_pending_pause(id, ready),
@@ -1515,7 +1600,7 @@ impl Animations {
         let mut moving: Vec<(u64, AnimationId)> = self
             .animations
             .iter()
-            .filter(|(id, a)| a.start_time.is_some() && a.hold_time.is_none() && a.pending.is_none() && !self.skipped.contains(id))
+            .filter(|(id, a)| a.start_time.is_some() && a.hold_time.is_none() && a.pending.is_none() && !a.on_progress() && !self.skipped.contains(id))
             .map(|(&id, a)| (a.sequence, id))
             .collect();
         moving.sort_unstable();
@@ -1524,6 +1609,35 @@ impl Animations {
             self.update_finished_state(id, false, false);
             self.touch(id);
         }
+    }
+
+    // The progress timelines `timelines` have another time: each animation on one starts where that does now, and is as far on
+    // as it is.
+    pub(crate) fn progress_moved(&mut self, timelines: &[TimelineId]) {
+        let on = |a: &Animation| matches!(a.timeline, Some(Timeline::Progress(id)) if timelines.binary_search(&id).is_ok());
+        let mut moved: Vec<(u64, AnimationId)> = self.animations.iter().filter(|(_, a)| on(a)).map(|(&id, a)| (a.sequence, id)).collect();
+        moved.sort_unstable();
+        for (_, id) in moved {
+            self.align_start(id);
+            if self.animations[&id].pending.is_none() && !self.skipped.contains(&id) {
+                self.update_finished_state(id, false, false);
+            }
+            self.touch(id);
+        }
+    }
+    // web-animations-2 "calculate an auto-aligned start time": an animation that starts where its progress timeline does —
+    // or, playing backwards, ends — given that start, while the timeline is active, but for a paused one that is held.
+    fn align_start(&mut self, id: AnimationId) {
+        let a = &self.animations[&id];
+        let paused = a.hold_time.is_some() && self.play_state(id) == PlayState::Paused;
+        if !a.auto_align || !a.on_progress() || paused || self.timeline_time_of(a).is_none() || self.play_state(id) == PlayState::Idle {
+            return;
+        }
+        let start = if self.effective_playback_rate(id) >= 0.0 { 0.0 } else { 100.0 };
+        self.apply_pending_playback_rate(id);
+        let a = self.animations.get_mut(&id).unwrap();
+        a.start_time = Some(start);
+        a.hold_time = None;
     }
 
     // §4.4.10, the pending play task at `ready_time`.
@@ -1574,21 +1688,21 @@ impl Animations {
     // the end a running one reaches next (its effect's end going forwards, zero going backwards) — the moment its
     // finished state moves — or, of a CSS animation or transition, where its active interval begins or ends on the way, its
     // start and end events there, or, `iterations`, the iteration it is in: what the page's event loop is to reach rather
-    // than fast-forward past. None: nothing runs.
+    // than fast-forward past. None: nothing runs — nor what a progress timeline has where it stands, which no clock moves.
     pub(crate) fn next_frame_delay(&self, iterations: bool) -> Option<f64> {
-        if self.owes_a_frame() {
+        if self.owes_a_frame() || self.progress.unseen() {
             return Some(0.0);
         }
         let mut best: Option<f64> = None;
         for (&id, a) in &self.animations {
-            let due = if a.timeline.is_none() {
+            let due = if a.timeline.is_none() || a.on_progress() && self.timeline_time_of(a).is_none() {
                 None
             } else if self.skipped.contains(&id) {
                 (a.pending.is_some() && a.due == Due::Read).then_some(0.0)
             } else if a.pending.is_some() || a.hold_time.is_none() && self.play_state(id) == PlayState::Finished {
                 // (…one that ended in skipped contents now shown, its finished state yet to follow)
                 Some(0.0)
-            } else if self.play_state(id) == PlayState::Running && a.playback_rate != 0.0 {
+            } else if self.play_state(id) == PlayState::Running && a.playback_rate != 0.0 && !a.on_progress() {
                 let current = self.current_time(id).unwrap_or(0.0);
                 let until = self.next_boundary(a, id, current, iterations) - current;
                 Some(until / a.playback_rate).filter(|d| d.is_finite())
@@ -1649,6 +1763,10 @@ impl Animations {
             return false;
         }
         let a = &self.animations[&id];
+        // (…on a progress timeline whatever its phase, as that may go back to any: web-animations-2 "current")
+        if a.on_progress() {
+            return a.effect.is_some();
+        }
         let Some(timing) = a.effect.and_then(|e| self.computed_timing(e)) else { return false };
         // (…one still running as its document went, too, though it has no current time any more: Chrome and Firefox)
         if self.inactive && a.start_time.is_some() && timing.local_time.is_none() {
@@ -1709,7 +1827,7 @@ impl Animations {
         let Some(effect) = a.effect.and_then(|e| self.effects.get(&e)) else { return false };
         !markup
             && a.replace_state != ReplaceState::Removed
-            && a.timeline.is_some()
+            && matches!(a.timeline, Some(Timeline::Document(_)))
             && effect.target.is_some()
             && self.play_state(id) == PlayState::Finished
             && self.computed_timing_of(effect).is_some_and(|t| t.progress.is_some())
@@ -1776,7 +1894,7 @@ impl Animations {
             Some(false) => 1,
             None => 2,
         };
-        let scheduled = at.map_or(f64::NEG_INFINITY, |at| at + a.timeline.unwrap_or(0.0));
+        let scheduled = at.map_or(f64::NEG_INFINITY, |at| a.scheduled(at));
         let cancelled = a.css.as_ref().filter(|_| kind == "cancel").and_then(Css::place);
         self.playback_events.push(PlaybackEvent { animation: id, kind, current_time, timeline_time, scheduled, class, cancelled });
         if self.queued.insert(id) {
@@ -1800,6 +1918,8 @@ impl Animations {
         a.timeline.is_some()
             && match self.play_state(id) {
                 PlayState::Idle => false,
+                // (…one a progress timeline carried past its end it may carry back)
+                PlayState::Finished if a.on_progress() => true,
                 PlayState::Finished => a.effect.and_then(|e| self.computed_timing(e)).is_some_and(|t| t.progress.is_some()),
                 _ => true,
             }
@@ -1929,7 +2049,7 @@ mod tests {
 
     fn playing(model: &mut Animations, duration: f64) -> AnimationId {
         let effect = model.new_effect(timing(duration));
-        let id = model.new_animation(Some(effect), Some(0.0));
+        let id = model.new_animation(Some(effect), Some(Timeline::Document(0.0)));
         model.play(id, true).unwrap();
         id
     }
@@ -1950,7 +2070,7 @@ mod tests {
         let endless = playing(&mut model, f64::INFINITY);
         model.set_current_time(endless, Some(10.0)).unwrap();
         assert_eq!(model.overall_progress(endless), Some(0.0));
-        let idle = model.new_animation(None, Some(0.0));
+        let idle = model.new_animation(None, Some(Timeline::Document(0.0)));
         assert_eq!(model.overall_progress(idle), None);
     }
 
@@ -2071,7 +2191,7 @@ mod tests {
         assert_eq!((model.play_state(id), model.current_time(id)), (PlayState::Idle, None));
         assert!(model.take_playback_events().iter().any(|e| e.kind == "cancel"));
         let infinite = model.new_effect(EffectTiming { iterations: f64::INFINITY, ..timing(1000.0) });
-        let forever = model.new_animation(Some(infinite), Some(0.0));
+        let forever = model.new_animation(Some(infinite), Some(Timeline::Document(0.0)));
         assert_eq!(model.finish(forever), Err(AnimationError::InvalidState));
     }
 

@@ -1273,6 +1273,7 @@ css/css-contain/content-visibility/content-visibility-animation-with-scroll-time
 - "[harness] TIMEOUT"
 css/css-contain/content-visibility/content-visibility-animation-with-scroll-timeline-in-hidden-subtree.html:
 - Animation with scroll-timeline should be affected c-v
+- "[harness] TIMEOUT"
 css/css-contain/content-visibility/content-visibility-auto-text-fragment.html:
 - Fragment navigation with content-visibility; range across blocks
 - Fragment navigation with content-visibility; single text
@@ -15278,11 +15279,7 @@ scroll-animations/animation-trigger/parsing/timeline-trigger-name-parsing.html:
 - e.style['timeline-trigger-name'] = "unset" should set the property value
 scroll-animations/crashtests/clip-path-with-view-timeline.html:
 - "[crashtest] never dropped test-wait"
-scroll-animations/crashtests/remove-pseudo-element-subject.html:
-- "[crashtest] never dropped test-wait"
 scroll-animations/crashtests/scroll-timeline-becomes-scrollable-after-sampling.html:
-- "[crashtest] never dropped test-wait"
-scroll-animations/crashtests/scroll-timeline-resize.html:
 - "[crashtest] never dropped test-wait"
 scroll-animations/css/animation-events.html:
 - View timelime generates animationstart and animationend events
@@ -15291,8 +15288,10 @@ scroll-animations/css/animation-fill-outside-range-test.html:
 scroll-animations/css/animation-range-ignored.html:
 - Animation API call rangeEnd overrides animation-range-end
 - Animation API call rangeStart overrides animation-range-start
+- "[harness] TIMEOUT"
 scroll-animations/css/animation-range-normal-matches-cover.html:
 - Changing the animation range updates the play state
+- "[harness] TIMEOUT"
 scroll-animations/css/animation-range-scroll-timeline.html:
 - The animation-range-end CSS property maps to Animation's 'rangeEnd' property
 - The animation-range-start CSS property maps to Animation's 'rangeStart' property
@@ -15304,13 +15303,9 @@ scroll-animations/css/animation-range-visual-test.html:
 - "== scroll-animations/css/animation-range-visual-test-ref.html"
 scroll-animations/css/animation-timeline-deferred.html:
 - Animation.timeline naming conflict resolves to last in tree order
-- Animation.timeline returns attached timeline
 - Animation.timeline returns null for an inactive deferred timeline
 scroll-animations/css/animation-timeline-multiple.html:
 - animation-timeline works with multiple timelines
-scroll-animations/css/animation-timeline-none.html:
-- Animation with animation-timeline:none holds current time at zero
-- Animation with unknown timeline name produces no effect
 scroll-animations/css/animation-timeline-shared-name-removal.html:
 - Changing one animation's animation-timeline away from a shared name does not stop
   the other animation from attaching to that name later
@@ -15325,19 +15320,15 @@ scroll-animations/css/get-animations-inactive-timeline.html:
 scroll-animations/css/merge-timeline-offset-keyframes.html:
 - Keyframes with same easing and timeline offset are merged.
 - Keyframes with same timeline offset but different easing function are not merged.
-scroll-animations/css/printing/scroll-timeline-default-iframe-print.html:
-- "== scroll-animations/css/scroll-timeline-default-iframe-ref.html"
+- "[harness] TIMEOUT"
 scroll-animations/css/printing/scroll-timeline-specified-scroller-print.html:
 - "== scroll-animations/css/printing/scroll-timeline-specified-scroller-ref.html (both
   renderings blank)"
 scroll-animations/css/progress-based-animation-timeline.html:
+- "[harness] TIMEOUT"
 - progress based animation timeline works
 scroll-animations/css/pseudo-on-scroller-named-timeline.html:
 - named timeline on pseudo-element attaches to parent scroll container
-scroll-animations/css/pseudo-on-scroller.html:
-- scroll nearest on pseudo-element attaches to parent scroll container
-scroll-animations/css/scroll-animation-initial-offset.html:
-- "== scroll-animations/css/scroll-animation-initial-offset-ref.html"
 scroll-animations/css/scroll-timeline-anonymous-source-quirks-mode.html:
 - CSS animation correctly uses the <body> element as the source for the default scroll()
   timeline in quirks mode
@@ -15374,24 +15365,12 @@ scroll-animations/css/scroll-timeline-axis-writing-mode.html:
 - Inline axis in horizontal writing-mode
 - Inline axis in vertical writing-mode
 - Vertical axis
-scroll-animations/css/scroll-timeline-default-iframe.html:
-- "== scroll-animations/css/scroll-timeline-default-iframe-ref.html"
-scroll-animations/css/scroll-timeline-default-quirks-mode.html:
-- "== scroll-animations/css/scroll-timeline-default-ref.html"
-scroll-animations/css/scroll-timeline-default-writing-mode-rl.html:
-- "== scroll-animations/css/scroll-timeline-default-writing-mode-rl-ref.html"
-scroll-animations/css/scroll-timeline-default.html:
-- "== scroll-animations/css/scroll-timeline-default-ref.html"
-scroll-animations/css/scroll-timeline-frame-size-changed.html:
-- "== scroll-animations/css/scroll-timeline-frame-size-changed-ref.html"
 scroll-animations/css/scroll-timeline-in-container-query.html:
 - Timeline appearing via container queries
 scroll-animations/css/scroll-timeline-inactive.html:
 - Animation does not apply when the timeline is inactive because there is no scroll
   range
 - Animation does not apply when timeline becomes inactive
-scroll-animations/css/scroll-timeline-inline-orientation.html:
-- "== scroll-animations/css/scroll-timeline-inline-orientation-ref.html"
 scroll-animations/css/scroll-timeline-name-shadow-style-change.html:
 - Outer animation is no longer associated with a scroll timeline once it is only defined
   by :host
@@ -15402,8 +15381,6 @@ scroll-animations/css/scroll-timeline-name-shadow.html:
 - Inner animation can see scroll timeline defined by ::part
 - Outer animation can not see scroll timeline defined by ::slotted
 - Outer animation can not see scroll timeline defined by :host
-scroll-animations/css/scroll-timeline-nearest-with-absolute-positioned-element.html:
-- Resolving scroll(nearest) for an absolutely positioned element
 scroll-animations/css/scroll-timeline-on-pseudo-002.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 scroll-animations/css/scroll-timeline-on-pseudo-like-part.html:
@@ -15422,6 +15399,7 @@ scroll-animations/css/scroll-timeline-range-animation.html:
 - Animation with ranges [calc(1% + 135px), calc(70em + 50px)]
 - Animation with ranges [calc(1% + 135px), calc(70em + 50px)] (scoped)
 - Animation with ranges [initial, initial]
+- "[harness] TIMEOUT"
 scroll-animations/css/scroll-timeline-responsiveness-from-endpoint.html:
 - Test that the scroll animation is still responsive after moving from 100%
 scroll-animations/css/scroll-timeline-sampling.html:
@@ -15431,6 +15409,7 @@ scroll-animations/css/scroll-timeline-source-removal.html:
   inactive
 - Replacing the element defining a scoped named timeline attaches the animation to
   the new element's timeline
+- "[harness] TIMEOUT"
 scroll-animations/css/scroll-timeline-update-reversed-animation.html:
 - "== scroll-animations/css/animation-update-ref.html?translate=55px&scroll=825"
 scroll-animations/css/siblings-with-anonymous-timelines.html:
@@ -15468,6 +15447,7 @@ scroll-animations/css/timeline-names-ident-function.html:
   ident("--myident" calc(42 * sign(1em - 1px)))'
 scroll-animations/css/timeline-offset-keyframes-hidden-subject.html:
 - Keyframes with timeline-offsets ignored when timeline is inactive
+- "[harness] TIMEOUT"
 scroll-animations/css/timeline-offset-keyframes-with-document-timeline.html:
 - Keyframes with timeline-offsets reported but not reachable when using a document
   timeline
@@ -15477,6 +15457,7 @@ scroll-animations/css/timeline-offset-keyframes-zero-length-attachment-range.htm
 - A non-degenerate attachment range still maps timeline range offsets outside [0,1]
 - A zero-length attachment range yields unresolved computed keyframe offsets, not
   infinite ones
+- "[harness] TIMEOUT"
 scroll-animations/css/timeline-scope-all.html:
 - Inner scope is isolated from outer scope
 - timeline-scope:all scopes all names (basic)
@@ -15491,6 +15472,7 @@ scroll-animations/css/timeline-scope-on-declaring-element.html:
   hoisted to an outer timeline-scope
 - An element can reference a descendant timeline through its own timeline-scope
 scroll-animations/css/timeline-scope-on-pseudo.html:
+- "[harness] TIMEOUT"
 - timeline-scope on ::before does not hide timelines in the originating element's
   subtree
 - timeline-scope on ::before does not replace the originating element's own timeline-scope
@@ -15504,10 +15486,12 @@ scroll-animations/css/timeline-scope.html:
 - Dynamically re-attaching
 - Removing/inserting element with attaching timeline
 - Timeline lookups isn't stopped by timeline-scope if the name doesn't match
+- Timeline outside of the target's scope subtree is inaccessible
 - Timeline search prioritizes ancestors
 - Timeline under a different timeline-scope subtree is not visible to the target.
 - Timeline with a different timeline-scope is not visible to the target.
 - Timelines are visible by default
+- "[harness] TIMEOUT"
 scroll-animations/css/view-timeline-animation.html:
 - Default view-timeline
 - Horizontal view-timeline
@@ -15545,8 +15529,8 @@ scroll-animations/css/view-timeline-inset-animation.html:
 - view-timeline-inset:auto, y, vertical-rl, rtl
 scroll-animations/css/view-timeline-keyframe-boundary-interpolation.html:
 - ViewTimeline with timeline offset keyframes outside [0,1]
+- "[harness] TIMEOUT"
 scroll-animations/css/view-timeline-lookup.html:
-- ancestor search stops at timeline-scope
 - timeline-scope on ancestor sibling
 - timeline-scope on ancestor sibling, resolve to last match in tree order
 - timeline-scope on preceding sibling
@@ -15565,8 +15549,6 @@ scroll-animations/css/view-timeline-name-shadow.html:
 - Outer animation can not see view timeline defined by :host
 scroll-animations/css/view-timeline-on-pseudo.html:
 - timeline.subject does not expose pseudo-element
-scroll-animations/css/view-timeline-paused-animations.html:
-- Test that a scroll-driven animation can be paused by updating animation-play-state
 scroll-animations/css/view-timeline-pseudo-on-scroller-002.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 scroll-animations/css/view-timeline-pseudo-on-scroller.html:
@@ -15589,6 +15571,7 @@ scroll-animations/css/view-timeline-range-animation.html:
 - Animation with ranges [exit-crossing 20px, exit-crossing 80px]
 - Animation with ranges [initial, initial]
 - Animation with ranges [scroll 100px, scroll 800px]
+- "[harness] TIMEOUT"
 scroll-animations/css/view-timeline-range-update-reversed-animation.html:
 - "== scroll-animations/css/animation-update-ref.html?translate=60px"
 scroll-animations/css/view-timeline-range-update.html:
@@ -15596,50 +15579,12 @@ scroll-animations/css/view-timeline-range-update.html:
 scroll-animations/css/view-timeline-scroll-range-source-content-resize.html:
 - Growing the scrollable overflow of a view timeline's scroll container updates an
   animation attached to the scroll range
-scroll-animations/css/view-timeline-shorthand.html:
-- Property view-timeline value '--abcd 1px 2px block'
-- Property view-timeline value '--abcd 1px 2px inline'
-- Property view-timeline value '--abcd auto auto block'
-- Property view-timeline value '--abcd auto block'
-- Property view-timeline value '--abcd block 1px 1px'
-- Property view-timeline value '--abcd block 1px 2px'
-- Property view-timeline value '--abcd block auto auto'
-- Property view-timeline value '--abcd block auto'
-- Property view-timeline value '--abcd inline 1px 2px'
-- Shorthand contraction of view-timeline-name:--a, --b:undefined;view-timeline-axis:inline,
-  block:undefined;view-timeline-inset:1px 2px, 3px 3px:undefined
-- Shorthand contraction of view-timeline-name:--a, --b:undefined;view-timeline-axis:inline,
-  inline:undefined;view-timeline-inset:auto, auto, auto:undefined
-- e.style['view-timeline'] = "--abc 1px 2px" should not set unrelated longhands
-- e.style['view-timeline'] = "--abc 1px 2px" should set view-timeline-axis
-- e.style['view-timeline'] = "--abc 1px 2px" should set view-timeline-inset
-- e.style['view-timeline'] = "--abc 1px 2px" should set view-timeline-name
-- e.style['view-timeline'] = "--abc 1px inline" should not set unrelated longhands
-- e.style['view-timeline'] = "--abc 1px inline" should set view-timeline-axis
-- e.style['view-timeline'] = "--abc 1px inline" should set view-timeline-inset
-- e.style['view-timeline'] = "--abc 1px inline" should set view-timeline-name
-- e.style['view-timeline'] = "--abc 1px" should not set unrelated longhands
-- e.style['view-timeline'] = "--abc 1px" should set view-timeline-axis
-- e.style['view-timeline'] = "--abc 1px" should set view-timeline-inset
-- e.style['view-timeline'] = "--abc 1px" should set view-timeline-name
-- e.style['view-timeline'] = "--abc y" should set view-timeline-inset
-- e.style['view-timeline'] = "--abc y, --def" should set view-timeline-inset
-- e.style['view-timeline'] = "--abc, --def" should set view-timeline-inset
-- e.style['view-timeline'] = "--abcd 1px 2px block" should set the property value
-- e.style['view-timeline'] = "--abcd 1px 2px inline" should set the property value
-- e.style['view-timeline'] = "--abcd auto auto block" should set the property value
-- e.style['view-timeline'] = "--abcd auto block" should set the property value
-- e.style['view-timeline'] = "--abcd block 1px 1px" should set the property value
-- e.style['view-timeline'] = "--abcd block 1px 2px" should set the property value
-- e.style['view-timeline'] = "--abcd block auto auto" should set the property value
-- e.style['view-timeline'] = "--abcd block auto" should set the property value
-- e.style['view-timeline'] = "--abcd inline 1px 2px" should set the property value
-- e.style['view-timeline'] = "--inline x" should set view-timeline-inset
 scroll-animations/css/view-timeline-subject-bounds-update.html:
 - "== scroll-animations/css/animation-update-ref.html?translate=100px&scroll=800"
 scroll-animations/css/view-timeline-subject-in-shadow-root-with-timeline-scope.html:
 - A view timeline with its subject in a shadow root can be referenced outside of that
   shadow root using "timeline-scope"
+- "[harness] TIMEOUT"
 scroll-animations/css/view-timeline-unresolved-current-time-at-effect-end.html:
 - An animation held at its effect end does not apply its effect when the view timeline
   current time is unresolved
@@ -15649,7 +15594,8 @@ scroll-animations/css/view-timeline-used-values.html:
 scroll-animations/css/view-timeline-with-transform-on-subject.html:
 - ViewTimeline use untransformed box for range calculations
 scroll-animations/responsive/repaint-after-finished.html:
-- "== scroll-animations/responsive/repaint-after-finished-ref.html"
+- "== scroll-animations/responsive/repaint-after-finished-ref.html (never ready to
+  capture)"
 scroll-animations/scroll-timelines/animation-with-animatable-interface.html:
 - "== scroll-animations/scroll-timelines/animation-ref.html (never ready to capture)"
 scroll-animations/scroll-timelines/animation-with-display-none.html:
@@ -15701,8 +15647,6 @@ scroll-animations/scroll-timelines/current-time-writing-modes.html:
 - 'currentTime handles writing-mode: sideways-rl correctly'
 - 'currentTime handles writing-mode: vertical-lr correctly'
 - 'currentTime handles writing-mode: vertical-rl correctly'
-scroll-animations/scroll-timelines/custom-property.html:
-- "== scroll-animations/scroll-timelines/custom-property-ref.html"
 scroll-animations/scroll-timelines/duration.html:
 - The duration of a scroll timeline is 100%
 scroll-animations/scroll-timelines/effect-updateTiming.html:
@@ -15908,13 +15852,6 @@ scroll-animations/scroll-timelines/scroll-animation.html:
 - Animation start and current times are correct for each animation state.
 - Finished animation plays on reverse scrolling.
 - Sending animation finished events by finished animation on reverse scrolling.
-scroll-animations/scroll-timelines/scroll-timeline-invalidation-002.html:
-- Basic invalidation for scroll(nearest)
-- Basic invalidation for scroll(self)
-- Opacity animation invalidation for scroll(nearest)
-- Opacity animation invalidation for scroll(self)
-- Other axis invalidation for scroll(nearest)
-- Other axis invalidation for scroll(self)
 scroll-animations/scroll-timelines/scroll-timeline-invalidation.html:
 - Animation current time and effect local time are updated after scroller content
   size changes.
@@ -15932,6 +15869,7 @@ scroll-animations/scroll-timelines/scroll-timeline-range.html:
 - Scroll timeline with px range [CSS]
 - Scroll timeline with px range [JavaScript API]
 - Scroll timeline with relative units range [JavaScript API]
+- "[harness] TIMEOUT"
 scroll-animations/scroll-timelines/scroll-timeline-snapshotting.html:
 - ScrollTimeline current time is updated after programmatic animated scroll.
 scroll-animations/scroll-timelines/scroll-timeline-source-single-axis-inactive.html:
@@ -16059,12 +15997,15 @@ scroll-animations/view-timelines/animation-events.html:
 - "[harness] no subtests"
 scroll-animations/view-timelines/change-animation-range-updates-play-state.html:
 - Changing the animation range updates the play state
+- "[harness] TIMEOUT"
 scroll-animations/view-timelines/contain-alignment.html:
 - Stability of animated elements aligned to the bounds of a contain region
+- "[harness] TIMEOUT"
 scroll-animations/view-timelines/duration.html:
 - The duration of a view timeline is 100%
 scroll-animations/view-timelines/fieldset-source.html:
 - Fieldset is a valid source for a view timeline
+- "[harness] TIMEOUT"
 scroll-animations/view-timelines/get-keyframes-with-timeline-offset.html:
 - Computed offsets can be outside [0,1] for keyframes with timeline offsets
 - Include unreachable keyframes
@@ -16072,8 +16013,6 @@ scroll-animations/view-timelines/get-keyframes-with-timeline-offset.html:
 - Offsets can be outside [0%,100%] for keyframes with timeline range names
 - Report specified timeline offsets
 - Retain specified ordering of keyframes with timeline offsets
-scroll-animations/view-timelines/inline-subject.html:
-- View timeline attached to SVG graphics element
 scroll-animations/view-timelines/intermediate-transform.html:
 - View timeline delay
 scroll-animations/view-timelines/sticky/view-timeline-sticky-contain-stuck-interval.html:
