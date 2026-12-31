@@ -499,7 +499,9 @@ impl RealmArena {
     // contents, whose document is another.
     fn base_moves_from(&mut self, doc: NodeId, base: &str) {
         let quirks = self.document_mode(Some(doc)).0;
-        let names_url = |n: &NodeData| n.style_declarations().is_some_and(|css| css.contains('('));
+        // (…by a function of images or a `var()`, whatever its case, or an escape that may spell one)
+        let images = |css: &str| ["url(", "src(", "image-set(", "var("].iter().any(|name| css.contains(name)) || css.contains('\\');
+        let names_url = |n: &NodeData| n.style_declarations().is_some_and(|css| css.contains('(') && images(&css.to_ascii_lowercase()));
         let declaring: Vec<NodeId> = self.element_ids().filter(|&id| self.get(id).is_some_and(names_url)).collect();
         let contents: rustc_hash::FxHashSet<NodeId> = if declaring.is_empty() { Default::default() } else { self.element_ids().filter_map(|id| self.get(id)?.template_content).collect() };
         for id in declaring {
