@@ -398,4 +398,47 @@ RSpec.describe 'scroll anchoring' do
     expect(session.evaluate_script('seen')).to eq(%w[scroll scrollend])
     expect(session.evaluate_script('s.scrollTop')).to eq(180)
   end
+
+  # (…Firefox 162 rests so after ten adjustments that come to nothing; Chrome 159 makes two in each frame, for ever: what it shows
+  # is where the page was scrolled)
+  it 'leaves a scroller to rest that a scroll-driven animation lays out by turns under it' do
+    s = simulated_session(page_app(<<~HTML)).tap {|session| session.visit '/' }
+      <style>
+        @keyframes tall { 0%, 20% { height: 120px } 20.01%, 100% { height: 20px } }
+        @keyframes low { 0%, 20% { height: 20px } 20.01%, 100% { height: 120px } }
+        #s { width: 200px; height: 300px; overflow: auto }
+        #above { animation: tall linear; animation-timeline: scroll() }
+        #below { animation: low linear; animation-timeline: scroll() }
+        #rows div { height: 20px }
+      </style>
+      <div id=s><div id=above></div><div id=rows></div><div id=below></div></div>
+      <script>rows.innerHTML = '<div>row</div>'.repeat(150)</script>
+    HTML
+    browser = s.driver.browser
+    frames  = ->(n) { n.times { browser.advance_virtual_clock_ms 16 } }
+    state   = -> { s.evaluate_script('[s.scrollTop, above.offsetHeight]') }
+    frames.(3)
+    s.execute_script('s.scrollTop = 600')
+    frames.(30)
+    expect(browser.steps_pending?).to be(false)
+    expect(state.call).to eq([600, 20])
+    # (…until it is scrolled)
+    s.execute_script('s.scrollTop = 1500')
+    frames.(3)
+    s.execute_script('rows.firstChild.style.height = "50px"')
+    frames.(3)
+    expect(state.call).to eq([1530, 20])
+  end
+
+  # (…Chrome's; Firefox counts them too, but for one more than half a second after the last)
+  it 'anchors what a script lays out by turns for as long as it goes on' do
+    s = simulated_session(page_app('<div id=row class=row></div><div class=row></div>')).tap {|session| session.visit '/' }
+    s.execute_script('scrollTo(0, 150)')
+    tops = Array.new(24) {|i|
+      s.execute_script("row.style.height = '#{i.even? ? 50 : 100}px'")
+      s.driver.browser.advance_virtual_clock_ms 16
+      s.evaluate_script('scrollY')
+    }
+    expect(tops).to eq([100, 150] * 12)
+  end
 end

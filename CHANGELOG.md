@@ -94,6 +94,8 @@
   image, a canvas or a control shown as a block is on a line of its own there.
 - What reaches out of a `contain: layout` box no longer makes the box round it scroll.
 - A scroll snap container snaps again each time a transform moves what it is snapped to.
+- A page a scroll-driven animation lays out by turns as scroll anchoring moves it comes to rest, as in Firefox; it kept a waiting
+  finder busy.
 
 ### Styles
 
@@ -240,6 +242,7 @@
   text's end. Into a `<textarea>` it is typed at the start, or where the caret was.
 - **An access key works**: `send_keys([:alt, :shift, 'k'])` focuses and clicks the element with `accesskey="k"`, and picks an option.
 - The arrow keys go by the lines of a vertical text (`writing-mode`): up and down along them, left and right from one to another.
+- What is selected in a number field goes as a character no number has is typed over it (`send_keys 'x'`), as in Chrome.
 - A page's selection is empty once its range has been moved into another document, and stays so when it is moved back.
 
 ### Navigation
