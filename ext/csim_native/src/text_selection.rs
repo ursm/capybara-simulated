@@ -170,7 +170,12 @@ impl RealmArena {
             }
             text = &text[..room];
         }
-        if number && !number_takes(&current[..start], text, &current[end..]) {
+        // (…what is selected going all the same: Chrome's, Firefox taking the text as bad input; both read '')
+        let refused = number && !number_takes(&current[..start], text, &current[end..]);
+        if refused {
+            text = &[];
+        }
+        if text.is_empty() && start == end && (refused || at == TYPE_AT_CARET) {
             return (0, Vec::new());
         }
         // (…a driver's fill clears the control first, as a script does, and then types: undone, it leaves it empty)

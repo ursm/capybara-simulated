@@ -25,6 +25,19 @@ RSpec.describe 'typing into a text control' do
     JS
   end
 
+  # (…Chrome's; Firefox takes the text as bad input, its value '' too)
+  it 'takes what is selected of a number field out as it refuses the text typed over it' do
+    html = '<!DOCTYPE html><input id=n type=number value=12 oninput="log.push(value)"><script>log = []</script>'
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] }).tap {|session| session.visit '/' }
+    s.execute_script('n.focus(); n.select()')
+    s.send_keys 'x'
+    expect(s.evaluate_script('[n.value, log]')).to eq(['', ['']])
+    s.send_keys 'x'
+    expect(s.evaluate_script('[n.value, log]')).to eq(['', ['']])
+    s.send_keys '5'
+    expect(s.evaluate_script('[n.value, log]')).to eq(['5', ['', '5']])
+  end
+
   # The editing keys: Backspace / Delete remove the selection or the character before / after the caret, a surrogate
   # pair one; the arrows collapse a selection to its start / end or step a character; Home / End go to the ends of the
   # caret's line in a textarea.
