@@ -459,7 +459,7 @@ RSpec.describe 'Canvas context bindings', :app_answers_every_host do
       })();
     JS
     file = got.delete('file')
-    decoded = Capybara::Simulated::Native.decode_image(file.split(',', 2).last.unpack1('m'), 0, 0)
+    decoded = Capybara::Simulated::Native.decode_image(file.split(',', 2).last.unpack1('m'))
     expect(decoded['bytes'].bytes.first(4)).to eq([128, 128, 128, 255])
     expect(got).to eq(
       'fill' => [55, 55, 55, 255], 'asSrgb' => [128, 128, 128, 255], 'blend' => [155, 155, 155, 255],

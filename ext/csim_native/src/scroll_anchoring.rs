@@ -42,7 +42,28 @@ pub(crate) struct ScrollAnchors {
     held: FxHashMap<NodeId, Held>,
     triggers: RefCell<Triggers>,
     detached: FxHashSet<NodeId>,
+    // The scrollers adjusted since the last rendering update began, those it moves going round (`Round`), and those left to
+    // rest until they are scrolled.
+    adjusted: FxHashSet<NodeId>,
+    rounds: FxHashMap<NodeId, Round>,
+    resting: FxHashSet<NodeId>,
 }
+// A scroller an adjustment moved in each update of late, where the content above its anchor is laid out by a scroll-driven
+// animation: scrolled back by what the content shrank, it is where the content is tall again. The text has no end to that.
+// Firefox 162 stops anchoring the scroller, a script's scroll or none, after ten adjustments in a row that come to nothing;
+// Chrome 159 goes on for ever, but makes two of them in a frame, so what it shows stands still where the page was scrolled.
+// Ten here too, and back at `base` — one of the offsets it goes through, taken anew at each power of two (Brent's cycle
+// detection) — and until it is scrolled, by a script too: anchored again from there, as in Chrome — but only where a progress
+// timeline follows the scroller, whatever its animations change: what a script moves to and fro in any other is anchored for as
+// long as it goes on, as in Chrome.
+struct Round {
+    base: f64,
+    times: u32,
+    at: f64,
+}
+const ROUND_TIMES: u32 = 10;
+// (…in a row: an update apart, or two)
+const ROUND_GAP_MS: f64 = 34.0;
 // What a scroller holds: its anchor, and the scroller's offset in its block axis as the layout began, which the adjustment
 // moves from — the layout's own clamp to a range the content shrank (geometry.rs `clamped_scrolls`) is no move of the
 // anchor's.
@@ -108,6 +129,8 @@ impl ScrollAnchors {
     // `scroller` scrolled by something other than anchoring: its anchor is selected again, on the boxes of the next layout.
     pub(crate) fn forget(&mut self, scroller: NodeId) {
         self.held.remove(&scroller);
+        self.rounds.remove(&scroller);
+        self.resting.remove(&scroller);
     }
     // `run`, nodes with what is in them, left the tree while some box held a scroll offset, and the boxes the last layout
     // gave them went with it: put back, they are new boxes, no anchor of a selection on the old (Chrome, Firefox).
@@ -254,6 +277,8 @@ pub(crate) fn hold(arena: &mut RealmArena) {
     }
     let mut held = std::mem::take(&mut arena.scroll_anchors.held);
     held.retain(|s, _| arena.scrolled_nodes.contains(s));
+    let mut resting = std::mem::take(&mut arena.scroll_anchors.resting);
+    resting.retain(|s| arena.scrolled_nodes.contains(s));
     let mut may_wait = crate::skipped_scrollers::Hiders::that_may();
     for &s in &arena.scrolled_nodes {
         if arena.waiting_scrollers.holds(s) {
@@ -262,7 +287,7 @@ pub(crate) fn hold(arena: &mut RealmArena) {
             }
             continue;
         }
-        let anchored = (!opted_out(arena, s))
+        let anchored = (!opted_out(arena, s) && !resting.contains(&s))
             .then(|| Scroller::of(arena, s))
             .flatten()
             .filter(|sc| sc.offset(arena) != 0.0)
@@ -279,6 +304,7 @@ pub(crate) fn hold(arena: &mut RealmArena) {
         };
     }
     arena.scroll_anchors.held = held;
+    arena.scroll_anchors.resting = resting;
     arena.scroll_anchors.detached.clear();
 }
 
@@ -300,6 +326,7 @@ pub(crate) fn adjust(arena: &mut RealmArena) -> Vec<(NodeId, [f64; 2])> {
         settled(arena, s, h, &triggers, &mut moves)
     });
     arena.scroll_anchors.held = held;
+    arena.scroll_anchors.adjusted.extend(moves.iter().map(|&(s, _)| s));
     // (…in tree order: Chrome 159; Firefox 162 has another, of no order in the page)
     moves.sort_by_cached_key(|&(s, _)| crate::style::tree_path(arena, s));
     moves
@@ -315,6 +342,26 @@ pub(crate) fn adjust_waiting(arena: &mut RealmArena, ready: &[NodeId]) -> Vec<(N
     }
     arena.scroll_anchors.held = held;
     moves
+}
+// As a rendering update begins, at `now`: the scrollers a progress timeline follows (`followed`) whose adjustments since the
+// last go round (`Round`) are anchored no more until they are scrolled.
+pub(crate) fn rest(arena: &mut RealmArena, now: f64, followed: impl Fn(&RealmArena, NodeId) -> bool) {
+    for s in std::mem::take(&mut arena.scroll_anchors.adjusted) {
+        let Some(offset) = Scroller::of(arena, s).filter(|_| followed(arena, s)).map(|sc| sc.offset(arena)) else { continue };
+        let round = arena.scroll_anchors.rounds.entry(s).or_insert(Round { base: offset, times: 0, at: now });
+        if now - round.at > ROUND_GAP_MS {
+            *round = Round { base: offset, times: 0, at: now };
+        }
+        round.times += 1;
+        round.at = now;
+        if round.times >= ROUND_TIMES && (offset - round.base).abs() < 1e-3 {
+            arena.scroll_anchors.rounds.remove(&s);
+            arena.scroll_anchors.held.remove(&s);
+            arena.scroll_anchors.resting.insert(s);
+        } else if round.times.is_power_of_two() {
+            round.base = offset;
+        }
+    }
 }
 // Whether scroller `s` keeps the anchor it `held` where the layout put it, the move that takes noted in `moves`.
 fn settled(arena: &RealmArena, s: NodeId, held: &mut Held, triggers: &Triggers, moves: &mut Vec<(NodeId, [f64; 2])>) -> bool {

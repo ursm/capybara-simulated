@@ -3762,7 +3762,14 @@ impl StyleEngine {
         // (…one of a view transition's tree by its name, and a `::highlight()`: the rest their rules are kept by)
         let selects = |selected: &PseudoElement| selected.selects(pseudo);
         let named = pseudo.pt_name_and_classes().is_some() || matches!(pseudo, PseudoElement::Highlight(_));
-        let matching: Option<&dyn Fn(&PseudoElement) -> bool> = if named { Some(&selects) } else { None };
+        // (…and no rule is of the `::picker(select)` of an element that has none, a list box one: Chrome, whose
+        // `<select multiple size=1>` is a drop-down with one all the same, where HTML has it a list box)
+        let pickerless = *pseudo == PseudoElement::Picker && !element.arena().is_drop_down(element.id);
+        let matching: Option<&dyn Fn(&PseudoElement) -> bool> = match (named, pickerless) {
+            (_, true) => Some(&|_| false),
+            (true, _) => Some(&selects),
+            _ => None,
+        };
         self.stylist.lazily_compute_pseudo_element_style(&StylesheetGuards::same(&guard), element, pseudo, RuleInclusion::All, originating, probe, matching)
     }
     // The style of the highlight pseudo-element `pseudo` of `id` over text of the colour `under`, which is what `currentcolor` is

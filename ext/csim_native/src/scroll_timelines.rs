@@ -475,6 +475,14 @@ pub(crate) fn update(scope: &mut v8::PinScope<'_, '_>, cid: i32, stale: bool) {
         engine.web_animations.drop_unused_timelines();
         note(&engine.web_animations, st);
     }
+    if !stale {
+        let now = crate::dom::realm_clock(scope);
+        let d = dom(scope);
+        if let (Some(engine), Some(arena)) = (d.styles.get(&cid), d.arena.enter_known(cid)) {
+            let progress = &engine.web_animations.progress;
+            crate::scroll_anchoring::rest(arena, now, |arena, s| progress.timelines.values().any(|t| t.follows.source(arena) == Some(s)));
+        }
+    }
     let unseen = dom(scope).styles.get(&cid).is_some_and(|engine| engine.web_animations.owes_a_look());
     let moved = crate::observations::due(scope, cid, TIMELINES, |st| &mut st.timelines_looked);
     if !unseen && !moved || !laid_out(scope, cid) {

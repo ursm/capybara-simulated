@@ -385,7 +385,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     // A form the host submits, as its request: method, URL and body (text_codec.rs, multipart.rs).
     native.define_module_function("form_request", magnus::function!(text_codec::form_request_for_ruby, 5))?;
     // An image resource's bytes decoded to RGBA, on whichever thread fetched them.
-    native.define_module_function("decode_image", magnus::function!(image_decode::decode_for_ruby, 3))?;
+    native.define_module_function("decode_image", magnus::function!(image_decode::decode_for_ruby, 1))?;
     // A web font's file unwrapped from its WOFF / WOFF2 container.
     native.define_module_function("font_sfnt", magnus::function!(font::sfnt_for_ruby, 1))?;
     // A font pattern matched by this machine's fontconfig.

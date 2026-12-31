@@ -709,8 +709,7 @@ impl MousePointer {
             return None;
         }
         let at = self.press_path.iter().position(|&n| arena.is_connected(n) && crate::reflect::draggable(arena, n));
-        let drop_down = |n: NodeId| arena.get(n).is_some_and(|d| d.is_html_named("select")) && !arena.is_list_box(n);
-        let in_drop_down = |at: usize| self.press_path[..=at].iter().any(|&n| drop_down(n));
+        let in_drop_down = |at: usize| self.press_path[..=at].iter().any(|&n| arena.is_drop_down(n));
         let dragged = at.filter(|&at| forced || !in_drop_down(at)).map(|at| self.press_path[at]);
         let source = dragged.or(self.pressed.filter(|&p| forced && arena.is_connected(p)))?;
         (forced || !self.held_prevented).then_some(source)

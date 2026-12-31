@@ -305,6 +305,24 @@ RSpec.describe 'selecting the text of a page', :engine_global do
       end
     end
 
+    # (…what no text goes after, too)
+    it 'ends the line of a block with no text the selection ends with' do
+      {
+        'a<div style="height:5px"></div>'                                        => "a\n",
+        '<span>a<div style="height:5px"></div></span>'                           => "a\n",
+        "a<div><img style='width:5px;height:5px'></div>"                         => "a\n",
+        'a<div><input type=checkbox></div>'                                      => "a\n",
+        'a<div><select><option>x</select></div>'                                 => "a\n",
+        "a<div style='display:flex'><img style='width:5px;height:5px'></div>"    => "a\n",
+        "a<img style='display:block'>"                                           => 'a',
+        'a<div style="height:5px"></div>b'                                       => "a\nb",
+        'a<div style="user-select:none">x</div>'                                 => 'a',
+        '<p>a</p><div style="user-select:none;height:5px"><p>x</p></div>'        => 'a'
+      }.each do |html, text|
+        expect(selected(html)).to eq(text), html
+      end
+    end
+
     # (…Chrome ends a table with one more line feed)
     it 'separates the cells that can be selected, and no row holding nothing' do
       {

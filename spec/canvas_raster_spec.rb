@@ -202,4 +202,48 @@ RSpec.describe 'canvas rasterizer' do
     JS
     expect(got).to eq([true, true])
   end
+
+  # The `clear` operator clears where the shape is, whatever its paint: a transparent one, `globalAlpha` at 0 and an image
+  # with nothing in it too (Chrome 159 and Firefox 162, 2027-01-01).
+  it 'clears under a transparent shape of the clear operator' do
+    s = simulated_session(app)
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      ['transparent', 'red', null].map((fill) => {
+        const canvas = () => Object.assign(document.createElement('canvas'), {width: 20, height: 10});
+        const g = canvas().getContext('2d');
+        g.fillStyle = 'lime';
+        g.fillRect(0, 0, 20, 10);
+        g.globalCompositeOperation = 'clear';
+        if (fill === 'red') g.globalAlpha = 0;
+        if (fill) { g.fillStyle = fill; g.fillRect(0, 0, 5, 10); } else g.drawImage(canvas(), -15, 0);
+        return [2, 8].map((x) => g.getImageData(x, 2, 1, 1).data[3]);
+      })
+    JS
+    expect(got).to eq([[0, 255]] * 3)
+  end
+
+  # …nor a gradient's with no stops; and one that casts a shadow clears all the clip leaves (both engines again) — but
+  # for one of no size, by HTML's `fillRect()` and Firefox.
+  it 'clears under a shape of no gradient stops, and the whole clip under one that casts a shadow' do
+    s = simulated_session(app)
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      [(g) => { g.fillStyle = g.createLinearGradient(0, 0, 9, 0) }, (g) => { g.shadowColor = 'black'; g.shadowOffsetX = 3 }].map((set) => {
+        const g = Object.assign(document.createElement('canvas'), {width: 20, height: 10}).getContext('2d');
+        g.fillStyle = 'lime';
+        g.fillRect(0, 0, 20, 10);
+        g.beginPath();
+        g.rect(0, 0, 15, 10);
+        g.clip();
+        g.globalCompositeOperation = 'clear';
+        set(g);
+        g.fillRect(0, 0, 0, 10);
+        const before = g.getImageData(9, 2, 1, 1).data[3];
+        g.fillRect(0, 0, 5, 10);
+        return [before, ...[2, 12, 17].map((x) => g.getImageData(x, 2, 1, 1).data[3])];
+      })
+    JS
+    expect(got).to eq([[255, 0, 255, 255], [255, 0, 0, 255]])
+  end
 end

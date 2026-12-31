@@ -1840,6 +1840,10 @@ impl Intrinsic {
     fn sized(w: f64, h: f64) -> Intrinsic {
         Intrinsic { w, h, ratio: false, ratio_only: false, rows_math: crate::layout::NO_MATH }
     }
+    // …of a ratio alone.
+    fn of_ratio(ratio: f64) -> Intrinsic {
+        Intrinsic { ratio: true, ratio_only: true, ..Intrinsic::sized(ratio, 1.0) }
+    }
     // An image's — an `<img>`'s decoded one, an inline `<svg>` — from its natural size: its dimensions, a missing one
     // through the view box's ratio else the default object size's; with no dimension, the view box as a ratio only.
     fn of(n: NaturalSize) -> Intrinsic {
@@ -4079,7 +4083,7 @@ impl<'a> Walk<'a> {
             // (…a `<ratio>` overriding the natural one, an `auto && <ratio>` standing in only where there is none: the
             // natural width kept, the height through the ratio — a view box's ratio only, a ratio only still)
             Some((ratio, auto)) if !(auto && natural.ratio) => match natural.ratio_only {
-                true => Intrinsic { ratio: true, ratio_only: true, ..Intrinsic::sized(ratio, 1.0) },
+                true => Intrinsic::of_ratio(ratio),
                 false => Intrinsic { ratio: true, ..Intrinsic::sized(natural.w, natural.w / ratio) },
             },
             _ => natural,
@@ -4250,8 +4254,14 @@ impl<'a> Walk<'a> {
             "iframe" => sized(300.0, 150.0),
             // (…one in a `<frameset>` its size, `frameset`: one anywhere else renders nothing, its viewport 0x0)
             "frame" => sized(0.0, 0.0),
-            // (…a video's playback area its resource's natural size, its ratio too, once known — else the default: HTML §4.8.12)
-            "video" => self.arena.video_natural_size(id).map_or(sized(300.0, 150.0), |[w, h]| Intrinsic { ratio: true, ..sized(w, h) }),
+            // (…a video's playback area its resource's natural size, its ratio too, once known — else its
+            // `aspect-ratio`'s alone, that of its `width` and `height` attributes: as wide as the room there is, in Chrome and
+            // Firefox — and with none, the default object size: HTML §4.8.12)
+            "video" => match (self.arena.video_natural_size(id), preferred_ratio(&*self.style(id)?)) {
+                (Some([w, h]), _) => Intrinsic { ratio: true, ..sized(w, h) },
+                (None, Some((ratio, _))) => Intrinsic::of_ratio(ratio),
+                (None, None) => sized(300.0, 150.0),
+            },
             // (…the default object size, as an `<iframe>`'s — unless it shows its fallback, and is no replaced element;
             // an image's, an SVG document's root's, where its resource is one: plugins.rs `shows`)
             "object" if crate::rendered::renders_object_fallback(self.arena, node) => return Ok(None),
@@ -4314,7 +4324,11 @@ impl<'a> Walk<'a> {
                 // view box: Chrome and Firefox)
                 match id == self.root {
                     true => sized(self.basis.w, self.basis.h),
-                    false => Intrinsic::of(self.svg_natural(id)?),
+                    // (…one of no size and no view box as wide as the room its `aspect-ratio` has: Chrome, Firefox)
+                    false => match (self.svg_natural(id)?, preferred_ratio(&*self.style(id)?)) {
+                        (NaturalSize { width: None, height: None, view_box: None }, Some((ratio, _))) => Intrinsic::of_ratio(ratio),
+                        (natural, _) => Intrinsic::of(natural),
+                    },
                 }
             }
             // (…none for one whose content flows in it: `flows_content`)

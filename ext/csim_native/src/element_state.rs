@@ -722,6 +722,10 @@ impl RealmArena {
         let Some(n) = self.get(id).filter(|n| n.is_html_named("select")) else { return false };
         n.get_attr("multiple").is_some() || self.select_display_size(id) > 1
     }
+    // …and one shown as the drop-down box.
+    pub(crate) fn is_drop_down(&self, id: NodeId) -> bool {
+        self.get(id).is_some_and(|n| n.is_html_named("select")) && !self.is_list_box(id)
+    }
     // …a `<select>`'s DISPLAY SIZE: its `size` where that parses above 0, else 4 for a `multiple`
     // one and 1 for a drop-down.
     pub(crate) fn select_display_size(&self, id: NodeId) -> u64 {

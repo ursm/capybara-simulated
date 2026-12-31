@@ -1200,8 +1200,12 @@ fn move_into(
 // `nodes`, on their way from the block they are in to `parent`, which the page gives another `white-space`, keeping theirs:
 // an element by a style of its own, a text in a `<span>` of it (`<div style="white-space: pre">a</div><p>b</p>` is `<div
 // style="white-space: pre">a<span style="white-space: normal">b</span></div>`, Chrome and Firefox) — none where either is
-// the user agent's, a `<pre>`'s (WPT join-pre-and-other-block: "traditional behavior").
+// the user agent's, a `<pre>`'s (WPT join-pre-and-other-block: "traditional behavior"), and none in a `<style>` or a
+// `<script>` the page shows, whose content is text alone (Firefox; Chrome where what comes is `normal`).
 fn keep_white_space(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, parent: NodeId, nodes: &[NodeId]) -> Option<Vec<NodeId>> {
+    if realm(scope, edit.cid).get(parent).is_some_and(|p| p.is_html_named("style") || p.is_html_named("script")) {
+        return Some(nodes.to_vec());
+    }
     let kept = crate::rendered::with_engine_in(scope, edit.cid, |engine, arena, _| {
         let there = engine.page_white_space(arena, parent)?;
         let shows = |&&n: &&NodeId| arena.get(n).is_some_and(|d| !d.children.is_empty() || (d.kind == NodeKind::Text && !d.data.is_empty()));

@@ -117,7 +117,7 @@ impl<'s> Run<'s> {
     }
     // A copy of `src` (its descendants with it, `deep`).
     fn copy(&mut self, scope: &mut v8::PinScope<'s, '_>, src: NodeId, deep: bool) -> Option<NodeId> {
-        clone_into(scope, self.cid, self.maker, src, None, deep, self.doc, &mut self.held, &mut self.bindings)
+        clone_into(scope, self.cid, self.maker, src, None, if deep { crate::cloning::Depth::Whole } else { crate::cloning::Depth::Alone }, self.doc, &mut self.held, &mut self.bindings)
     }
     // A copy of the character data `node` holding its data from `from` to `to`.
     fn slice(&mut self, scope: &mut v8::PinScope<'s, '_>, node: NodeId, from: u32, to: u32) -> Option<NodeId> {

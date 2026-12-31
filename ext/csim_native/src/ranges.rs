@@ -921,7 +921,7 @@ pub(crate) fn removing_all(scope: &mut v8::PinScope<'_, '_>, cid: i32, parent: N
 }
 
 // `normalize()` merges the text node `merged` (at `index` in `parent`) into the text node `node` (object `node_obj`),
-// whose data ran `length` units before it (DOM §4.4 normalize, steps 6.4-6.5): a boundary in the merged node moves into
+// whose data ran `length` units before it (DOM §4.4 normalize): a boundary in the merged node moves into
 // `node`, past those units, and one in the parent at the merged node's index to `node`'s `length`.
 pub(crate) fn merge(scope: &mut v8::PinScope<'_, '_>, node: NodeId, node_obj: v8::Local<'_, v8::Object>, merged: NodeId, parent: NodeId, index: u32, length: u32) {
     let r = ranges(scope);

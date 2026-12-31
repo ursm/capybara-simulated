@@ -4,7 +4,7 @@
 // `<video>` — the bindings classify the object, the engine judges it from what each holds (image_bitmaps.rs,
 // canvas_state.rs, offscreen_canvas.rs, image_requests.rs, media.rs).
 
-use crate::canvas::{bitmap_pixels, bytes_mut, bytes_read, bytes_span, convert_buffer, draw, throw_oom, unorm8, Image, Oom, Paint, Shape, Space};
+use crate::canvas::{bitmap_pixels, bytes_mut, bytes_read, bytes_span, convert_buffer, draw, throw_oom, unorm8, Image, Oom, Paint, ResizeQuality, Shape, Space};
 use crate::canvas_path::Path;
 use crate::canvas_state::CanvasStateHandle;
 use crate::dom::{dom, register, NodeId};
@@ -411,18 +411,21 @@ const CROP_NO_AREA: u32 = 6;
 const UNDECODABLE: u32 = 7;
 
 // What it was asked to do to the pixels: `[crop, sx, sy, sw, sh, resizeWidth, resizeHeight, flipY, colorSpaceConversion
-// is "none"]`, `crop` and the flags 0 or 1 and a resize size NaN when the options give none.
+// is "none", resizeQuality]`, `crop` and the flags 0 or 1, a resize size NaN when the options give none and the quality its
+// place in the enumeration.
 struct Steps {
     crop: Option<[f64; 4]>,
     resize: [f64; 2],
     flip: bool,
     unmanaged: bool,
+    quality: ResizeQuality,
 }
 
 impl Steps {
     fn of(g: &[f64]) -> Option<Steps> {
-        let &[crop, sx, sy, sw, sh, rw, rh, flip, unmanaged] = g else { return None };
-        Some(Steps { crop: (crop != 0.0).then_some([sx, sy, sw, sh]), resize: [rw, rh], flip: flip != 0.0, unmanaged: unmanaged != 0.0 })
+        let &[crop, sx, sy, sw, sh, rw, rh, flip, unmanaged, quality] = g else { return None };
+        let quality = [ResizeQuality::Pixelated, ResizeQuality::Low].get(quality as usize).copied().unwrap_or(ResizeQuality::High);
+        Some(Steps { crop: (crop != 0.0).then_some([sx, sy, sw, sh]), resize: [rw, rh], flip: flip != 0.0, unmanaged: unmanaged != 0.0, quality })
     }
     // Its own steps first, whatever the source: "If either sw or sh is given and is 0, then return a promise rejected with
     // a RangeError", "If either options's resizeWidth or options's resizeHeight is present and is 0, then return a
@@ -435,11 +438,6 @@ impl Steps {
     }
     fn transforms(&self) -> bool {
         self.crop.is_some() || self.flip || !self.resize[0].is_nan() || !self.resize[1].is_nan()
-    }
-    // A Blob's decode shrinks to a resize of both sizes as it goes: with no crop or flip to do first, that is the resize.
-    fn fit(&self) -> Option<(u32, u32)> {
-        let [w, h] = self.resize;
-        (self.crop.is_none() && !self.flip && w >= 1.0 && h >= 1.0).then_some((w as u32, h as u32))
     }
     // An SVG image as they take it: "if image's media data has no natural dimensions …, it should be rendered to a bitmap of the
     // size specified by the resizeWidth and the resizeHeight options", None for one of neither or either missing (as Chrome
@@ -464,14 +462,13 @@ impl Steps {
         let enlarged = self.crop.is_none() && scale.iter().any(|&by| by > 1.0);
         Some((vector.whole(scope, if enlarged || !fits { scale } else { [1.0; 2] })?, self))
     }
-    // The pixels cropped, resized and flipped (`bitmap_pixels`), their size, and whether they are other pixels than the
-    // source's — none for a size too large to hold, which browsers too report an InvalidStateError (their max-texture limit).
-    fn transformed(&self, px: &[u8], size @ [w, h]: [u32; 2]) -> Option<(Vec<u8>, [u32; 2], bool)> {
+    // The pixels cropped, resized and flipped (`bitmap_pixels`), and their size — none for a size too large to hold, which
+    // browsers too report an InvalidStateError (their max-texture limit).
+    fn transformed(&self, px: &[u8], [w, h]: [u32; 2]) -> Option<(Vec<u8>, [u32; 2])> {
         let [sx, sy, sw, sh] = self.crop.unwrap_or([0.0; 4]);
         let geometry = [f64::from(w), f64::from(h), f64::from(u8::from(self.crop.is_some())), sx, sy, sw, sh, self.resize[0], self.resize[1], f64::from(u8::from(self.flip))];
-        let (out, ow, oh) = bitmap_pixels(px, geometry)?;
-        let made = [ow as u32, oh as u32];
-        Some((out, made, self.crop.is_some() || self.flip || made != size))
+        let (out, ow, oh) = bitmap_pixels(px, geometry, self.quality)?;
+        Some((out, [ow as u32, oh as u32]))
     }
 }
 
@@ -486,7 +483,7 @@ enum Source<'s> {
 // What an op hands back: why it refused, or `[pixels, width, height, pixelsP3 | null, displayP3, tainted]`, what the
 // bindings make the ImageBitmap of. `colorSpaceConversion: "none"` means the source's bytes are treated as unmanaged (sRGB,
 // no conversion downstream); otherwise a later draw converts from the colour space kept. The Display P3 rendering of a
-// wide-profile source is carried only by a bitmap of the same pixels: a crop, a resize or a flip would have to re-derive it.
+// wide-profile source is cropped, resized and flipped beside its own pixels.
 struct Pixels<'s> {
     source: Source<'s>,
     size: [u32; 2],
@@ -495,24 +492,28 @@ struct Pixels<'s> {
     tainted: bool,
 }
 fn hand_back<'s>(scope: &mut v8::PinScope<'s, '_>, steps: &Steps, p: Pixels<'s>, rv: &mut v8::ReturnValue<'_, v8::Value>) {
-    let (made, [w, h], other) = if steps.transforms() {
+    let mut wide = p.wide;
+    let (made, [w, h]) = if steps.transforms() {
         let done = match &p.source {
             Source::View(view) => bytes_read(*view, None).and_then(|px| steps.transformed(&px, p.size)),
             Source::Owned(px) => steps.transformed(px, p.size),
             Source::Blank(n) => steps.transformed(&vec![0; *n], p.size),
         };
-        let Some((out, size, other)) = done else { return rv.set_uint32(BAD) };
-        (Some(crate::dom::u8_clamped_array(scope, out)), size, other)
+        let Some((out, size)) = done else { return rv.set_uint32(BAD) };
+        if let Some((px, _)) = bytes_read(wide, None).and_then(|px| steps.transformed(&px, p.size)) {
+            wide = crate::dom::u8_clamped_array(scope, px);
+        }
+        (Some(crate::dom::u8_clamped_array(scope, out)), size)
     } else {
         let made = match p.source {
             Source::View(view) => copy_of(scope, view),
             Source::Owned(px) => Some(crate::dom::u8_clamped_array(scope, px)),
             Source::Blank(n) => crate::dom::zeroed_clamped_array(scope, n),
         };
-        (made, p.size, false)
+        (made, p.size)
     };
     let Some(made) = made.filter(|m| !m.is_undefined()) else { return rv.set_uint32(BAD) };
-    let wide = if other || steps.unmanaged { v8::null(scope).into() } else { p.wide };
+    let wide = if steps.unmanaged { v8::null(scope).into() } else { wide };
     let items = [
         made,
         v8::Integer::new_from_unsigned(scope, w).into(),
@@ -574,7 +575,7 @@ fn image_bitmap_of_blob(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
         return rv.set_uint32(refusal);
     }
     let Some(bytes) = bytes_read(args.get(1), None) else { return rv.set_uint32(UNDECODABLE) };
-    let decoded = std::panic::catch_unwind(|| crate::image_decode::decode(&bytes, steps.fit()));
+    let decoded = std::panic::catch_unwind(|| crate::image_decode::decode(&bytes));
     let Ok(crate::image_decode::Decoded::Bitmap(b)) = decoded else { return rv.set_uint32(UNDECODABLE) };
     // (…an SVG image's is none it takes: Chrome and Firefox)
     if b.rgba.is_empty() {
@@ -643,30 +644,27 @@ mod tests {
     }
 
     // Its own refusals first (a crop of no area a RangeError's, a resize of none an InvalidStateError's), and what it does
-    // to the pixels: nothing asked, the source's own moved or copied; a resize to the size they have no other pixels.
+    // to the pixels: nothing asked, the source's own moved or copied; a resize to the size they have, the same.
     #[test]
     fn create_image_bitmap_steps() {
         let of = |g: &[f64]| Steps::of(g).unwrap();
         let none = f64::NAN;
         assert!(Steps::of(&[0.0; 3]).is_none());
-        assert_eq!(of(&[1.0, 0.0, 0.0, 0.0, 1.0, none, none, 0.0, 0.0]).refusal(), Some(CROP_NO_AREA));
-        assert_eq!(of(&[1.0, 0.0, 0.0, 1.0, 0.0, 0.0, none, 0.0, 0.0]).refusal(), Some(CROP_NO_AREA));
-        assert_eq!(of(&[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, none, 0.0, 0.0]).refusal(), Some(BAD));
-        assert_eq!(of(&[0.0, 0.0, 0.0, 0.0, 0.0, none, 0.0, 0.0, 0.0]).refusal(), Some(BAD));
-        assert_eq!(of(&[1.0, 0.0, 0.0, -1.0, -1.0, 1.0, 1.0, 0.0, 0.0]).refusal(), None);
+        assert_eq!(of(&[1.0, 0.0, 0.0, 0.0, 1.0, none, none, 0.0, 0.0, 0.0]).refusal(), Some(CROP_NO_AREA));
+        assert_eq!(of(&[1.0, 0.0, 0.0, 1.0, 0.0, 0.0, none, 0.0, 0.0, 0.0]).refusal(), Some(CROP_NO_AREA));
+        assert_eq!(of(&[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, none, 0.0, 0.0, 0.0]).refusal(), Some(BAD));
+        assert_eq!(of(&[0.0, 0.0, 0.0, 0.0, 0.0, none, 0.0, 0.0, 0.0, 0.0]).refusal(), Some(BAD));
+        assert_eq!(of(&[1.0, 0.0, 0.0, -1.0, -1.0, 1.0, 1.0, 0.0, 0.0, 0.0]).refusal(), None);
 
         let px = [1u8, 2, 3, 4];
-        let plain = of(&[0.0, 0.0, 0.0, 0.0, 0.0, none, none, 0.0, 0.0]);
+        let plain = of(&[0.0, 0.0, 0.0, 0.0, 0.0, none, none, 0.0, 0.0, 0.0]);
         assert!(!plain.transforms());
-        assert_eq!(plain.fit(), None);
-        let same_size = of(&[0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0]);
-        assert_eq!(same_size.fit(), Some((1, 1)));
-        assert_eq!(same_size.transformed(&px, [1, 1]), Some((px.to_vec(), [1, 1], false)));
-        let flipped = of(&[0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0]);
-        assert_eq!(flipped.fit(), None);
-        assert_eq!(flipped.transformed(&px, [1, 1]), Some((px.to_vec(), [1, 1], true)));
+        let same_size = of(&[0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0]);
+        assert_eq!(same_size.transformed(&px, [1, 1]), Some((px.to_vec(), [1, 1])));
+        let flipped = of(&[0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0]);
+        assert_eq!(flipped.transformed(&px, [1, 1]), Some((px.to_vec(), [1, 1])));
         // (…a size too large to hold)
-        assert_eq!(of(&[0.0, 0.0, 0.0, 0.0, 0.0, 65536.0, 65536.0, 0.0, 0.0]).transformed(&px, [1, 1]), None);
+        assert_eq!(of(&[0.0, 0.0, 0.0, 0.0, 0.0, 65536.0, 65536.0, 0.0, 0.0, 0.0]).transformed(&px, [1, 1]), None);
     }
 
     // Smoothing off and axis-aligned: the pixels whose centres the rectangle holds, whichever way the CTM scales it.

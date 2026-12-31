@@ -1,9 +1,9 @@
 // The flags of an element's own steps that no attribute carries (`NodeData::element_flags`), which the bindings set
 // and read (element-flags.js names them): a `<select>`'s "has a `<selectedcontent>`" it keeps mirroring its
-// selection; a select's and a selectedcontent's "connected before" (a re-insertion re-snapshots); a select's "update
-// running", which an update it causes waits out; a `<form>`'s "constructing entry list", "firing submission events"
-// and "locked for reset" (HTML §4.10.21.3, §4.10.21.4, §4.10.22); a `<style>`'s queued `load`; a `<script>`'s resource
-// timing entry filed; a `style` attribute a content security policy blocked. A clone starts without any but the last. (A custom element state is a state's: dom.rs `STATE_PRECUSTOMIZED`.)
+// selection; a select's "connected before", and "on the stack of open elements"; a `<form>`'s "constructing entry list",
+// "firing submission events" and "locked for reset" (HTML §4.10.21.3, §4.10.21.4, §4.10.22); a `<style>`'s queued `load`;
+// a `<script>`'s resource timing entry filed; a `style` attribute a content security policy blocked. A clone starts without
+// any but the last. (A custom element state is a state's: dom.rs `STATE_PRECUSTOMIZED`.)
 
 use crate::dom::nid_arg;
 
@@ -11,12 +11,11 @@ const ELEMENT_FLAGS: u16 = 0b11_1111_1111;
 // A `<select>` has a `<selectedcontent>` it keeps mirroring its selection (element-flags.js
 // `SELECT_HAS_SELECTED_CONTENT`): the parser pauses at its options for the bindings to mirror them.
 pub(crate) const SELECT_HAS_SELECTED_CONTENT: u16 = 1 << 0;
-// A select connected before (element-flags.js `EVER_CONNECTED`): a batch that connects its options again is not its first.
+// A select connected before (`selectConnected`): a batch that connects its options again is not its first.
 pub(crate) const EVER_CONNECTED: u16 = 1 << 1;
-// A select's selectedcontent update running, which an update it causes waits out (element-flags.js `SELECT_IN_UPDATE`):
-// the bindings' alone.
-#[allow(dead_code)]
-pub(crate) const SELECT_IN_UPDATE: u16 = 1 << 2;
+// A select with a `<selectedcontent>` that the parser is not done with (HTML "on the stack of open elements"): a
+// `multiple` one shows its options once it is (selected_content.rs).
+pub(crate) const SELECT_BEING_PARSED: u16 = 1 << 2;
 // A `<form>` constructing its entry list, and firing its submission events (element-flags.js
 // `FORM_CONSTRUCTING_ENTRY_LIST`, `FORM_FIRING_SUBMISSION_EVENTS`): a submission re-entered from a handler bails
 // (form_entries.rs `formSubmitNext`).

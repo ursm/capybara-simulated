@@ -545,4 +545,23 @@ RSpec.describe 'native layout replaced-leaf' do
       '<div style="width:40px"><u class=m style="float:left"><canvas class=m width=100 height=50 style="max-width:calc(50% + 50px)"></canvas></u></div>'       => [[0, 0, 50, 43], [0, 0, 75, 38]]
     )
   end
+
+  # A video that has not come has no natural size, but the ratio of its `width` and `height` attributes, or of its
+  # `aspect-ratio`: with neither side declared it is as wide as the room there is (Chrome 159 and Firefox 162, 2027-01-01).
+  # An `<svg>` of an `aspect-ratio` alone as one, and one whose lines are vertical as tall as its own room.
+  it 'lays a video of a ratio alone out as wide as the room there is' do
+    expect_boxes(
+      '<div style="position:relative;width:500px;height:400px"><video class=m style="position:absolute;top:0;left:0;right:10px;aspect-ratio:4/1;writing-mode:vertical-rl"></video></div>' => [[0, 0, 1600, 400]],
+      '<div style="width:500px"><svg class=m style="float:left;aspect-ratio:4/1"></svg></div>'                                      => [[0, 0, 500, 125]],
+      '<div style="width:500px;height:400px"><video class=m style="float:left;aspect-ratio:4/1;writing-mode:vertical-rl"></video></div>' => [[0, 0, 1600, 400]],
+      '<div style="position:relative;width:500px;height:400px"><svg class=m viewBox="0 0 40 10" style="position:absolute;top:0;left:0;padding:6px;writing-mode:vertical-lr"></svg></div>' => [[0, 0, 1564, 400]],
+      '<div style="width:500px"><video class=m width=100 height=50 style="width:auto;height:auto"></video></div>'                    => [[0, 0, 500, 250]],
+      '<div style="width:500px"><video class=m style="display:block;aspect-ratio:4/1;padding:6px"></video></div>'                   => [[0, 0, 500, 134]],
+      '<div style="width:500px"><video class=m style="float:left;aspect-ratio:auto 4/1"></video></div>'                             => [[0, 0, 500, 125]],
+      '<div style="width:500px"><svg class=m viewBox="0 0 40 10" style="float:left"></svg></div>'                                  => [[0, 0, 500, 125]],
+      '<div style="display:grid;grid-template-columns:200px"><video class=m style="aspect-ratio:4/1"></video></div>'                => [[0, 0, 200, 50]],
+      '<div style="width:80px"><video class=m width=100 height=50 style="display:block;max-width:100%;height:auto"></video></div>' => [[0, 0, 80, 40]],
+      '<div style="width:500px"><video class=m style="display:block"></video></div>'                                               => [[0, 0, 300, 150]]
+    )
+  end
 end

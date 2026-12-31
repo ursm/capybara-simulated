@@ -225,7 +225,7 @@ fn write_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
         while k + 1 < list.length() {
             let ty = list.get_index(scope, k).map(|v| v.to_rust_string_lossy(scope)).unwrap_or_default();
             let Some(bytes) = list.get_index(scope, k + 1).map_or_else(|| Some(Vec::new()), |v| crate::blob_data::bytes_arg(scope, v)) else { return };
-            if ty == "image/png" && !matches!(crate::image_decode::decode(&bytes, None), crate::image_decode::Decoded::Bitmap(b) if !b.rgba.is_empty()) {
+            if ty == "image/png" && !matches!(crate::image_decode::decode(&bytes), crate::image_decode::Decoded::Bitmap(b) if !b.rgba.is_empty()) {
                 return crate::clone::throw_named(scope, "DataError", "Failed to execute 'write' on 'Clipboard': Failed to decode the image/png data.");
             }
             entries.push(if ty.starts_with("text/") { (ty, encoding_rs::UTF_8.decode_with_bom_removal(&bytes).0.into_owned().into_bytes()) } else { (ty, bytes) });

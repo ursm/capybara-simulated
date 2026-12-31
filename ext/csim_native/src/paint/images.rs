@@ -42,7 +42,7 @@ impl Pictures {
     pub(crate) fn shared(&self, url: &str, mode: Mode) -> Option<(Bitmap, bool)> {
         let picture = self.0[usize::from(mode != NO_CORS)].get(url)?;
         let (_, tainted) = picture.shared.filter(|&(under, _)| under == mode)?;
-        match crate::image_decode::decode(&picture.bytes, None) {
+        match crate::image_decode::decode(&picture.bytes) {
             Decoded::Bitmap(bitmap) => Some((bitmap, tainted)),
             Decoded::Broken => None,
         }
@@ -70,7 +70,7 @@ impl Pictures {
         let bytes = &picture.bytes;
         picture
             .decoded
-            .get_or_insert_with(|| match crate::image_decode::decode(bytes, None) {
+            .get_or_insert_with(|| match crate::image_decode::decode(bytes) {
                 Decoded::Bitmap(bitmap) => Some(Arc::new(bitmap.in_srgb().viewed(url))),
                 Decoded::Broken => None,
             })

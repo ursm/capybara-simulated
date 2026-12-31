@@ -426,6 +426,8 @@ struct Walk<'a> {
     any_rendered: bool,
     // White space comes after where a selection starts (`start_edge`).
     start_spaced: bool,
+    // The breaks before the blocks with no text that come after the last text of a selection.
+    textless: u32,
     // What the last collected node produced beyond its text: whether it is only collapsible white space, and the
     // required line breaks it owes its parent before its content (a block that starts it, through the inlines around it)
     // and after (one that ends it) — HTML's "required line break count" items, which merge into the parent's own.
@@ -580,6 +582,9 @@ impl Walk<'_> {
                 self.edge(&mut out);
             }
             self.last_collapsible_only &= !starts;
+            if !self.last_collapsible_only {
+                self.textless = 0;
+            }
             return out;
         }
         if !matches!(node.kind, NodeKind::Element | NodeKind::Document | NodeKind::Fragment) {
@@ -636,7 +641,7 @@ impl Walk<'_> {
                 }
                 self.last_collapsible_only = false;
                 self.any_rendered = true;
-                (self.ends_collapsible, self.break_pending) = (true, false);
+                (self.ends_collapsible, self.break_pending, self.textless) = (true, false, 0);
                 return vec![NEWLINE];
             }
             // (…a slot's own content rendered only where nothing is assigned to it, and what is none of its text)
@@ -924,6 +929,10 @@ impl Walk<'_> {
             }
             // (…and what it owes after: its own block-ness, and a block ending it through an inline)
             if is_block {
+                // (…a block nobody can select ends no line of the selection)
+                if part.is_empty() && !(self.reading.is_selected() && selects_none(arena, c, &mut self.selectable)) {
+                    self.textless = self.textless.max(before);
+                }
                 // (…its last line's end the end of what it wrote: the collapsible space there renders nothing)
                 if self.shows_space_last() && wrote && out.last() == Some(&SPACE) {
                     out.pop();
@@ -1121,6 +1130,7 @@ impl Walk<'_> {
     fn edge(&mut self, out: &mut Vec<u16>) {
         out.push(EDGE);
         self.last_collapsible_only = false;
+        self.textless = 0;
         self.any_rendered = true;
         (self.at_start, self.ends_collapsible, self.break_pending) = (false, false, false);
     }
@@ -1676,6 +1686,7 @@ fn visible_text_in(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, cli
         break_pending: false,
         any_rendered: false,
         start_spaced: false,
+        textless: 0,
         last_goes_on: false,
         last_line: (false, false),
         goes_on: None,
@@ -1692,6 +1703,10 @@ fn visible_text_in(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, cli
         out.pop();
     }
     if reading.is_selected() {
+        // (…the line of a block with no text the selection ends with its own: Firefox, and Chrome where the block has a height)
+        if walk.any_rendered && !out.is_empty() {
+            out.extend(std::iter::repeat_n(NEWLINE, walk.breaks_after(&out, walk.textless)));
+        }
         return without_edges(&out);
     }
     out

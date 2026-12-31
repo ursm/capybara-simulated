@@ -185245,16 +185245,6 @@ html/canvas/element/manual/filters/tentative/idl-conversions/canvas-filter-seque
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-html/canvas/element/manual/imagebitmap/canvas-createImageBitmap-video-resize.html:
-- name: createImageBitmap(HTMLVideoElement) with resize option
-  reason: 'The fixture (images/pattern.{webm,mp4}, 20x20) carries no colour tags,
-    and the expected pixel is Chrome''s own colour pipeline, which no matrix reproduces:
-    its red stores Y 80 / Cb 90 / Cr 241, which decodes to [255,0,0] under BT.601
-    (what an untagged stream below 720 lines is read as — ffmpeg''s and Chrome''s
-    choice, measured) and [255,22,0] under BT.709, against the expected [247,37,0]
-    (BT.709 with a gamut conversion) — beyond the test''s 3-unit tolerance either
-    way. The spec leaves an untagged stream''s colour to the UA, and other browsers
-    diverge (rule 2).'
 html/canvas/element/manual/imagebitmap/createImageBitmap-drawImage.html:
 - name: createImageBitmap from an HTMLVideoElement from a data URL resized, and drawImage
     on the created ImageBitmap
@@ -185356,62 +185346,55 @@ html/canvas/element/manual/imagebitmap/createImageBitmap-drawImage.html:
     way. The spec leaves an untagged stream''s colour to the UA, and other browsers
     diverge (rule 2).'
 html/canvas/element/manual/imagebitmap/createImageBitmap-exif-orientation_none.html:
-- name: createImageBitmap with Orientation 1
-  reason: 'Withdrawn text (rule 3). The test passes `imageOrientation: "none"` and
-    expects the image as stored, EXIF ignored. The current HTML spec''s enum is `{
-    "from-image", "flipY" }`, with the note "There used to be a none enum value. It
-    was renamed to from-image. In the future, none will be added back with a different
-    meaning." — so "none" is no member and the conversion throws a TypeError. Chrome
-    takes it as from-image.'
 - name: createImageBitmap with Orientation 2
   reason: 'Withdrawn text (rule 3). The test passes `imageOrientation: "none"` and
     expects the image as stored, EXIF ignored. The current HTML spec''s enum is `{
     "from-image", "flipY" }`, with the note "There used to be a none enum value. It
     was renamed to from-image. In the future, none will be added back with a different
-    meaning." — so "none" is no member and the conversion throws a TypeError. Chrome
-    takes it as from-image.'
+    meaning." Chrome 159 and Firefox 162 both take "none" as from-image still (2027-01-01),
+    and so does the driver.'
 - name: createImageBitmap with Orientation 3
   reason: 'Withdrawn text (rule 3). The test passes `imageOrientation: "none"` and
     expects the image as stored, EXIF ignored. The current HTML spec''s enum is `{
     "from-image", "flipY" }`, with the note "There used to be a none enum value. It
     was renamed to from-image. In the future, none will be added back with a different
-    meaning." — so "none" is no member and the conversion throws a TypeError. Chrome
-    takes it as from-image.'
+    meaning." Chrome 159 and Firefox 162 both take "none" as from-image still (2027-01-01),
+    and so does the driver.'
 - name: createImageBitmap with Orientation 4
   reason: 'Withdrawn text (rule 3). The test passes `imageOrientation: "none"` and
     expects the image as stored, EXIF ignored. The current HTML spec''s enum is `{
     "from-image", "flipY" }`, with the note "There used to be a none enum value. It
     was renamed to from-image. In the future, none will be added back with a different
-    meaning." — so "none" is no member and the conversion throws a TypeError. Chrome
-    takes it as from-image.'
+    meaning." Chrome 159 and Firefox 162 both take "none" as from-image still (2027-01-01),
+    and so does the driver.'
 - name: createImageBitmap with Orientation 5
   reason: 'Withdrawn text (rule 3). The test passes `imageOrientation: "none"` and
     expects the image as stored, EXIF ignored. The current HTML spec''s enum is `{
     "from-image", "flipY" }`, with the note "There used to be a none enum value. It
     was renamed to from-image. In the future, none will be added back with a different
-    meaning." — so "none" is no member and the conversion throws a TypeError. Chrome
-    takes it as from-image.'
+    meaning." Chrome 159 and Firefox 162 both take "none" as from-image still (2027-01-01),
+    and so does the driver.'
 - name: createImageBitmap with Orientation 6
   reason: 'Withdrawn text (rule 3). The test passes `imageOrientation: "none"` and
     expects the image as stored, EXIF ignored. The current HTML spec''s enum is `{
     "from-image", "flipY" }`, with the note "There used to be a none enum value. It
     was renamed to from-image. In the future, none will be added back with a different
-    meaning." — so "none" is no member and the conversion throws a TypeError. Chrome
-    takes it as from-image.'
+    meaning." Chrome 159 and Firefox 162 both take "none" as from-image still (2027-01-01),
+    and so does the driver.'
 - name: createImageBitmap with Orientation 7
   reason: 'Withdrawn text (rule 3). The test passes `imageOrientation: "none"` and
     expects the image as stored, EXIF ignored. The current HTML spec''s enum is `{
     "from-image", "flipY" }`, with the note "There used to be a none enum value. It
     was renamed to from-image. In the future, none will be added back with a different
-    meaning." — so "none" is no member and the conversion throws a TypeError. Chrome
-    takes it as from-image.'
+    meaning." Chrome 159 and Firefox 162 both take "none" as from-image still (2027-01-01),
+    and so does the driver.'
 - name: createImageBitmap with Orientation 8
   reason: 'Withdrawn text (rule 3). The test passes `imageOrientation: "none"` and
     expects the image as stored, EXIF ignored. The current HTML spec''s enum is `{
     "from-image", "flipY" }`, with the note "There used to be a none enum value. It
     was renamed to from-image. In the future, none will be added back with a different
-    meaning." — so "none" is no member and the conversion throws a TypeError. Chrome
-    takes it as from-image.'
+    meaning." Chrome 159 and Firefox 162 both take "none" as from-image still (2027-01-01),
+    and so does the driver.'
 html/canvas/element/manual/imagebitmap/createImageBitmap-flipY.html:
 - name: 'createImageBitmap from an HTMLVideoElement from a data URL imageOrientation:
     "flipY", and drawImage on the created ImageBitmap'
@@ -196516,149 +196499,8 @@ html/semantics/forms/the-select-element/customizable-select-multiple-popup/selec
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-html/semantics/forms/the-select-element/customizable-select-multiple-popup/selectedcontent-multiple-clone-timing.tentative.html:
-- name: Adding the multiple attribute synchronously clones the options into <selectedcontent>.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Appending several options to a <select multiple> clones them into <selectedcontent>
-    once in a microtask.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Changing the selectedness of options in a <select multiple> does not replace
-    the clones.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Inserting a <selectedcontent> into a <select multiple> synchronously clones
-    the options.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Moving a <select multiple> does not clone the options again.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Moving a <selectedcontent> only clones the options when it moves to another
-    <select multiple>.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Moving and removing options of a <select multiple> clones the options in a
-    microtask.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Options are cloned into <selectedcontent> once when a <select multiple> is
-    done being parsed.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Options of a <select multiple> created with innerHTML are cloned synchronously.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Options of a disconnected <select multiple> are cloned the same way as a connected
-    one.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Removing the multiple attribute while a clone is queued only updates <selectedcontent>
-    once.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: The existing children of <selectedcontent> stay until the options are cloned
-    when a <select multiple> is done being parsed.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-html/semantics/forms/the-select-element/customizable-select-multiple-popup/selectedcontent-multiple-custom-element-registry.html:
-- name: Cloning options into selectedcontent keeps the null custom element registry
-    of a descendant
-  reason: 'No engine ships it: the `<selectedcontent>` of a `<select multiple>` (HTML,
-    "clone a select''s options into its descendant selectedcontent elements") is in
-    neither Chrome 159 nor Firefox 162 (both leave it empty; measured 2026-12-30).
-    Ruled out of scope by the user 2026-12-30 (CLAUDE.md rule 1) until Chrome or Firefox
-    ships it.'
 html/semantics/forms/the-select-element/customizable-select-multiple-popup/selectedcontent-multiple-option-styles.tentative.html:
 - name: UA styles for options do not apply to the options cloned into <selectedcontent>.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-html/semantics/forms/the-select-element/customizable-select-multiple-popup/selectedcontent-multiple-parsing.html:
-- name: A selectedcontent parsed after an option
-  reason: 'No engine ships it: the `<selectedcontent>` of a `<select multiple>` (HTML,
-    "clone a select''s options into its descendant selectedcontent elements") is in
-    neither Chrome 159 nor Firefox 162 (both leave it empty; measured 2026-12-30).
-    Ruled out of scope by the user 2026-12-30 (CLAUDE.md rule 1) until Chrome or Firefox
-    ships it.'
-- name: An option removed while the select is parsed
-  reason: 'No engine ships it: the `<selectedcontent>` of a `<select multiple>` (HTML,
-    "clone a select''s options into its descendant selectedcontent elements") is in
-    neither Chrome 159 nor Firefox 162 (both leave it empty; measured 2026-12-30).
-    Ruled out of scope by the user 2026-12-30 (CLAUDE.md rule 1) until Chrome or Firefox
-    ships it.'
-- name: The multiple attribute added while the select is parsed
-  reason: 'No engine ships it: the `<selectedcontent>` of a `<select multiple>` (HTML,
-    "clone a select''s options into its descendant selectedcontent elements") is in
-    neither Chrome 159 nor Firefox 162 (both leave it empty; measured 2026-12-30).
-    Ruled out of scope by the user 2026-12-30 (CLAUDE.md rule 1) until Chrome or Firefox
-    ships it.'
-html/semantics/forms/the-select-element/customizable-select-multiple-popup/selectedcontent-multiple-restore.optional.html:
-- name: "<selectedcontent> should be up to date after form restoration."
-  reason: 'No engine ships it: the `<selectedcontent>` of a `<select multiple>` (HTML,
-    "clone a select''s options into its descendant selectedcontent elements") is in
-    neither Chrome 159 nor Firefox 162 (both leave it empty; measured 2026-12-30).
-    Ruled out of scope by the user 2026-12-30 (CLAUDE.md rule 1) until Chrome or Firefox
-    ships it.'
-html/semantics/forms/the-select-element/customizable-select-multiple-popup/selectedcontent-multiple-updates.html:
-- name: Inserting a selectedcontent clones the options into every selectedcontent
-    of the select
-  reason: 'No engine ships it: the `<selectedcontent>` of a `<select multiple>` (HTML,
-    "clone a select''s options into its descendant selectedcontent elements") is in
-    neither Chrome 159 nor Firefox 162 (both leave it empty; measured 2026-12-30).
-    Ruled out of scope by the user 2026-12-30 (CLAUDE.md rule 1) until Chrome or Firefox
-    ships it.'
-- name: Inserting a selectedcontent together with options clones the options once
-  reason: 'No engine ships it: the `<selectedcontent>` of a `<select multiple>` (HTML,
-    "clone a select''s options into its descendant selectedcontent elements") is in
-    neither Chrome 159 nor Firefox 162 (both leave it empty; measured 2026-12-30).
-    Ruled out of scope by the user 2026-12-30 (CLAUDE.md rule 1) until Chrome or Firefox
-    ships it.'
-- name: Inserting options clones them in a microtask
-  reason: 'No engine ships it: the `<selectedcontent>` of a `<select multiple>` (HTML,
-    "clone a select''s options into its descendant selectedcontent elements") is in
-    neither Chrome 159 nor Firefox 162 (both leave it empty; measured 2026-12-30).
-    Ruled out of scope by the user 2026-12-30 (CLAUDE.md rule 1) until Chrome or Firefox
-    ships it.'
-- name: Parsing a select into a disconnected element clones its options
-  reason: 'No engine ships it: the `<selectedcontent>` of a `<select multiple>` (HTML,
-    "clone a select''s options into its descendant selectedcontent elements") is in
-    neither Chrome 159 nor Firefox 162 (both leave it empty; measured 2026-12-30).
-    Ruled out of scope by the user 2026-12-30 (CLAUDE.md rule 1) until Chrome or Firefox
-    ships it.'
-- name: Parsing a select into a template clones its options
-  reason: 'No engine ships it: the `<selectedcontent>` of a `<select multiple>` (HTML,
-    "clone a select''s options into its descendant selectedcontent elements") is in
-    neither Chrome 159 nor Firefox 162 (both leave it empty; measured 2026-12-30).
-    Ruled out of scope by the user 2026-12-30 (CLAUDE.md rule 1) until Chrome or Firefox
-    ships it.'
-html/semantics/forms/the-select-element/customizable-select-multiple-popup/selectedcontent-multiple.tentative.html:
-- name: "<selectedcontent> should support <select multiple>."
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: "<selectedcontent> should update in response to user interaction in a listbox."
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: "<selectedcontent> should update in response to user interaction."
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Options inside of <selectedcontent> should not be options of the select.
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -196685,12 +196527,6 @@ html/semantics/forms/the-select-element/customizable-select/select-picker-popove
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 - name: '"select::picker(select):popover-open" should be an invalid selector'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-html/semantics/forms/the-select-element/customizable-select/selectedcontent-cloned-option-is-not-an-option.tentative.html:
-- name: An option cloned into a selectedcontent element is not in the select's list
-    of options
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.

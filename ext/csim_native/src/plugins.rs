@@ -195,7 +195,7 @@ pub(crate) fn shown(n: &NodeData, status: Option<u32>, content_type: Option<&str
 }
 // (…a decoder's panic on a malformed file no crash of the page's)
 fn decoded(body: &[u8]) -> Option<crate::image_decode::Bitmap> {
-    match std::panic::catch_unwind(|| crate::image_decode::decode(body, None)) {
+    match std::panic::catch_unwind(|| crate::image_decode::decode(body)) {
         Ok(crate::image_decode::Decoded::Bitmap(b)) => Some(b),
         _ => None,
     }

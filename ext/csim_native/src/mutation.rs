@@ -418,7 +418,7 @@ fn change_children(
     // (…the select the removal asked for a reset, where any, and the options it changed — the bindings tell them — its
     // `<selectedcontent>` following at the next microtask: it shows the removed option's content until then,
     // selectedcontent-insertion-removal)
-    if let Some(reconciled) = realm(scope, cid).ask_for_reset(parent, &removed, false, true) {
+    if let Some(reconciled) = realm(scope, cid).ask_for_reset(parent, &removed, crate::validity::Asking::Removed) {
         let mut answer = Vec::new();
         crate::selected_content::reconciled_value(scope, cid, &reconciled, &mut answer)?;
         step(scope, steps, STEP_REMOVED_FROM, &answer)?;

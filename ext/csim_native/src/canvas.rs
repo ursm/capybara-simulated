@@ -93,6 +93,10 @@ impl Op {
     pub(crate) fn whole_canvas(self) -> bool {
         matches!(self, Op::SourceIn | Op::SourceOut | Op::DestinationIn | Op::DestinationAtop | Op::Copy)
     }
+    // …and one a transparent source clears under: those, and `clear` itself.
+    fn cleared_by_transparent(self) -> bool {
+        self.whole_canvas() || matches!(self, Op::Clear)
+    }
 }
 
 // What the non-separable blend modes are made of (Compositing 1 §10.2): a colour's luminosity and saturation, and the colour
@@ -1021,7 +1025,11 @@ impl Draw<'_> {
 
     // Paint `shape` with `paint` into `buf`: its shadow first, then the shape itself, under the operator.
     fn run(&self, buf: &mut [u8], shape: &Shape<'_>, paint: &Paint<'_>, shadow: Option<&Shadow>) -> Result<(), Oom> {
-        if let Paint::Clear = paint {
+        if let Some(shadow) = shadow.filter(|_| !matches!(paint, Paint::Clear)) {
+            self.cast(buf, shape, paint, shadow)?;
+        }
+        // (…cleared where the shape is, whatever colour a paint of the `clear` operator is there)
+        if matches!(paint, Paint::Clear) || matches!(self.op, Op::Clear) {
             shape.cover(self.cw, self.ch, (0.0, 0.0), &mut |px, py, cov| {
                 let idx = py * self.cw + px;
                 let cov = cov * self.inside(idx);
@@ -1033,9 +1041,6 @@ impl Draw<'_> {
                 }
             })?;
             return Ok(());
-        }
-        if let Some(shadow) = shadow {
-            self.cast(buf, shape, paint, shadow)?;
         }
         let whole = self.op.whole_canvas();
         let paint_px = |buf: &mut [u8], idx: usize, px: usize, py: usize, cov: f64| {
@@ -1100,8 +1105,16 @@ impl Draw<'_> {
     // Cast the shadow (§4.12.5.1.17): the shape's coverage, moved by the offset and weighted by the alpha the paint
     // deposits, blurred, tinted with the shadow colour and composited under the operator, before the shape is: a
     // whole-canvas one leaves the shape no more of the canvas than the shadow did. The coverage is gathered on a plane that
-    // reaches past the canvas by the blur's reach (`Shadow::reach`), so ink just off the canvas still blurs onto it.
+    // reaches past the canvas by the blur's reach (`Shadow::reach`), so ink just off the canvas still blurs onto it. One cast
+    // under `clear` clears all of the canvas the clip leaves (Chrome 159, Firefox 162) — a shape of no size, none of it (Firefox;
+    // HTML has a `fillRect()` of one do nothing).
     fn cast(&self, buf: &mut [u8], shape: &Shape<'_>, paint: &Paint<'_>, shadow: &Shadow) -> Result<(), Oom> {
+        if matches!(self.op, Op::Clear) {
+            if shape.bounds().is_some_and(|[l, t, r, b]| l < r && t < b) {
+                self.over_all(buf, |_, _| 0.0, |_, _, _| ());
+            }
+            return Ok(());
+        }
         let (cw, ch) = (self.cw, self.ch);
         let m = shadow.reach(cw, ch) as f64;
         let whole = self.op.whole_canvas();
@@ -1718,8 +1731,8 @@ impl Target {
         Some(match kind as i32 {
             0 if p.len() >= 4 => {
                 let col = in_space(self.own, Rgb { r: p[0], g: p[1], b: p[2] });
-                // (…a transparent one paints nothing, but under a whole-canvas operator, where it clears)
-                if clamp01(p[3] * self.alpha) <= 0.0 && !self.op.whole_canvas() {
+                // (…a transparent one paints nothing, but under an operator where it clears)
+                if clamp01(p[3] * self.alpha) <= 0.0 && !self.op.cleared_by_transparent() {
                     return None;
                 }
                 Paint::Solid { col, a: p[3] }
@@ -1741,7 +1754,7 @@ impl Target {
                 let stops = stops_of(rest, self.own);
                 // (…no stops, or a linear one of zero length, paints nothing, as a transparent colour does)
                 if stops.is_empty() || matches!(kind, Gradient::Linear { len2, .. } if len2 == 0.0) {
-                    return self.op.whole_canvas().then_some(Paint::Solid { col: Rgb { r: 0.0, g: 0.0, b: 0.0 }, a: 0.0 });
+                    return self.op.cleared_by_transparent().then_some(Paint::Solid { col: Rgb { r: 0.0, g: 0.0, b: 0.0 }, a: 0.0 });
                 }
                 Paint::Gradient { kind, stops, blending: Blending::Canvas }
             }
@@ -2227,41 +2240,47 @@ fn canvas_put_image_data(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
     }
 }
 
-// The `sw` × `sh` rectangle at (sx, sy) of `src` copied over (dx, dy) of `dst`, scaled to `dw` × `dh` nearest-neighbour,
-// what falls outside either left alone.
-fn blit(src: &[u8], dst: &mut [u8], [src_w, src_h, sx, sy, sw, sh, dst_w, dst_h, dx, dy, dw, dh]: [f64; 12]) {
-    if src.len() < (src_w * src_h * 4.0) as usize || dst.len() < (dst_w * dst_h * 4.0) as usize {
-        return;
-    }
-    for row in 0..dh.max(0.0) as i64 {
-        let src_row = sy + ((row as f64 * sh / dh) as i64) as f64;
-        let dst_row = dy + row as f64;
-        if dst_row < 0.0 || dst_row >= dst_h || src_row < 0.0 || src_row >= src_h {
-            continue;
-        }
-        for col in 0..dw.max(0.0) as i64 {
-            let src_col = sx + ((col as f64 * sw / dw) as i64) as f64;
-            let dst_col = dx + col as f64;
-            if dst_col < 0.0 || dst_col >= dst_w || src_col < 0.0 || src_col >= src_w {
-                continue;
-            }
-            let s = ((src_row * src_w + src_col) * 4.0) as usize;
-            let d = ((dst_row * dst_w + dst_col) * 4.0) as usize;
-            dst[d..d + 4].copy_from_slice(&src[s..s + 4]);
-        }
-    }
-}
-
 // The largest bitmap createImageBitmap densely materializes (RGBA, ≈512 MB): a crop or a resize past it can't be backed
 // by a real buffer, and is refused — as a browser's max-texture limit would.
 const MAX_BITMAP_AREA: f64 = (1u64 << 27) as f64;
 
+// How a bitmap is resized. `Pixelated`: each pixel the nearest one's, the earlier of two as near, whatever the size — Chrome and Firefox alike, where HTML
+// scales by an integer so and "the rest of the way to the target size using bilinear interpolation". `Low`: bilinear, as both
+// have it. `High`, for "medium" too, for neither of which HTML names an algorithm: bilinear, of the image halved to no more
+// than twice the size first, so that a small one is of all its pixels — Chrome's, Firefox having a cubic filter (2027-01-01).
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum ResizeQuality {
+    Pixelated,
+    Low,
+    High,
+}
+impl ResizeQuality {
+    fn scaled(self, px: Vec<u8>, size @ [w, h]: [u32; 2], to @ [ow, oh]: [u32; 2]) -> Vec<u8> {
+        if size == to || size.contains(&0) {
+            return px;
+        }
+        let halved = |from: u32, to: u32| if self == ResizeQuality::High && from / 2 >= to { (from >> (from / to).ilog2()).max(1) } else { from };
+        let near = [halved(w, ow), halved(h, oh)];
+        let px = if near == size { px } else { crate::image_decode::shrunk(&px, size, near) };
+        let image = Image { smooth: self != ResizeQuality::Pixelated, ..Image::whole(&px, near, [0.0, 0.0, f64::from(ow), f64::from(oh)]) };
+        let centre = |v: u32| f64::from(v) + if image.smooth { 0.5 } else { 0.5 - 1e-9 };
+        let mut out = Vec::with_capacity(ow as usize * oh as usize * 4);
+        for y in 0..oh {
+            for x in 0..ow {
+                let (c, a) = image.sample(centre(x), centre(y), true).unwrap_or((Rgb { r: 0.0, g: 0.0, b: 0.0 }, 0.0));
+                out.extend([c.r, c.g, c.b, a * 255.0].map(|v| v.round() as u8));
+            }
+        }
+        out
+    }
+}
+
 // createImageBitmap's steps on the source's pixels (HTML §8.10 "crop the image to the source rectangle, scaled to the
 // resize size, flipped"): `geometry` is `[width, height, crop, sx, sy, sw, sh, resizeWidth, resizeHeight, flipY]`, `crop`
 // and `flipY` 0 or 1 and a resize size NaN when the options give none. The source rectangle's negative width or height
-// moves it rather than mirroring it; one resize size alone keeps the aspect ratio; the scaling is nearest-neighbour, what
-// falls outside the source transparent black. `None` when the output would be too large to hold.
-pub(crate) fn bitmap_pixels(src: &[u8], g: [f64; 10]) -> Option<(Vec<u8>, f64, f64)> {
+// moves it rather than mirroring it; one resize size alone keeps the aspect ratio; what falls outside the source is
+// transparent black. `None` when the output would be too large to hold.
+pub(crate) fn bitmap_pixels(src: &[u8], g: [f64; 10], quality: ResizeQuality) -> Option<(Vec<u8>, f64, f64)> {
     let [w, h, crop, mut sx, mut sy, mut sw, mut sh, rw, rh, flip] = g;
     if crop == 0.0 {
         (sx, sy, sw, sh) = (0.0, 0.0, w, h);
@@ -2282,8 +2301,9 @@ pub(crate) fn bitmap_pixels(src: &[u8], g: [f64; 10]) -> Option<(Vec<u8>, f64, f
     if sw * sh > MAX_BITMAP_AREA || ow * oh > MAX_BITMAP_AREA {
         return None;
     }
-    let mut out = vec![0; (ow * oh * 4.0) as usize];
-    blit(src, &mut out, [w, h, sx, sy, sw, sh, ow, oh, 0.0, 0.0, ow, oh]);
+    let mut out = vec![0; (sw * sh * 4.0) as usize];
+    copy_rect(src, [w as i64, h as i64], [sx, sy, sw, sh].map(|v| v as i64), &mut out, [sw as i64, sh as i64], [0, 0]);
+    out = quality.scaled(out, [sw as u32, sh as u32], [ow as u32, oh as u32]);
     if flip != 0.0 {
         let row = ow as usize * 4;
         let rows: Vec<&[u8]> = out.chunks_exact(row).rev().collect();
@@ -2377,10 +2397,10 @@ mod tests {
         }
     }
 
-    // A rectangle of pixels copied, each byte its pixel's column, as `blit` at no scale copies it — wherever the two
-    // rectangles lie, off either buffer on any side.
+    // A rectangle of pixels copied as one pixel after another is — wherever the two rectangles lie, off either buffer on any
+    // side.
     #[test]
-    fn copies_a_rectangle_as_a_blit_at_no_scale_does() {
+    fn copies_a_rectangle_as_its_pixels_one_by_one() {
         let src: Vec<u8> = (0..4 * 3 * 4).map(|i| i as u8 + 1).collect();
         let cases = [
             ([0, 0, 4, 3], [0, 0]),
@@ -2394,11 +2414,16 @@ mod tests {
             ([0, 0, 0, 2], [0, 0]),
         ];
         for ([sx, sy, w, h], [dx, dy]) in cases {
-            let (mut copied, mut blitted) = (vec![0; 5 * 5 * 4], vec![0; 5 * 5 * 4]);
+            let (mut copied, mut one_by_one) = (vec![0; 5 * 5 * 4], vec![0; 5 * 5 * 4]);
             copy_rect(&src, [4, 3], [sx, sy, w, h], &mut copied, [5, 5], [dx, dy]);
-            let g = [4.0, 3.0, sx as f64, sy as f64, w as f64, h as f64, 5.0, 5.0, dx as f64, dy as f64, w as f64, h as f64];
-            blit(&src, &mut blitted, g);
-            assert_eq!(copied, blitted, "{sx},{sy} {w}x{h} to {dx},{dy}");
+            for (x, y) in (0..h).flat_map(|y| (0..w).map(move |x| (x, y))) {
+                let (from, to) = ([sx + x, sy + y], [dx + x, dy + y]);
+                if (0..4).contains(&from[0]) && (0..3).contains(&from[1]) && (0..5).contains(&to[0]) && (0..5).contains(&to[1]) {
+                    let (from, to) = (((from[1] * 4 + from[0]) * 4) as usize, ((to[1] * 5 + to[0]) * 4) as usize);
+                    one_by_one[to..to + 4].copy_from_slice(&src[from..from + 4]);
+                }
+            }
+            assert_eq!(copied, one_by_one, "{sx},{sy} {w}x{h} to {dx},{dy}");
         }
         // (…a buffer shorter than its size, a resizable one shrunk: nothing)
         let mut dst = vec![0; 4];
@@ -2589,13 +2614,13 @@ mod tests {
     #[test]
     fn crops_resizes_and_flips_a_bitmap() {
         let px: Vec<u8> = (0..4u8).flat_map(|n| [n, 0, 0, 255]).collect();   // 2 × 2: 0 1 / 2 3
-        let (out, w, h) = bitmap_pixels(&px, [2.0, 2.0, 1.0, 1.0, 0.0, -1.0, 2.0, f64::NAN, f64::NAN, 1.0]).unwrap();
+        let (out, w, h) = bitmap_pixels(&px, [2.0, 2.0, 1.0, 1.0, 0.0, -1.0, 2.0, f64::NAN, f64::NAN, 1.0], ResizeQuality::Pixelated).unwrap();
         assert_eq!((w, h), (1.0, 2.0));
         assert_eq!([out[0], out[4]], [2, 0]);
-        let (out, w, h) = bitmap_pixels(&px, [2.0, 2.0, 1.0, -1.0, 0.0, 2.0, 1.0, 4.0, f64::NAN, 0.0]).unwrap();
+        let (out, w, h) = bitmap_pixels(&px, [2.0, 2.0, 1.0, -1.0, 0.0, 2.0, 1.0, 4.0, f64::NAN, 0.0], ResizeQuality::Pixelated).unwrap();
         assert_eq!((w, h), (4.0, 2.0));
         assert_eq!(out[..16], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 255]);
-        assert!(bitmap_pixels(&px, [2.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 65536.0, 65536.0, 0.0]).is_none());
+        assert!(bitmap_pixels(&px, [2.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 65536.0, 65536.0, 0.0], ResizeQuality::Pixelated).is_none());
     }
 
     #[test]

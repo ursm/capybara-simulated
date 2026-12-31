@@ -183,7 +183,17 @@ struct Reader<'a> {
 impl Reader<'_> {
     // A shorthand: its longhands' resolved values, serialized as the shorthand — none where any has none.
     fn shorthand(&self, shorthand: ShorthandId) -> Option<String> {
-        self.engine.serialize_shorthand(shorthand, |longhand| self.longhand(longhand).filter(|v| !v.is_empty()))
+        self.engine.serialize_shorthand(shorthand, |longhand| {
+            // (…a `grid-template`'s tracks as they are listed, Chrome's and Firefox's, but where none are: their sizes then,
+            // the implicit ones', as its longhands have them)
+            if shorthand == ShorthandId::GridTemplate {
+                let computed = self.engine.longhand_value(self.arena, self.id, self.style, PropertyDeclarationId::Longhand(longhand));
+                if computed != "none" {
+                    return Some(computed);
+                }
+            }
+            self.longhand(longhand).filter(|v| !v.is_empty())
+        })
     }
 
     fn longhand(&self, longhand: LonghandId) -> Option<String> {

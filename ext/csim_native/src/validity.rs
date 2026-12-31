@@ -555,7 +555,8 @@ impl RealmArena {
         selected.is_empty() || (selected.len() == 1 && Some(selected[0]) == placeholder)
     }
     // The select's list of options: its option descendants in tree order past transparent wrappers, an optgroup's
-    // (not a nested optgroup's), none under an `<hr>`, a `<datalist>` or a nested `<select>` — HTML elements each, an
+    // (not a nested optgroup's), none under an `<hr>`, a `<datalist>`, a nested `<select>` or a `<selectedcontent>`, whose
+    // options are copies or the page's own — HTML elements each, an
     // element of another namespace named so only a wrapper.
     pub(crate) fn list_of_options(&self, select: NodeId) -> Vec<NodeId> {
         let mut out = Vec::new();
@@ -581,21 +582,23 @@ impl RealmArena {
     // argument: whether the item is an option).
     pub(crate) fn find_item(&self, node: NodeId, in_optgroup: bool, found: &mut impl FnMut(NodeId, bool) -> bool) -> bool {
         let Some(n) = self.get(node) else { return false };
-        n.children.iter().any(|&c| {
-            let Some(e) = self.get(c).filter(|e| e.kind == NodeKind::Element) else { return false };
-            match if e.is_html() { &*e.local_name } else { "" } {
-                "option" => found(c, true),
-                "hr" => found(c, false),
-                "datalist" | "select" => false,
-                "optgroup" if in_optgroup => false,
-                "optgroup" => found(c, false) || on_deep_stack(|| self.find_item(c, true, found)),
-                _ => on_deep_stack(|| self.find_item(c, in_optgroup, found)),
-            }
-        })
+        n.children.iter().any(|&c| self.find_item_from(c, in_optgroup, found))
+    }
+    // …of the list `node` is in, `node` itself among them.
+    fn find_item_from(&self, node: NodeId, in_optgroup: bool, found: &mut impl FnMut(NodeId, bool) -> bool) -> bool {
+        let Some(e) = self.get(node).filter(|e| e.kind == NodeKind::Element) else { return false };
+        match if e.is_html() { &*e.local_name } else { "" } {
+            "option" => found(node, true),
+            "hr" => found(node, false),
+            "datalist" | "select" | "selectedcontent" => false,
+            "optgroup" if in_optgroup => false,
+            "optgroup" => found(node, false) || on_deep_stack(|| self.find_item(node, true, found)),
+            _ => on_deep_stack(|| self.find_item(node, in_optgroup, found)),
+        }
     }
     // The select whose list of options `option` is in (`collect_options` the other way): its parent, or past one
-    // optgroup, or past the elements a customizable select wraps them in — none across an option, a datalist, an hr or
-    // a second optgroup, or out of the elements.
+    // optgroup, or past the elements a customizable select wraps them in — none across an option, a datalist, an hr,
+    // a selectedcontent or a second optgroup, or out of the elements.
     pub(crate) fn option_select(&self, option: NodeId) -> Option<NodeId> {
         let mut crossed_optgroup = false;
         let mut cur = self.parent_of(option);
@@ -603,7 +606,7 @@ impl RealmArena {
             let n = self.get(c).filter(|n| n.kind == NodeKind::Element)?;
             match if n.is_html() { &*n.local_name } else { "" } {
                 "select" => return Some(c),
-                "option" | "datalist" | "hr" => return None,
+                "option" | "datalist" | "hr" | "selectedcontent" => return None,
                 "optgroup" if crossed_optgroup => return None,
                 "optgroup" => crossed_optgroup = true,
                 _ => {}
@@ -693,7 +696,7 @@ impl RealmArena {
             let Some(n) = self.get(id).filter(|n| n.kind == NodeKind::Element) else { return false };
             match if n.is_html() { &*n.local_name } else { "" } {
                 "optgroup" => return n.plain_attr("disabled").is_some(),
-                "select" | "option" | "datalist" => return false,
+                "select" | "option" | "datalist" | "selectedcontent" => return false,
                 _ => at = self.parent_of(id),
             }
         }
@@ -762,59 +765,76 @@ impl RealmArena {
         }
         !self.is_list_box(select) && !self.find_option(select, false, &mut |o| o != option && self.option_initialised(o) & STATE_SELECTED != 0)
     }
-    // What connecting `option` asks of its select, as a connect walk reaches it (HTML's option insertion steps): the
-    // select, where its selectedness setting algorithm runs now — the option's insertion can change what it leaves
-    // (`option_insertion_runs_selectedness`), and the select either mirrors its selection into a `<selectedcontent>`,
-    // reconciling as each of its options connects so a script after one sees it, or (`parsed`) was connected by an
-    // earlier batch, a drain the parser made among its options; the select's own batch runs it after the walk, once
-    // every option is initialised — and whether it reconciles per option, which that batch leaves be (OPTION_PER_OPTION).
-    // None for neither: an ordinary select's options leave it to its batch.
+    // What connecting `option` asks of its select, as a connect walk reaches it: the select, and (`OPTION_*`) whether its
+    // selectedness setting algorithm runs now — (`parsed`) it was connected by an earlier batch, a drain the parser made
+    // among its options, and the option's insertion can change what it leaves (`option_insertion_runs_selectedness`); the
+    // select's own batch runs it after the walk, and any other insertion's ran it before — and whether the option's
+    // post-connection steps perform a pending update of its `<selectedcontent>` (selected_content.rs `option_performs`).
+    // None for neither.
     pub(crate) fn option_connecting(&self, option: NodeId, parsed: bool) -> Option<(NodeId, u32)> {
-        let select = self.html_ancestor(option, "select", false)?;
-        let flags = self.get(select)?.element_flags;
-        let per_option = flags & crate::element_flags::SELECT_HAS_SELECTED_CONTENT != 0;
-        if !per_option && !(parsed && flags & crate::element_flags::EVER_CONNECTED != 0) {
+        if !parsed && self.pending_selected_content.is_empty() {
             return None;
         }
-        let run = self.option_insertion_runs_selectedness(select, option);
-        Some((select, if run { OPTION_RUN } else { 0 } | if per_option { OPTION_PER_OPTION } else { 0 }))
+        let select = self.option_select(option)?;
+        let flags = self.get(select)?.element_flags;
+        let run = parsed && flags & crate::element_flags::EVER_CONNECTED != 0 && self.option_insertion_runs_selectedness(select, option);
+        let perform = crate::selected_content::option_performs(self, select);
+        (run || perform).then_some((select, if run { OPTION_RUN } else { 0 } | if perform { OPTION_PERFORM } else { 0 }))
     }
     // Whether a change of `nodes` under `parent` touches a select's options — an option or an optgroup among them; or,
     // the parent in a select, an option one of them holds (a customizable select's wrapper of one: its insertion steps
-    // run for every inclusive descendant) — so that its select is asked for a reset. A text node or an element holding
-    // no option, a select's child or not, touches none (a loop appending them ran the algorithm over every option).
+    // run for every inclusive descendant), or a `<selectedcontent>` — so that its select is asked for a reset. A text node
+    // or an element holding none, a select's child or not, touches none (a loop appending them ran the algorithm over every option).
     // (…the tags first, as the overwhelming majority of a page's changes are of none, into none: rule 3)
     pub(crate) fn affects_selectedness(&self, parent: NodeId, nodes: &[NodeId]) -> bool {
         let named = |id: NodeId, names: &[&str]| self.get(id).is_some_and(|n| names.iter().any(|&name| n.is_html_named(name)));
-        if nodes.iter().any(|&n| named(n, &["option", "optgroup"])) {
+        if nodes.iter().any(|&n| named(n, &["option", "optgroup", "selectedcontent"])) {
             return true;
         }
         let holder = |n: &&NodeId| self.get(**n).is_some_and(|d| d.kind == NodeKind::Element && !d.children.is_empty());
         nodes.iter().any(|n| holder(&n))
             && self.element_ancestor(parent, &web_atoms::ns!(html), "select", true).is_some()
-            && nodes.iter().filter(holder).any(|&n| self.find_in_tree(n, |_, d| d.is_html_named("option")).is_some())
+            && nodes.iter().filter(holder).any(|&n| self.find_in_tree(n, |_, d| d.is_html_named("option") || d.is_html_named("selectedcontent")).is_some())
     }
-    // HTML's "ask for a reset" (§4.10.7) of a tree change: `nodes` inserted into `parent` (`inserted`), or removed from
-    // it. Where one of them is an option or an optgroup, or `parent` is a select or an optgroup, the select they are (or
-    // were) in runs the selectedness setting algorithm — a just-inserted selected option winning over the incumbent: the
-    // last of the select's list of options an inserted node holds (or is), each of those initialised from its
-    // `selected` attribute first.
-    // The select, the options whose selectedness changed and how its `<selectedcontent>` follows — now, or (`defer`) at the
-    // next microtask (selected_content.rs `content_follows`); None where no select is affected.
-    pub(crate) fn ask_for_reset(&mut self, parent: NodeId, nodes: &[NodeId], inserted: bool, defer: bool) -> Option<crate::selected_content::Reconciled> {
+    // HTML's "ask for a reset" (§4.10.7) of `nodes`, children of `parent`: inserted into it, moved or removed from it, or an
+    // option whose selectedness was set (`Asking`). Where one of them is an option or an optgroup, or holds an option, the
+    // select they are (or were) in runs the selectedness setting algorithm — a just-inserted selected option winning over
+    // the incumbent: the last of the select's list of options an inserted node holds (or is), each of those initialised
+    // from its `selected` attribute first.
+    // The select, the options whose selectedness changed and how its `<selectedcontent>` follows (selected_content.rs) — for
+    // a tree change, where it is of a selected option, changed the selection, or is of a `multiple` select, by an update it
+    // queues; None where no select is affected.
+    pub(crate) fn ask_for_reset(&mut self, parent: NodeId, nodes: &[NodeId], asking: Asking) -> Option<crate::selected_content::Reconciled> {
+        use crate::selected_content::{content, contents_inserted, queue_update, Reconciled, CONTENT_NONE, CONTENT_UPDATE};
         if !self.affects_selectedness(parent, nodes) {
             return None;
         }
-        let mut at = Some(parent);
+        let (mut at, mut optgroups) = (Some(parent), 0);
         let select = loop {
             let n = self.get(at?)?;
             if n.kind != NodeKind::Element {
                 return None;
             }
-            if n.is_html_named("select") {
-                break at?;
+            match if n.is_html() { &*n.local_name } else { "" } {
+                "select" => break at?,
+                "option" | "datalist" | "hr" | "selectedcontent" => return None,
+                name => {
+                    optgroups += usize::from(name == "optgroup");
+                    at = n.parent;
+                }
             }
-            at = n.parent;
+        };
+        let multiple = self.get(select).is_some_and(|n| n.plain_attr("multiple").is_some());
+        let inserted = !matches!(asking, Asking::Removed);
+        // (…a `<selectedcontent>` among them is one it has from now, though inserted into no document it updates none)
+        let shows = matches!(asking, Asking::Inserted) && contents_inserted(self, select, nodes);
+        // (…a moved `<selectedcontent>`'s own update selected_content.rs `select_moved` asks for)
+        let follows = |a: &mut Self, touched: bool, optioned: bool| match asking {
+            Asking::Set => content(a, select, CONTENT_UPDATE),
+            Asking::Moved { within: true } if !multiple => CONTENT_NONE,
+            Asking::Inserted if !a.is_connected(select) => CONTENT_NONE,
+            _ if touched || shows || multiple && optioned => queue_update(a, select),
+            _ => CONTENT_NONE,
         };
         let mut changed = Vec::new();
         let mut just = None;
@@ -824,11 +844,13 @@ impl RealmArena {
             if inserted && self.get(option).is_some_and(|n| n.is_html_named("option")) && self.option_select(option) == Some(select) {
                 changed.extend(self.initialise_options(option));
                 if !self.option_insertion_runs_selectedness(select, option) {
-                    let content = crate::selected_content::content_follows(self, select, defer);
-                    return Some(crate::selected_content::Reconciled { select, changed, content });
+                    let content = follows(self, false, true);
+                    return Some(Reconciled { select, changed, content });
                 }
             }
         }
+        // (…whether there is an option among them, and a selected one)
+        let (mut optioned, mut touched) = (false, false);
         if inserted {
             // (…each listed option held by an inserted node, its ancestors up to the select looked up in them)
             let inserted: rustc_hash::FxHashSet<NodeId> = nodes.iter().copied().collect();
@@ -846,10 +868,21 @@ impl RealmArena {
                 if !held(self, o) {
                     continue;
                 }
+                optioned = true;
                 changed.extend(self.initialise_options(o));
-                if self.get(o).is_some_and(|d| d.state & STATE_SELECTED != 0) {
+                if self.is_selected(o) {
                     just = Some(o);
+                    touched = true;
                 }
+            }
+        } else {
+            // (…of those its list had: none in an optgroup of an optgroup, or in a `<selectedcontent>`)
+            for &n in nodes.iter().filter(|_| optgroups < 2) {
+                self.find_item_from(n, optgroups > 0, &mut |o, option| {
+                    optioned |= option;
+                    touched |= option && self.is_selected(o);
+                    touched
+                });
             }
         }
         let states = self.selectedness(select, just);
@@ -858,8 +891,8 @@ impl RealmArena {
                 changed.push(o);
             }
         }
-        let content = crate::selected_content::content_follows(self, select, defer);
-        Some(crate::selected_content::Reconciled { select, changed, content })
+        let content = follows(self, touched || !changed.is_empty(), optioned);
+        Some(Reconciled { select, changed, content })
     }
     // Options' new states written; the options whose selectedness they changed.
     pub(crate) fn apply_option_states(&mut self, states: Vec<(NodeId, u32)>) -> Vec<NodeId> {
@@ -1343,9 +1376,20 @@ fn option_key(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     picked_value(scope, cid, Some(select), &changed, shown, rv);
 }
 
-// `option_connecting`'s answer: the select's selectedness setting algorithm runs now; it reconciles per option.
+// What a select is asked for a reset of (`ask_for_reset`): nodes inserted, moved (`within`: from the same select) or
+// removed, or an option's selectedness set.
+#[derive(Clone, Copy)]
+pub(crate) enum Asking {
+    Inserted,
+    Moved { within: bool },
+    Removed,
+    Set,
+}
+
+// `option_connecting`'s answer: the select's selectedness setting algorithm runs now; its `<selectedcontent>`'s pending
+// update is performed.
 const OPTION_RUN: u32 = 1;
-const OPTION_PER_OPTION: u32 = 1 << 1;
+const OPTION_PERFORM: u32 = 1 << 1;
 // __dom.optionConnecting(optionNid, parsed) -> [select, bits] (`option_connecting`), null for nothing to do.
 fn option_connecting(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = crate::dom::realm_id(scope);
@@ -1376,17 +1420,16 @@ fn element_ancestor_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     rv.set(crate::dom::node_value(scope, found));
 }
 
-// __dom.askForReset(parentNid, [nid, …], inserted, defer) -> [select, options, content] (`ask_for_reset`): the select the
-// nodes' insertion into the parent (or removal from it) asked for a reset, the options whose selectedness that changed,
+// __dom.askForReset(parentNid, [nid, …], set) -> [select, options, content] (`ask_for_reset`): the select the nodes'
+// insertion into the parent (or, `set`, an option's selectedness set) asked for a reset, the options whose selectedness that changed,
 // as `nodes_value` answers them, and how its `<selectedcontent>` follows — nothing where no select is affected (nor past
 // a node factory that threw: its exception is what the op ends with).
 fn ask_for_reset(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = crate::dom::realm_id(scope);
     let Some(parent) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let nodes = crate::dom::nids_arg(scope, args.get(1));
-    let inserted = args.get(2).is_true();
-    let defer = args.get(3).is_true();
-    let Some(reconciled) = crate::dom::realm(scope, cid).ask_for_reset(parent, &nodes, inserted, defer) else { return };
+    let asking = if args.get(2).is_true() { Asking::Set } else { Asking::Inserted };
+    let Some(reconciled) = crate::dom::realm(scope, cid).ask_for_reset(parent, &nodes, asking) else { return };
     let mut out = Vec::new();
     if crate::selected_content::reconciled_value(scope, cid, &reconciled, &mut out).is_some() {
         rv.set(v8::Array::new_with_elements(scope, &out).into());

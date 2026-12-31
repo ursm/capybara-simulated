@@ -313,7 +313,7 @@ const STEP_CANVAS: u32 = 1 << 5; // a canvas's `width` / `height`: its bitmap re
 const STEP_DETAILS: u32 = 1 << 7; // a details element's `open` came or went: its toggle, its group closed
 const STEP_DETAILS_NAME: u32 = 1 << 8; // …its `name`
 const STEP_SELECTED: u32 = 1 << 9; // an option's `selected`
-const STEP_SELECTEDNESS: u32 = 1 << 10; // a select's `multiple` removed or its `size` another number, an option's or an optgroup's `disabled` where none is selected
+const STEP_SELECTEDNESS: u32 = 1 << 10; // a select's `multiple` coming or going or its `size` another number, an option's or an optgroup's `disabled` where none is selected
 const STEP_FRAME_MARGINS: u32 = 1 << 11; // a frame's `marginwidth` / `marginheight`
 const STEP_FRAME_SRC: u32 = 1 << 12; // a frame's `src` / `srcdoc`
 const STEP_MEDIA_SRC: u32 = 1 << 13; // a `src` set, or a `<track>`'s set or removed
@@ -758,7 +758,7 @@ fn steps_of(arena: &RealmArena, id: NodeId, tag: &str, ns: &str, local: &str, ke
     steps |= flag(tag == "option" && local == "selected", STEP_SELECTED);
     let display_size = |v: Option<&[u16]>| v.and_then(|v| crate::validity::parse_positive(&String::from_utf16_lossy(v)));
     let selectedness = match tag {
-        "select" => local == "size" && display_size(old) != display_size(value) || local == "multiple" && !set,
+        "select" => local == "size" && display_size(old) != display_size(value) || local == "multiple" && came_or_went,
         "option" | "optgroup" => html && local == "disabled" && came_or_went && arena.disabling_runs_selectedness(id),
         _ => false,
     };

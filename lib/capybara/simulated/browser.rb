@@ -9623,7 +9623,7 @@ module Capybara
         # beside the sRGB one — with an SVG image's document, 'svg', in place of the bytes, or 'noPixels' for an image that
         # loads with nothing to draw (one corrupt past the header that gave its size); or nil for no image (the caller
         # fires `error`).
-        entry = Native.decode_image(bytes, 0, 0)
+        entry = Native.decode_image(bytes)
         return nil unless entry
         entry['encoded'] = bytes.bytesize   # the resource's size for its Resource Timing entry
         held = entry.values_at('bytes', 'bytesP3', 'svg').grep(String).sum(&:bytesize)

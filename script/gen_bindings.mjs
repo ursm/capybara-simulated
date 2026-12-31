@@ -1160,6 +1160,9 @@ const REDEFINITIONS = {
     partial dictionary ViewTimelineOptions {
       (DOMString or sequence<(CSSNumericValue or CSSKeywordish)>) inset = "auto";
     };`,
+  // (…"There used to be a "none" enum value. It was renamed to "from-image"." Chrome and Firefox take both)
+  'image-bitmap-engines': `
+    enum ImageOrientation { "from-image", "flipY", "none" };`,
   // (…what `insertHTML` inserts a TrustedHTML too in Chrome and Firefox, which HTML's IDL has not come to say)
   'exec-command-engines': `
     partial interface Document {
@@ -1197,6 +1200,12 @@ for (const spec of Object.keys(EDITORS_DRAFT_ADDITIONS)) {
 
 for (const [spec, text] of Object.entries(REDEFINITIONS)) {
   for (const d of parseIdl(text)) {
+    if (d.type === 'enum') {
+      const values = d.values.map((v) => v.value);
+      if (values.join() === enums.get(d.name).join()) throw new Error(`${d.name}: nothing for ${spec} to redefine now — remove it from REDEFINITIONS`);
+      enums.set(d.name, values);
+      continue;
+    }
     const defined = [dictionaries.get(d.name) ?? definitions.get(d.name), ...(additions.get(d.name) || []).filter((a) => a.partial).map((a) => a.def)];
     for (const m of d.members) {
       const { members } = defined.find((o) => o.members.some((x) => x.name === m.name)) ?? defined[0];
