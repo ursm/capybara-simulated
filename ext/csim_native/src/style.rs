@@ -5601,10 +5601,13 @@ impl<'a> StyleNode<'a> {
     // What an effect names as its target to animate this element, or its `pseudo`: an element-backed pseudo-element, by the
     // element it is of.
     fn animated_as(&self, pseudo: Option<PseudoElement>) -> waapi::Target {
-        match (&pseudo, self.node().generated_of, backed_pseudo(self.arena(), self.id, true)) {
-            (None, Some((node, _)), Some(backed)) => waapi::Target { node, pseudo: Some(backed) },
-            _ => waapi::Target { node: self.id, pseudo },
+        // (…asked several times of every element styled, few of which are generated)
+        if let (None, Some((node, _))) = (&pseudo, self.node().generated_of) {
+            if let Some(backed) = backed_pseudo(self.arena(), self.id, true) {
+                return waapi::Target { node, pseudo: Some(backed) };
+            }
         }
+        waapi::Target { node: self.id, pseudo }
     }
     // What the model's animations of this element (or its `pseudo`) show now, as a rule; None where none animates it.
     fn composed_animations(
