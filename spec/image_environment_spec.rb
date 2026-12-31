@@ -111,4 +111,42 @@ RSpec.describe 'images in a resized viewport' do
     in_frame = 'document.querySelector("iframe").contentDocument.images[0].currentSrc.replace(/.*\\//, "")'
     expect(poll_until { session.evaluate_script(in_frame) == 'f64' }).to be true
   end
+
+  # (…`auto` the width it was last shown at, whatever hides it: skipped contents, laid out or not, or no box at all)
+  describe 'by the width they were last shown at' do
+    let(:session) {
+      session_of(<<~HTML)
+        <div id=around style="content-visibility: auto; contain-intrinsic-size: auto 200px">
+          <img id=shown loading=lazy style="display: block; width: 300px; height: 30px" srcset="/z16 100w, /z32 400w, /z64 1600w" sizes=auto>
+        </div>
+        <div style="height: 9000px"></div>
+      HTML
+    }
+
+    def shown_through(*steps, source: 'z32 24 true')
+      settled session, 'shown', 'z32 24 true'
+      session.execute_script 'log.length = 0'
+      steps.each do |step|
+        session.execute_script step
+        session.evaluate_async_script 'let n = 4; const next = () => { n-- ? requestAnimationFrame(next) : setTimeout(arguments[0]) }; next()'
+        settled session, 'shown', source
+      end
+      session.evaluate_script('log')
+    end
+
+    it 'as the box they are in skips its contents, and a script measures them there' do
+      expect(shown_through('scrollTo(0, 7000)', 'shown.getBoundingClientRect()', 'scrollTo(0, 0)')).to eq([])
+      expect(shown_through("around.style.contentVisibility = 'hidden'", 'shown.offsetWidth', "around.style.contentVisibility = 'auto'")).to eq([])
+    end
+
+    it 'as their `srcset` changes there' do
+      steps = ["around.style.contentVisibility = 'hidden'; shown.srcset = '/z16 100w, /z48 400w, /z64 1600w'", 'shown.offsetWidth', "around.style.contentVisibility = 'auto'"]
+      expect(shown_through(*steps, source: 'z48 36 true')).to eq(['shown load'])
+    end
+
+    it 'as they are given another width there, or no box' do
+      expect(shown_through("around.style.contentVisibility = 'hidden'; shown.style.width = '50px'", 'shown.offsetWidth')).to eq([])
+      expect(shown_through("shown.style.width = '300px'; around.style.contentVisibility = 'auto'", "shown.style.display = 'none'", "shown.style.display = 'block'")).to eq([])
+    end
+  end
 end

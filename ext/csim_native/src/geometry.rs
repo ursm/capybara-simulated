@@ -2867,7 +2867,7 @@ pub(crate) fn lay_out_root_alone(scope: &mut v8::PinScope<'_, '_>, cid: i32, roo
     }
 }
 
-// Realm `cid` — the asking realm — and the realms whose arenas hold `nodes` laid out (`lay_out_realm`): what an observation
+// Realm `cid` — the asking realm — and the realms whose arenas hold `nodes` laid out (`lay_out_shown`): what an observation
 // of a frame's element reads, as a geometry read of one does. A parent before its frames, whose viewports its pass
 // sizes: in tree order from the top-level realm down (`child_realms_in_tree_order`), any not under it last.
 pub(crate) fn lay_out_realms_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, nodes: &[NodeId]) {
@@ -2890,7 +2890,7 @@ pub(crate) fn lay_out_realms_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, node
         wanted.sort_by_key(|&r| order.iter().position(|&o| o == r).unwrap_or(usize::MAX));
     }
     for r in wanted {
-        let _ = crate::walk_ops::lay_out_realm(scope, r);
+        let _ = crate::walk_ops::lay_out_shown(scope, r);
     }
 }
 // …and with them the documents theirs are nested in.

@@ -627,7 +627,7 @@ fn computed_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     // (…the layout first where a computed value is its to say: a box an anchor places)
     if crate::resolved::settled_read(scope, |engine, arena, now| crate::resolved::is_anchored(engine, arena, id, None, now)) == Some(true) {
         let cid = crate::dom::realm_id(scope);
-        if crate::walk_ops::lay_out_realm(scope, cid).is_err() {
+        if crate::walk_ops::lay_out_around(scope, cid, id).is_err() {
             return;
         }
     }

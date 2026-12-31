@@ -67,7 +67,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 fn take_scroll_events(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(doc) = nid_arg(scope, &args, 0) else { return };
     let cid = realm_id(scope);
-    if crate::dom::realm(scope, cid).has_layout_scrolls(doc) && crate::walk_ops::lay_out_realm(scope, cid).is_err() {
+    if crate::dom::realm(scope, cid).has_layout_scrolls(doc) && crate::walk_ops::lay_out_shown(scope, cid).is_err() {
         return;
     }
     let targets = crate::dom::realm(scope, cid).take_scroll_events(doc);

@@ -791,4 +791,15 @@ RSpec.describe 'Rust walk coverage', engine_global: true do
     emoji = page('<body><span id="e" style="font-family: emoji, monospace">abc def</span></body>')
     expect(emoji.evaluate_script('+e.getBoundingClientRect().width.toFixed(2)')).to eq(77.52)
   end
+
+  # (…what a control or a replaced element holds has no style, nor any box: a cell looked in it for a height in percent, and the
+  # page was its root box alone. Chrome 159 and Firefox 162 have the table as it was)
+  it 'lays out a table whose text control a script put an element in' do
+    s = page('<div id="t" style="display: table"><textarea style="height: auto">a</textarea><input></div><p>text</p>')
+    read   = '[t.offsetHeight, document.body.offsetHeight]'
+    before = s.evaluate_script(read)
+    s.execute_script("for (const control of t.children) control.append(document.createElement('div'))")
+    expect(before).to all(be > 0)
+    expect(s.evaluate_script(read)).to eq(before)
+  end
 end

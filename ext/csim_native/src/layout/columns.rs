@@ -776,8 +776,9 @@ impl<'a> Strip<'a> {
     fn natural(&self, c: usize, n: &Input) -> Option<[f64; 2]> {
         let kids = self.children[c].iter().filter(|&&k| {
             let kn = self.inputs[k].get();
-            // (…one of no height with nothing in it is none, wherever a margin leaves it, but one below a float)
-            let nothing = n.display == DISPLAY_BLOCK && kn.clear == 0 && self.boxes[k].h == 0.0 && self.children[k].is_empty();
+            // (…one of no height with nothing in it is none, wherever a margin leaves it, but one below a float or a formatting
+            // context, whose margins do not collapse through it: Chrome and Firefox)
+            let nothing = n.display == DISPLAY_BLOCK && kn.clear == 0 && !kn.starts_bfc && self.boxes[k].h == 0.0 && self.children[k].is_empty();
             kn.out_of_flow == 0 && kn.display != DISPLAY_TABLE_COLUMN && (n.starts_bfc || kn.float_kind == 0 && !nothing)
         });
         let ends = kids.map(|&k| {

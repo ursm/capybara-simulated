@@ -101,6 +101,10 @@ struct Triggers {
 }
 
 impl ScrollAnchors {
+    // The nodes held, each where the layout to come tells how far it moved.
+    pub(crate) fn nodes(&self) -> impl Iterator<Item = NodeId> + use<'_> {
+        self.held.values().map(|held| held.anchor.node)
+    }
     // `scroller` scrolled by something other than anchoring: its anchor is selected again, on the boxes of the next layout.
     pub(crate) fn forget(&mut self, scroller: NodeId) {
         self.held.remove(&scroller);

@@ -1,6 +1,7 @@
 // The layout of a realm's document: the pass the Rust walk builds from the style engine's values, made where a read of
 // its geometry finds it due, the faces it asks for resolved on the way (font_resolve.rs).
 
+use crate::content_visibility::Contents;
 use crate::deep_stack::on_deep_stack;
 use crate::dom::{dom, realm, realm_id, register, NodeId, RealmArena, GEN_CASCADE, GEN_DIRTY, GEN_SCROLL, GEN_SETTLE};
 use crate::font_files::Terminated;
@@ -59,27 +60,69 @@ pub(crate) fn note_scrolled(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     crate::observations::scrolled(scope, cid);
 }
 
-// __dom.ensureLayout(records, nid): the realm's document styled and laid out as it stands — what a read of its geometry is in
-// a browser (`lay_out`), its text geometry with it (text_geometry.rs) — and, `records` `RECORD_PAINT`, the pieces a
-// painter draws, the document laid out again for them. `nid` the node read, if one is (`lay_out_for`).
+// What a layout is asked for with (`ensureLayout`): every box of the page, contents it skips among them; those node `nid` is in,
+// for a measure of that, or of how far it scrolls; the pieces a painter draws; nothing the page skips; or those `nid` is in, for
+// what is no measure of it.
+enum LayOut {
+    All = 0,
+    Read = 1,
+    ReadScroller = 2,
+    Paint = 3,
+    Shown = 4,
+    Around = 5,
+}
+// __dom.ensureLayout(what, nid): the realm's document styled and laid out as it stands — what a read of its geometry is in
+// a browser (`pass`), its text geometry with it (text_geometry.rs) — with `what` (`LayOut`) of what it skips.
 fn ensure_layout(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
-    let paints = args.get(0).integer_value(scope) == Some(RECORD_PAINT);
-    if pass(scope, cid, paints).is_ok() {
-        if let Some(read) = crate::dom::nid_arg(scope, &args, 1) {
-            measured(scope, cid, read);
-        }
-    }
+    let what = args.get(0).integer_value(scope).unwrap_or(LayOut::All as i64);
+    let is = |of: LayOut| what == of as i64;
+    let nid = crate::dom::nid_arg(scope, &args, 1);
+    let _ = match nid {
+        _ if is(LayOut::Paint) => record_paint(scope, cid),
+        _ if is(LayOut::Shown) => lay_out_shown(scope, cid),
+        Some(id) if is(LayOut::Read) => lay_out_for(scope, cid, id),
+        Some(id) if is(LayOut::ReadScroller) => lay_out_scroller(scope, cid, id),
+        Some(id) if is(LayOut::Around) => lay_out_around(scope, cid, id),
+        _ => lay_out_realm(scope, cid),
+    };
 }
 // …realm `cid`'s, whichever realm's code reads it: the current one's here, another's by its own bindings, whose steps
-// fetch its sheets and settle its faces.
-pub(crate) fn lay_out_realm(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<(), Terminated> {
+// fetch its sheets and settle its faces — but for the contents the page skips, of which it has those something asked for
+// (content_visibility.rs): for what looks at what the page shows alone.
+pub(crate) fn lay_out_shown(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<(), Terminated> {
     pass_in(scope, cid, false)
 }
-// …for a read of node `id`'s geometry or a scroll of it: contents nobody sees that it is in are laid out too, as a layout
-// for anything else leaves them (`measured`).
+// …with all of them: for a read that may be of any box.
+pub(crate) fn lay_out_realm(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<(), Terminated> {
+    lay_out_with(scope, cid, Contents::All)
+}
+// …with those node `id` is in: for a read of where it is.
+pub(crate) fn lay_out_around(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> Result<(), Terminated> {
+    lay_out_with(scope, cid, Contents::Around(&[id]))
+}
+pub(crate) fn lay_out_with(scope: &mut v8::PinScope<'_, '_>, cid: i32, contents: Contents<'_>) -> Result<(), Terminated> {
+    // (…in one pass where one is due and the styles tell what to open for it)
+    let arena = realm(scope, cid);
+    if arena.content_visibility.may_skip() && !laid_out(arena) {
+        crate::sheet_feed::styled_realm(scope, cid)?;
+        realm(scope, cid).open_around(contents);
+    }
+    lay_out_shown(scope, cid)?;
+    while realm(scope, cid).ask_for_contents(contents) {
+        lay_out_shown(scope, cid)?;
+    }
+    Ok(())
+}
+// …for a script's or the driver's measure of node `id`, or a scroll of it (`measured`).
 pub(crate) fn lay_out_for(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> Result<(), Terminated> {
-    lay_out_realm(scope, cid)?;
+    lay_out_around(scope, cid, id)?;
+    measured(scope, cid, id);
+    Ok(())
+}
+// …or of how far it scrolls, which what it holds says where it scrolls to that.
+pub(crate) fn lay_out_scroller(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> Result<(), Terminated> {
+    lay_out_with(scope, cid, Contents::Scrollers(&[id]))?;
     measured(scope, cid, id);
     Ok(())
 }
@@ -122,8 +165,8 @@ fn pass_in(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Result<(
     }
     let Some(doc) = realm(scope, cid).realm_document(cid) else { return Ok(()) };
     let doc = crate::dom::node_value(scope, Some(doc));
-    let records = v8::Number::new(scope, if paints { RECORD_PAINT as f64 } else { 0.0 }).into();
-    crate::dom::call_host_step(scope, "ensureLayoutOf", &[doc, records]).map(|_| ()).ok_or(Terminated)
+    let what = v8::Integer::new(scope, if paints { LayOut::Paint } else { LayOut::Shown } as i32).into();
+    crate::dom::call_host_step(scope, "ensureLayoutOf", &[doc, what]).map(|_| ()).ok_or(Terminated)
 }
 // Realm `cid`'s document — where it has a document element — styled as it stands (`styled`) and laid out where what a pass
 // reads moved since the last (`laid_out`): by the Rust walk from its root element, its boxes kept in the arena for the
@@ -131,12 +174,8 @@ fn pass_in(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Result<(
 // an HTML element nor an `<svg>`, or a page it declined, counted by reason (`LayoutCounts`) — has the root's box
 // alone. Every pass records where its text landed (text_geometry.rs), which a query of the text reads off: one of its
 // own was one pass in sixteen of an Avo run's, each laid out nearly whole, as the measures a pass kept without the
-// text pieces held none.
-pub(crate) fn lay_out(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<(), Terminated> {
-    pass(scope, cid, false)
-}
-// …or laid out whether anything moved or not, recording what a painter draws as well (`paints`), which no other pass
-// does. (Styled first all the same: its container queries' settling lays it out too, for no painter.)
+// text pieces held none. Or laid out whether anything moved or not, recording what a painter draws as well (`paints`), which
+// no other pass does. (Styled first all the same: its container queries' settling lays it out too, for no painter.)
 fn pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Result<(), Terminated> {
     let laid = settle_layout(scope, cid, paints);
     // (…once, whatever passes it took: what one of them made of a box on its way elsewhere is no layout a scroller saw)
@@ -180,7 +219,7 @@ pub(crate) fn update_scrolls(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Resu
     let arena = realm(scope, cid);
     let turned = !arena.turned.moved.borrow().is_empty();
     if !stands || arena.laid_out_at.is_none() || arena.stirs.since(arena.scrolls_settled) || turned && (arena.snap_styled.get() || crate::scroll_stirs::turned_out(arena)) {
-        return lay_out_realm(scope, cid);
+        return lay_out_shown(scope, cid);
     }
     // (…what suppresses the adjustment of this update, which has none to make)
     arena.scroll_anchors.forget_triggers();
@@ -212,8 +251,10 @@ fn settles(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Result<b
     crate::mutation_observers::mark_parsed(scope, cid);
     let Some(root) = root(scope) else { return Ok(true) };
     let arena = realm(scope, cid);
-    // (…a box placed by an anchor going elsewhere with nothing else to lay out: what is in the top layer, a rendering update)
-    if !paints && laid_out(arena) {
+    // (…a box placed by an anchor going elsewhere with nothing else to lay out: what is in the top layer, a rendering update;
+    // and laid out again for skipped contents asked for, though nothing moved)
+    let asked_for = arena.content_visibility.take_asked_for();
+    if !paints && !asked_for && laid_out(arena) {
         if !crate::anchors::settle_laid(scope, cid) {
             return Ok(true);
         }
@@ -361,7 +402,6 @@ enum Pass {
     Mismatch(String),
     Gone,
 }
-const RECORD_PAINT: i64 = 2;
 fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: Basis, paints: bool, check: bool) -> Result<Pass, Terminated> {
     let generation = crate::font_resolve::generation(scope, cid);
     let d = dom(scope);
@@ -370,6 +410,12 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
     if paints {
         arena.painted.replace(None);
     }
+    // (…each scroller's anchor and what it is snapped to held on the boxes of the last settled layout: `settle_scrolls`)
+    if arena.scroll_rests.is_none() {
+        arena.scroll_rests = Some(crate::scroll_snap::rests(arena));
+        crate::scroll_anchoring::hold(arena);
+    }
+    arena.renew_opened();
     // (…and its style engine, for a style the traversal leaves to whoever asks: a `::placeholder`'s)
     let engine = d.styles.get(&cid);
     // (…the frame of the initial containing block the root is laid out in, the principal writing mode's, and whether its
@@ -483,11 +529,6 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
     let crate::layout::Outcome::LaidOut(mut laid) = out else { return Ok(Pass::Declined("native declined".to_owned())) };
     mark_traits(&mut laid, &traits);
     if let Some(arena) = dom(scope).arena.enter_known(cid) {
-        // (…each scroller's anchor and what it is snapped to held on the boxes of the last settled layout: `settle_scrolls`)
-        if arena.scroll_rests.is_none() {
-            arena.scroll_rests = Some(crate::scroll_snap::rests(arena));
-            crate::scroll_anchoring::hold(arena);
-        }
         let mut snaps = arena.scroll_snaps.renewed();
         for b in laid.boxes.iter().filter(|b| b.traits & crate::layout::TRAIT_SNAPS != 0) {
             let Some(id) = NodeId::from_i64(b.nid as i64) else { continue };
@@ -526,6 +567,8 @@ fn mark_traits(laid: &mut crate::layout::Laid, traits: &[walk::Traits]) {
 #[allow(clippy::too_many_arguments)]
 fn store(arena: &mut RealmArena, root: NodeId, basis: Basis, laid: &mut crate::layout::Laid, inputs: &[crate::layout::Input], inline_nids: &[f64], tall: &[(usize, [f64; 4])], walked: u64) {
     arena.begin_layout(root, [basis.w, basis.h]);
+    let left_out = laid.boxes.iter().filter(|b| b.traits & crate::layout::TRAIT_LEFT_OUT != 0);
+    arena.content_visibility.keep_left_out(left_out.filter_map(|b| NodeId::from_i64(b.nid as i64)));
     crate::geometry::store_layout(arena, laid, inputs, inline_nids, tall);
     *arena.text_geometry.borrow_mut() = Some(crate::text_geometry::TextGeometry::new(arena.layout_pass, walked, std::mem::take(&mut laid.texts), std::mem::take(&mut laid.whites)));
 }

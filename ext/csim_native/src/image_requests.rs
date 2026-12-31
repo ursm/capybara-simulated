@@ -1158,9 +1158,11 @@ fn react_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     let mut images: Vec<NodeId> = if sized {
         let mut auto = std::mem::take(&mut arena.auto_sized_images);
         auto.retain(|&(el, _)| arena.get(el).is_some() && crate::image_source::allows_auto_sizes(arena, el));
-        let width = |el| crate::geometry::rendered_box(arena, el).map_or(0.0, |b| b[2]);
-        let moved = auto.iter_mut().filter(|(el, _)| arena.get(*el).is_some_and(|n| n.realm == cid));
-        let moved = moved.filter_map(|(el, was)| (std::mem::replace(was, width(*el)) != width(*el)).then_some(*el)).collect();
+        let here = auto.iter_mut().filter(|(el, _)| arena.get(*el).is_some_and(|n| n.realm == cid));
+        let moved = here.filter_map(|(el, was)| {
+            let width = arena.shown_width(*el)?;
+            (std::mem::replace(was, width) != width).then_some(*el)
+        }).collect();
         arena.auto_sized_images = auto;
         moved
     } else {
@@ -1225,7 +1227,7 @@ fn resume(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, host: v8::Loca
     let (_, load) = arena.lazy_images.remove(at);
     arena.image_mut(id).resumed = true;
     if crate::image_source::allows_auto_sizes(arena, id) {
-        let width = crate::geometry::rendered_box(arena, id).map_or(0.0, |b| b[2]);
+        let width = arena.shown_width(id).unwrap_or(0.0);
         arena.auto_sized_images.retain(|&(el, _)| el != id);
         arena.auto_sized_images.push((id, width));
     }
@@ -1257,6 +1259,14 @@ fn resume(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, host: v8::Loca
 const LAZY_SCROLL_MARGIN: f64 = 1250.0;
 
 impl RealmArena {
+    // The laid-out width of an image, for `sizes=auto`: the one it was last shown at where it has no box, or one in skipped
+    // contents, wherever that has been laid out since (Chrome 159 and Firefox 162) — none for one never shown.
+    pub(crate) fn auto_width(&self, id: NodeId) -> Option<f64> {
+        self.shown_width(id).or_else(|| self.auto_sized_images.iter().find(|&&(el, _)| el == id).map(|&(_, width)| width))
+    }
+    fn shown_width(&self, id: NodeId) -> Option<f64> {
+        crate::geometry::rendered_box(self, id).filter(|_| !crate::content_visibility::in_skipped_contents(self, id)).map(|b| b[2])
+    }
     // Whether an image of realm `cid`'s document had its source selected by its laid-out width.
     fn auto_sized(&self, cid: i32) -> bool {
         self.auto_sized_images.iter().any(|&(el, _)| self.get(el).is_some_and(|n| n.realm == cid))
@@ -1696,7 +1706,7 @@ fn size_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
         return;
     }
     if crate::rendered::rendered_in(scope, cid, id, true, false) == Some(true) {
-        if crate::walk_ops::lay_out_realm(scope, cid).is_err() {
+        if crate::walk_ops::lay_out_around(scope, cid, id).is_err() {
             return;
         }
         if let Some(size) = crate::geometry::content_size(crate::dom::realm(scope, cid), id) {

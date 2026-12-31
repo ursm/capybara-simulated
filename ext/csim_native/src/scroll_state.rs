@@ -59,7 +59,11 @@ pub(crate) fn shown(st: &RealmState, id: NodeId) -> ContainerScrollState {
 // Every container of realm `cid`'s document that was asked shown in the state the layout as it is now has it in, the
 // contents of one in another styled again (§6.3.1, "run snapshot post-layout state steps").
 pub(crate) fn show(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
-    if !realm(scope, cid).scroll_states.asked() || crate::walk_ops::lay_out_realm(scope, cid).is_err() {
+    if !realm(scope, cid).scroll_states.asked() {
+        return;
+    }
+    let asked: Vec<NodeId> = realm(scope, cid).scroll_states.shown.borrow().keys().copied().collect();
+    if crate::walk_ops::lay_out_with(scope, cid, crate::content_visibility::Contents::Scrollers(&asked)).is_err() {
         return;
     }
     let d = dom(scope);

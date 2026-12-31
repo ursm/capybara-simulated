@@ -6,6 +6,7 @@
 // hidden` skips is. A `clip` or a `clip-path` is none of its business: an element of either is displayed, and refuses its
 // click (`hit_test::ClippedOff`).
 
+use crate::content_visibility::Contents;
 use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
 use crate::focus::descendants;
@@ -13,7 +14,9 @@ use crate::geometry::{rendered_box, scroll_size};
 use crate::rendered::ANSWER_KEY;
 use crate::svg_geometry::half_stroke;
 use crate::style::{element_styles, StyleEngine};
+use crate::walk_ops::{lay_out_around, lay_out_with};
 use rustc_hash::FxHashMap;
+use std::cell::Cell;
 use style::computed_values::position::T as Position;
 use style::properties::ComputedValues;
 use style::servo_arc::Arc;
@@ -75,6 +78,8 @@ struct Displayedness<'a> {
     viewport: [f64; 2],
     by: By,
     now: f64,
+    // An element whose box was asked for, and is in contents the layout left out (content_visibility.rs).
+    lacked: Cell<Option<NodeId>>,
 }
 
 // (…the atom compares tag names alone, whatever their namespace)
@@ -85,7 +90,10 @@ fn parent_element(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
     arena.get(id)?.parent.filter(|&p| arena.is_element(p))
 }
 
-impl Displayedness<'_> {
+impl<'a> Displayedness<'a> {
+    fn new(engine: &'a mut StyleEngine, arena: &'a RealmArena, viewport: [f64; 2], by: By, now: f64) -> Self {
+        Displayedness { engine, arena, viewport, by, now, lacked: Cell::new(None) }
+    }
     fn shown(&mut self, id: NodeId, ignore_opacity: bool) -> bool {
         let Some(n) = self.arena.get(id).filter(|n| n.kind == NodeKind::Element) else { return false };
         if named(n, "body") {
@@ -322,9 +330,16 @@ impl Displayedness<'_> {
         }
         match self.arena.get(id).and_then(|n| self.image_map(id, n)) {
             Some(map) => map.map(|(_, rect)| rect),
-            None => rendered_box(self.arena, id),
+            None => self.box_of(id),
         }
         .unwrap_or([0.0; 4])
+    }
+    fn box_of(&self, id: NodeId) -> Option<[f64; 4]> {
+        let rect = rendered_box(self.arena, id);
+        if rect.is_none() && self.arena.lacks(Contents::Around(&[id])) {
+            self.lacked.set(Some(id));
+        }
+        rect
     }
     // The image a `<map>`, or an `<area>` of one, is of — the first whose `usemap` names it — and the part of its box it is:
     // none of either for one of no image. None for any other element.
@@ -427,22 +442,26 @@ fn area_rect(n: &NodeData) -> [f64; 4] {
     }
 }
 
-// __dom.displayed(nid, laidOut) -> whether the element is displayed, kept (`Kept`): undefined where the layout decides it and
-// is not yet known to stand, as it does once `laidOut` has said so; null where the realm has no engine.
+// __dom.displayed(nid) -> whether the element is displayed, kept (`Kept`); null where the realm has no engine.
 fn displayed_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let cid = crate::dom::realm_id(scope);
+    match displayed(scope, cid, id) {
+        Some(answer) => rv.set_bool(answer),
+        None => rv.set_null(),
+    }
+}
+fn displayed(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> Option<bool> {
     let viewport = crate::viewport::of(scope, cid);
     let kept = kept(scope, cid, viewport);
-    kept.laid_out |= args.get(1).is_true();
     if let Some(&answer) = kept.answers.get(&id) {
-        return rv.set_bool(answer);
+        return Some(answer);
     }
     // (…lent to the question, which reads the arena it is kept in)
     let mut lent = std::mem::take(kept);
     let animated = lent.key.as_ref().is_some_and(|key| key.animated_at.is_some());
-    let answer = crate::rendered::with_engine_in(scope, cid, |engine, arena, now| {
-        let mut ask = Displayedness { engine, arena, viewport, by: By::Styles, now };
+    let known = crate::rendered::with_engine_in(scope, cid, |engine, arena, now| {
+        let mut ask = Displayedness::new(engine, arena, viewport, By::Styles, now);
         if !ask.shown(id, false) {
             return Some(false);
         }
@@ -451,31 +470,42 @@ fn displayed_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
             return (!animated && ask.shown_wherever_laid(id, &mut lent)).then_some(true);
         }
         ask.by = By::Layout;
-        Some(ask.shown(id, false))
+        Some(ask.shown(id, false)).filter(|_| ask.lacked.get().is_none())
     });
-    if let Some(Some(answer)) = answer {
-        lent.answers.insert(id, answer);
-    }
     crate::dom::realm(scope, cid).displayed = lent;
-    match answer {
-        None => rv.set_null(),
-        Some(None) => {}
-        Some(Some(answer)) => rv.set_bool(answer),
-    }
+    let known = known?;
+    let answer = match known {
+        Some(answer) => answer,
+        None => by_layout(scope, cid, id, false)?,
+    };
+    let kept = self::kept(scope, cid, viewport);
+    kept.laid_out |= known.is_none();
+    kept.answers.insert(id, answer);
+    Some(answer)
+}
+// …by the boxes it and what it holds are laid out as: those a skipped box around it holds at once, those one in it does
+// (content_visibility.rs) where the answer goes by them.
+fn by_layout(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, ignore_opacity: bool) -> Option<bool> {
+    lay_out_around(scope, cid, id).ok()?;
+    let (answer, lacked) = ask_layout(scope, cid, id, ignore_opacity)?;
+    let Some(lacked) = lacked else { return Some(answer) };
+    lay_out_with(scope, cid, Contents::Within(id)).ok()?;
+    lay_out_around(scope, cid, lacked).ok()?;
+    ask_layout(scope, cid, id, ignore_opacity).map(|(answer, _)| answer)
+}
+// …as they are, and one that was left out.
+fn ask_layout(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, ignore_opacity: bool) -> Option<(bool, Option<NodeId>)> {
+    let viewport = crate::viewport::of(scope, cid);
+    crate::rendered::with_engine_in(scope, cid, |engine, arena, now| {
+        let mut ask = Displayedness::new(engine, arena, viewport, By::Layout, now);
+        (ask.shown(id, ignore_opacity), ask.lacked.get())
+    })
 }
 // Whether element `id` of realm `cid` is displayed whatever its opacity: what WebDriver clears.
 pub(crate) fn displayed_but_for_opacity(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> bool {
-    if crate::walk_ops::lay_out_realm(scope, cid).is_err() {
-        return false;
-    }
     let viewport = crate::viewport::of(scope, cid);
-    crate::rendered::with_engine_in(scope, cid, |engine, arena, now| {
-        let mut ask = Displayedness { engine, arena, viewport, by: By::Styles, now };
-        ask.shown(id, true) && {
-            ask.by = By::Layout;
-            ask.shown(id, true)
-        }
-    }) == Some(true)
+    let by_styles = crate::rendered::with_engine_in(scope, cid, |engine, arena, now| Displayedness::new(engine, arena, viewport, By::Styles, now).shown(id, true));
+    by_styles == Some(true) && by_layout(scope, cid, id, true) == Some(true)
 }
 // The answers kept of realm `cid`, as it stands now.
 fn kept<'s>(scope: &'s mut v8::PinScope<'_, '_>, cid: i32, viewport: [f64; 2]) -> &'s mut Kept {
