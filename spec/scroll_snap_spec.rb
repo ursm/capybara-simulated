@@ -291,6 +291,15 @@ RSpec.describe 'scroll snapping' do
       expect(session.evaluate_script('[told.length, box.scrollTop]')).to eq([0, 50])
     end
 
+    # …but one that is seen goes to its start as it is emptied, and tells of it (Chrome 159, Firefox 162).
+    it 'fires them as a box is emptied' do
+      session = page_of("#{listening}#{box}")
+      step    = ->(script) { session.execute_script(script); session.driver.browser.advance_virtual_clock_ms(100) }
+      step.('box.scrollTop = 170')
+      step.('told.length = 0; box.replaceChildren()')
+      expect(session.evaluate_script('[told, box.scrollTop]')).to eq([['scroll box', 'scrollend box'], 0])
+    end
+
     # A range's rects are read of all it selects (Chrome 159; Firefox 162 of what is where it starts).
     {'ends in' => 'first.nextSibling, 0', 'goes past' => 'after, 0'}.each do |what, last|
       it "fires those of a box in a closed <details> as the rects of a range that #{what} it are read" do

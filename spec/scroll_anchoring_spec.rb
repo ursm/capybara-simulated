@@ -61,6 +61,50 @@ RSpec.describe 'scroll anchoring' do
     expect(s.evaluate_script('seen')).to eq(['scroll 250', 'scrollend 250'])
   end
 
+  # …which makes the adjustment itself where nothing reads the page: told of in the next (Chrome 159, Firefox 162).
+  it 'adjusts in the rendering update where no script reads the page' do
+    s = simulated_session(page_app(<<~HTML))
+      <div id="a" class="row"></div>
+      <div class="row"></div>
+      <script>
+        window.seen = [];
+        for (const type of ['scroll', 'scrollend']) addEventListener(type, () => seen.push(type));
+        const frames = (left) => requestAnimationFrame(() => { seen.push('frame'); if (left > 1) frames(left - 1); });
+      </script>
+    HTML
+    s.visit '/'
+    s.execute_script('scrollTo(0, 150)')
+    s.driver.browser.advance_virtual_clock_ms(100)
+    s.execute_script("seen.length = 0; document.getElementById('a').style.height = '200px'; frames(3)")
+    s.driver.browser.advance_virtual_clock_ms(100)
+
+    expect(s.evaluate_script('seen')).to eq(%w[frame scroll scrollend frame frame])
+  end
+
+  # …and one taken back before it was told of is none (Chrome 159; Firefox 162 fires both, and stops anchoring after a few in a
+  # row): a listener that measures a box above the anchor is not called for it at every frame.
+  it 'tells nothing of an adjustment undone in the same frame' do
+    s = simulated_session(page_app(<<~HTML))
+      <div class="row"></div>
+      <div id="a" style="height:60px;display:none"></div>
+      <div id="b" class="row"></div>
+      <div class="row"></div>
+      <script>
+        window.told = 0;
+        const measure = () => { a.style.display = 'block'; b.offsetTop; a.style.display = 'none'; };
+        addEventListener('scroll', () => { if (++told < 20) measure(); });
+      </script>
+    HTML
+    s.visit '/'
+    s.execute_script('scrollTo(0, 150)')
+    s.driver.browser.advance_virtual_clock_ms(400)
+    expect(s.evaluate_script('[told, scrollY]')).to eq([1, 150])
+
+    s.execute_script('measure()')
+    s.driver.browser.advance_virtual_clock_ms(100)
+    expect(s.evaluate_script('[told, scrollY]')).to eq([1, 150])
+  end
+
   # An anchor that stops generating a box — `display: none` — is out of the selection (§2.1): the next is selected, as
   # it was before the change, and kept in place. Chrome: the row after it stays at 100, `scrollY` 100.
   it 'selects the next anchor where the one kept goes display: none' do

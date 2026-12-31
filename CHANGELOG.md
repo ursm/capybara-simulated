@@ -184,6 +184,11 @@
   shown, as one of them grows — whether or not a script asks where it is; and an adjustment of scroll anchoring fires `scrollend`.
   Either, in a closed `<details>` or in another box whose contents are skipped, does as it is shown, or read by a script.
   Nothing moves it before that: its content emptied and filled again meanwhile, it is where it was.
+- **A scroller left past its end as its content shrinks fires `scroll` and `scrollend`** as it is moved back, the page and a
+  `<textarea>` too, whether or not a script asks where it is; one that was empty for a frame starts from 0 as it is filled again, and
+  so does a page whose root was `display: none`. The adjustment of scroll anchoring does not wait for a script to read the page
+  either, and one undone in the same frame fires nothing.
+- **The `scrollend` of one scroller comes before the `scroll` of the next** scrolled in the same frame.
 - A scroller in a closed `<details>`, or in other skipped contents, is adjusted as it is shown by what was last seen of it, however
   much was changed, removed or hidden meanwhile.
 - A scroller moved back to the end of content that shrank keeps in place what it shows there as the content changes again, and one whose

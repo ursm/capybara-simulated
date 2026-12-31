@@ -1393,6 +1393,8 @@ pub(crate) struct RealmArena {
     // (`NodeData::stamp`), so a stamp past the epoch a walk began at is a change since that walk — one clock for every
     // realm's walks, as a node carries its stamp into another realm's tree.
     pub(crate) layout_epoch: std::cell::Cell<u64>,
+    // …and those of its changes that may move a scroller (scroll_stirs.rs).
+    pub(crate) stirs: crate::scroll_stirs::Stirs,
     // The layouts begun, every realm's: what numbers each (`RealmState::layout_pass`), so one realm's never equals
     // another's — a node carries its `laid_at` into another realm's tree.
     layouts: u64,
@@ -1740,11 +1742,15 @@ pub(crate) struct RealmState {
     // …and what its containers of scroll states are shown in (scroll_state.rs).
     pub(crate) scroll_states: crate::scroll_state::ScrollStates,
     // The nodes holding a scroll offset (`NodeData::scroll`), which every layout clamps to the range its box has then
-    // (`geometry::reclamp_scrolls`) and a removal from the tree drops (`detach`).
+    // (`geometry::clamped_scrolls`) and a removal from the tree drops (`detach`).
     pub(crate) scrolled_nodes: Vec<NodeId>,
     // …the anchor node each of them keeps in view as the layout moves, and the suppression triggers fired since the last
     // layout (scroll_anchoring.rs).
     pub(crate) scroll_anchors: crate::scroll_anchoring::ScrollAnchors,
+    // …the changes that may move one that the last layout has seen (`RealmArena::stirs`), and the boxes turned since
+    // (scroll_stirs.rs).
+    pub(crate) scrolls_settled: u64,
+    pub(crate) turned: crate::scroll_stirs::Turned,
     // …and the boxes of the last layout that snap, and those they snap to (scroll_snap.rs).
     pub(crate) scroll_snaps: crate::scroll_snap::ScrollSnaps,
     // …and, while a layout is settling, where each of those rested before its first pass (walk_ops.rs `settle_scrolls`).
@@ -2085,6 +2091,10 @@ impl RealmArena {
     // stamped already, whose own ancestors are too. (…and its `::before` / `::after` boxes, whose styles and text are its
     // to give: a box of an earlier layout's was put back as it had been, whatever its height became)
     pub(crate) fn stamp_change(&self, id: NodeId) {
+        self.stir(id);
+        self.stamp(id);
+    }
+    fn stamp(&self, id: NodeId) {
         self.boxes_moved();
         let epoch = self.layout_epoch.get();
         let generated = self.get(id).into_iter().flat_map(NodeData::generated_boxes);
@@ -2118,12 +2128,18 @@ impl RealmArena {
     // …and one the style engine RESTYLED: stamped, as a write is, and marked to be laid out again with its subtree — the
     // engine decides what a class, a state or a sheet reaches.
     pub(crate) fn note_restyled(&self, id: NodeId) {
-        self.note_animated(id);
+        self.mark_restyled(id, |arena| arena.stir(id));
         self.note_felt();
     }
-    // …or one an animation alone moves where a pointer that stays does not feel it (style.rs `unfelt_change`).
-    pub(crate) fn note_animated(&self, id: NodeId) {
-        if crate::svg_geometry::only_drawn(self, id, None) { self.drawing_moved() } else { self.stamp_change(id) }
+    // …by a change that `stirs` its scrollers, or not (scroll_stirs.rs), and that a pointer that stays may not feel (style.rs
+    // `unfelt_change`).
+    pub(crate) fn mark_restyled(&self, id: NodeId, stirs: impl FnOnce(&RealmArena)) {
+        if crate::svg_geometry::only_drawn(self, id, None) {
+            self.drawing_moved();
+        } else {
+            stirs(self);
+            self.stamp(id);
+        }
         self.mark_shown(1);
     }
     // The style text `css` is the realm's: what it may ask of a page that asks nothing of it otherwise.
@@ -2167,13 +2183,17 @@ impl RealmArena {
         self.state.stitched.clear();
         self.boxes_moved();
     }
-    // Node `id` scrolled back to where it started.
-    pub(crate) fn rewind_scroll(&mut self, id: NodeId) {
-        if let Some(node) = self.get_mut_quietly(id) {
-            node.scroll = [0.0; 2];
-            self.scrolled_nodes.retain(|&of| of != id);
-            self.scrolled();
+    // Whether node `id` holds a scroll offset from now on: with any that does, a rendering update lays the document out for a
+    // change that may move it (scroll_stirs.rs).
+    pub(crate) fn note_scrolled_node(&mut self, id: NodeId, scrolled: bool) {
+        match self.scrolled_nodes.iter().position(|&n| n == id) {
+            None if scrolled => self.scrolled_nodes.push(id),
+            Some(at) if !scrolled => {
+                self.scrolled_nodes.remove(at);
+            }
+            _ => return,
         }
+        self.note_observers();
     }
     // The start of a layout walk: the epoch it walks at, the clock moved on past it.
     pub(crate) fn begin_layout_walk(&self) -> u64 {
@@ -3273,6 +3293,7 @@ impl RealmArena {
             let (gone, kept): (Vec<NodeId>, Vec<NodeId>) =
                 std::mem::take(&mut self.scrolled_nodes).into_iter().partition(|&n| run.contains(&self.shadow_including_root(n)));
             self.scrolled_nodes = kept;
+            self.note_observers();
             for n in gone {
                 if let Some(node) = self.get_mut_quietly(n) {
                     node.scroll = [0.0; 2];
@@ -3296,7 +3317,7 @@ impl RealmArena {
         for (n, scroll) in held {
             if let Some(node) = self.get_mut_quietly(n) {
                 node.scroll = scroll;
-                self.scrolled_nodes.push(n);
+                self.note_scrolled_node(n, true);
             }
         }
     }

@@ -175,4 +175,66 @@ RSpec.describe 'Scroll boxes' do
     got = session.evaluate_script('(() => { const s = document.getElementById("s"); s.scrollLeft = s.scrollTop = 5; return [s.scrollLeft, s.scrollTop]; })()')
     expect(got).to eq([0, 0])
   end
+
+  # The rendering update clamps what a layout leaves past its end, whether or not a script asks where it is, and tells of it
+  # (Chrome 159 and Firefox 162, each figure; with `overflow-anchor: none` the same).
+  describe 'as what a box holds shrinks' do
+    let(:session) do
+      html = <<~HTML
+        <!doctype html><meta charset=utf-8>
+        <style>body { margin: 0 } #s { overflow: auto; height: 200px } #s div { height: 50px }</style>
+        <div id=s>#{'<div></div>' * 12}</div><textarea id=t rows=2>#{"x\n" * 40}</textarea><div id=tail style="height:3000px"></div>
+        <script>
+          told = [];
+          for (const type of ['scroll', 'scrollend']) for (const target of [document, s, t]) {
+            target.addEventListener(type, () => told.push(type + ' ' + (target === document ? scrollY : target.scrollTop)));
+          }
+        </script>
+      HTML
+      simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [html]] }).tap {|session| session.visit '/' }
+    end
+
+    def told(script)
+      session.execute_script("told.length = 0; #{script}")
+      session.driver.browser.advance_virtual_clock_ms(100)
+      session.evaluate_script('told')
+    end
+
+    {
+      's.lastElementChild.remove()'             => 350,
+      's.lastElementChild.style.height = 0'     => 350,
+      "s.style.height = '300px'"                => 300,
+      's.lastElementChild.remove(); s.scrollTop' => 350,
+      's.replaceChildren()'                     => 0
+    }.each do |change, offset|
+      it "clamps it and fires its scroll events after `#{change}`" do
+        told 's.scrollTop = 400'
+        expect(told(change)).to eq(["scroll #{offset}", "scrollend #{offset}"])
+        expect(told('')).to eq([])
+      end
+    end
+
+    it 'clamps the viewport and a textarea' do
+      told 'scrollTo(0, 1000)'
+      expect(told('tail.remove()')).to eq(['scroll 0', 'scrollend 0'])
+      told 't.scrollTop = 200'
+      expect(told("t.value = 'x'")).to eq(['scroll 0', 'scrollend 0'])
+    end
+
+    it 'starts it over once it has been empty for a frame, or as long as a script looks' do
+      told 's.scrollTop = 400'
+      told 'rows = [...s.children]; s.replaceChildren()'
+      expect(told('s.append(...rows)')).to eq([])
+      expect(session.evaluate_script('s.scrollTop')).to eq(0)
+
+      told 's.scrollTop = 400'
+      expect(told('s.replaceChildren(); s.offsetTop; s.append(...rows)')).to eq(['scroll 0', 'scrollend 0'])
+    end
+
+    it 'leaves it where it is, emptied and filled with nothing looking' do
+      told 's.scrollTop = 400'
+      expect(told('rows = [...s.children]; s.replaceChildren(); s.append(...rows)')).to eq([])
+      expect(session.evaluate_script('s.scrollTop')).to eq(400)
+    end
+  end
 end

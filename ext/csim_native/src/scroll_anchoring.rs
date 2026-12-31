@@ -13,10 +13,10 @@
 // `scroll` handler relies on.
 //
 // A layout is the suppression window here (§2.2.1): each pass ends one, and every geometry read runs a pass first, so
-// an adjustment is never seen half-made — `scrollY` read after a change above the anchor reads it adjusted. A layout
-// is made when something reads the geometry, not at every rendering update, so the adjustment — and the `scroll` event
-// the next rendering update fires for it — waits for that read; and in contents nobody sees, for a read of something in
-// them (skipped_scrollers.rs), its anchor chosen then (`Unseen`).
+// an adjustment is never seen half-made — `scrollY` read after a change above the anchor reads it adjusted. A page
+// with a scrolled box is laid out in a rendering update for a change that may move one (scroll_stirs.rs), so an adjustment
+// no read asked for is made there, its `scroll` event the next update's; in contents nobody sees it waits until someone
+// reads or sees them (skipped_scrollers.rs), and its anchor is chosen then (`Unseen`).
 //
 // The anchor is an ELEMENT's box. Chrome also anchors to a TEXT node's line boxes, which no pass records unless asked
 // (text_geometry.rs): a scroller whose first visible content is bare text anchors to the block around it instead.
@@ -44,7 +44,7 @@ pub(crate) struct ScrollAnchors {
     detached: FxHashSet<NodeId>,
 }
 // What a scroller holds: its anchor, and the scroller's offset in its block axis as the layout began, which the adjustment
-// moves from — the layout's own clamp to a range the content shrank (geometry.rs `reclamp_scrolls`) is no move of the
+// moves from — the layout's own clamp to a range the content shrank (geometry.rs `clamped_scrolls`) is no move of the
 // anchor's.
 struct Held {
     anchor: Anchor,
@@ -109,6 +109,9 @@ impl ScrollAnchors {
     // gave them went with it: put back, they are new boxes, no anchor of a selection on the old (Chrome, Firefox).
     pub(crate) fn detached(&mut self, run: &[NodeId]) {
         self.detached.extend(run);
+    }
+    pub(crate) fn forget_triggers(&self) {
+        self.triggers.take();
     }
     // Element `id` — or its pseudo-element `which` of `walk::PSEUDOS` — restyled from `was` to `is`, where some box holds a
     // scroll offset: a suppression trigger, where it changed one of the properties §2.2.2 lists (Chrome's
@@ -278,7 +281,7 @@ pub(crate) fn hold(arena: &mut RealmArena) {
 // After the layout: the offset each scroller holding an anchor moves to, by as much as the layout moved the anchor's
 // block-start edge in its block axis — none where it did not move, or a suppression trigger fired, which invalidates the
 // anchor, as the scroller being one no more does (Chrome and Firefox). The move clamps it to the range the scroller's box
-// has now (scroll_boxes.rs `anchoring_move`). One nobody sees waits. The triggers are spent.
+// has now (scroll_boxes.rs `layout_move`). One nobody sees waits. The triggers are spent.
 pub(crate) fn adjust(arena: &mut RealmArena) -> Vec<(NodeId, [f64; 2])> {
     let triggers = std::mem::take(&mut *arena.scroll_anchors.triggers.borrow_mut());
     let mut held = std::mem::take(&mut arena.scroll_anchors.held);
@@ -293,6 +296,8 @@ pub(crate) fn adjust(arena: &mut RealmArena) -> Vec<(NodeId, [f64; 2])> {
         settled(arena, s, h, &triggers, &mut moves)
     });
     arena.scroll_anchors.held = held;
+    // (…in tree order: Chrome 159; Firefox 162 has another, of no order in the page)
+    moves.sort_by_cached_key(|&(s, _)| crate::style::tree_path(arena, s));
     moves
 }
 // …and those of `ready`, which waited.

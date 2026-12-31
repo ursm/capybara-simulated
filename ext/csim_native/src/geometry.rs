@@ -632,35 +632,21 @@ pub(crate) fn store_layout(arena: &mut RealmArena, laid: &crate::layout::Laid, i
     arena.grid_tracks = laid.tracks.iter().filter_map(|(record, tracks)| Some((nid(laid.boxes.get(*record)?.nid)?, tracks.clone()))).collect();
 }
 
-// Every scroll offset the page holds, clamped to the range its box has now — a scroller whose content shrank shows its
-// end, as a browser re-clamps (silently: Chrome fires no `scroll` for it) — and one whose box has none now kept as it is,
-// for the box it gets back (Chrome and Firefox: a scroller made `display: none`, a table or `overflow: visible`, and a
-// scroller again, is where it was), as is one whose contents are skipped (Firefox; Chrome has none to show meanwhile), and
-// one nobody sees, until it is (skipped_scrollers.rs).
-pub(crate) fn reclamp_scrolls(arena: &mut RealmArena) {
-    let seen: Vec<_> = arena.scrolled_nodes.iter().copied().filter(|&id| !arena.waiting_scrollers.holds(id)).collect();
-    clamp_scrolls(arena, &seen);
-}
-// …those of `scrollers`.
-pub(crate) fn clamp_scrolls(arena: &mut RealmArena, scrollers: &[NodeId]) {
-    let mut moved = false;
-    for &id in scrollers {
-        if !has_offset(arena, id) || crate::rendered::skips(arena, id) {
-            continue;
-        }
-        let Some(range) = scroll_range(arena, id) else { continue };
-        let Some(node) = arena.get_mut_quietly(id) else { continue };
-        for (axis, [min, max]) in range.into_iter().enumerate() {
-            let v = node.scroll[axis].clamp(min, max);
-            moved |= v != node.scroll[axis];
-            node.scroll[axis] = v;
-        }
-    }
-    let held = arena.scrolled_nodes.iter().copied().filter(|&id| arena.get(id).is_some_and(|n| n.scroll != [0.0; 2]));
-    arena.scrolled_nodes = held.collect();
-    if moved {
-        arena.scrolled();
-    }
+// The offset each of `scrollers` is clamped to, where the range its box has now leaves it out: a scroller whose content shrank
+// shows its end. One whose box has no offset now keeps its own, for the box it gets back (Chrome and Firefox: a scroller made
+// `display: none`, a table or `overflow: visible`, and a scroller again, is where it was), as does one whose contents are
+// skipped (Firefox; Chrome has none to show meanwhile).
+pub(crate) fn clamped_scrolls(arena: &RealmArena, scrollers: &[NodeId]) -> Vec<(NodeId, [f64; 2])> {
+    let clamped = |id: NodeId| {
+        let at = arena.get(id).filter(|_| has_offset(arena, id) && !crate::rendered::skips(arena, id))?.scroll;
+        let range = scroll_range(arena, id)?;
+        let to = [0, 1].map(|axis| at[axis].clamp(range[axis][0], range[axis][1]));
+        (to != at).then_some((id, to))
+    };
+    let mut moves: Vec<_> = scrollers.iter().filter_map(|&id| clamped(id)).collect();
+    // (…each after those in it, in tree order: Chrome 159 and Firefox 162 lay a box out once what it holds is)
+    moves.sort_by_cached_key(|&(id, _)| [crate::style::tree_path(arena, id), vec![i64::MAX]].concat());
+    moves
 }
 // The range `id`'s scroll offsets may take in each axis, `[min, max]`: from 0 to how far its region reaches past its
 // scrollport — the viewport for the root, else its padding box — or to 0 from minus that where it scrolls from its far

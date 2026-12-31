@@ -1,7 +1,7 @@
 // The scrollers in contents nobody sees — skipped ones (a closed `<details>`'s, a `content-visibility: hidden` box's), or a
 // `content-visibility: auto` box's far from the viewport. Chrome and Firefox lay those out as they are shown, or as a script
 // asks for the geometry of something in them; the layout here has them all along, so what it would do to a scroller there
-// waits until then: the clamp of its offset to its range (geometry.rs `clamp_scrolls`), its adjustment by its anchor
+// waits until then: the clamp of its offset to its range (geometry.rs `clamped_scrolls`), its adjustment by its anchor
 // (scroll_anchoring.rs) and the way back to its snap position (scroll_snap.rs), by the last of the layouts it waited
 // through. (Firefox 162 drops the adjustment of an anchor in a closed `<details>`, where Chrome 159 makes it as it opens.)
 
@@ -17,8 +17,6 @@ pub(crate) struct Waiting {
     scrollers: Vec<(NodeId, NodeId)>,
     held: FxHashSet<NodeId>,
     hiders: FxHashSet<NodeId>,
-    // Whether any is hidden for being far away alone, which a scroll may bring into sight with nothing laid out anew.
-    far: bool,
 }
 impl Waiting {
     pub(crate) fn of(arena: &RealmArena) -> Waiting {
@@ -36,7 +34,7 @@ impl Waiting {
                 Some(hider) => {
                     if self.held.insert(scroller) {
                         self.scrollers.push((scroller, hider));
-                        self.far |= self.hiders.insert(hider) && !crate::rendered::skips(arena, hider);
+                        self.hiders.insert(hider);
                     }
                 }
             }
@@ -45,9 +43,6 @@ impl Waiting {
     }
     pub(crate) fn is_empty(&self) -> bool {
         self.scrollers.is_empty()
-    }
-    pub(crate) fn any_far(&self) -> bool {
-        self.far
     }
     pub(crate) fn holds(&self, scroller: NodeId) -> bool {
         self.held.contains(&scroller)

@@ -87,6 +87,7 @@ use crate::animations as waapi;
 use crate::css_animations::CssAnimationStyle;
 use crate::css_transitions::TransitionChange;
 use crate::dom::{NodeId, NodeKind, RealmArena, CHECKMARK, DETAILS_CONTENT, PICKER, PICKER_ICON};
+use crate::scroll_stirs::Restyled;
 use crate::walk::PSEUDOS;
 
 
@@ -4446,7 +4447,7 @@ pub(crate) struct AnimationEvent {
 
 // Where `id` stands in shadow-including tree order, as the child indexes down to it (a shadow root comes before its
 // host's children).
-fn tree_path(arena: &RealmArena, id: NodeId) -> Vec<i64> {
+pub(crate) fn tree_path(arena: &RealmArena, id: NodeId) -> Vec<i64> {
     let mut path = Vec::new();
     let mut cur = id;
     while let Some(node) = arena.get(cur) {
@@ -5233,7 +5234,7 @@ fn unfelt_change(old: &ComputedValues, new: &ComputedValues) -> bool {
     (old.rules().has_animation_or_transition_rules() || new.rules().has_animation_or_transition_rules()) && !laid_out_change(old, new)
 }
 // Whether they differ in more of it than their transforms, their `z-index`, their `opacity` and their `filter`.
-fn laid_out_change(old: &ComputedValues, new: &ComputedValues) -> bool {
+pub(crate) fn laid_out_change(old: &ComputedValues, new: &ComputedValues) -> bool {
     // (…a struct equal to `new`'s once its paint-only fields are `new`'s)
     macro_rules! same_but {
         ($get:ident) => {{
@@ -5460,7 +5461,24 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                         (Some(o), Some(n)) => Arc::ptr_eq(o, n) || unfelt_change(o, n),
                         (o, n) => o.is_none() && n.is_none(),
                     });
-                    if unfelt { el.arena().note_animated(el.id) } else { el.arena().note_restyled(el.id) }
+                    el.arena().mark_restyled(el.id, |arena| {
+                        for (which, (o, n)) in before.iter().zip(&after).enumerate().filter(|(_, (o, n))| replaced(o, n)) {
+                            let restyled = match (o, n) {
+                                (Some(o), Some(n)) if !elsewhere(o, n) && !engine.relays_language(n) => Restyled::of(o, n),
+                                _ => Restyled::Moved,
+                            };
+                            match restyled {
+                                Restyled::Turned if arena.settles_scrollers() => {
+                                    arena.turned.moved.borrow_mut().extend(which.checked_sub(1).map_or(Some(el.id), |which| el.node().pseudo_box(which)));
+                                }
+                                Restyled::Still | Restyled::Turned => {}
+                                Restyled::Moved => arena.stir_restyled(el.id, o.as_deref(), n.as_deref()),
+                            }
+                        }
+                    });
+                    if !unfelt {
+                        el.arena().note_felt();
+                    }
                 }
                 // (…and the images its values use are owed a fetch at the rendering update)
                 // (…a `display: none` element's pseudo-elements generate no box either, though their values are computed)

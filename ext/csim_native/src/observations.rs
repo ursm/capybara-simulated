@@ -11,8 +11,8 @@
 //
 // (…and of kinds of their own, the `<object>`s and `<embed>`s that wait to be rendered, plugins.rs, what the update says of
 // the layout until the next — the boxes anchors place, anchors.rs, the scroll states containers are asked for, scroll_state.rs,
-// where scroll containers snap, scroll_snap.rs, and the scrollers too far away to be seen, skipped_scrollers.rs — and what is
-// under the mouse pointer once what was there is out of the document or a look at it is asked for, pointer.rs `owe_look`)
+// and where scrolled boxes and those that snap stand, walk_ops.rs `settle_scrolls` — and what is under the mouse pointer once
+// what was there is out of the document or a look at it is asked for, pointer.rs `owe_look`)
 
 use crate::dom::{realm_id, RealmState, GEN_OBSERVATIONS, GEN_OBSERVERS};
 
@@ -40,10 +40,10 @@ impl RealmState {
             self.generations.set(GEN_OBSERVATIONS, owed & kinds);
         }
     }
-    // Whether a rendering update may move a scroller by its layout, or by where the page is scrolled to: one snaps, or is
-    // far away in contents a scroll may show.
-    fn settles_scrollers(&self) -> bool {
-        self.snap_styled.get() || self.waiting_scrollers.any_far()
+    // Whether a rendering update may move a scroller by its layout, or by where the page is scrolled to: one is scrolled, which
+    // the layout clamps and anchors, or snaps.
+    pub(crate) fn settles_scrollers(&self) -> bool {
+        !self.scrolled_nodes.is_empty() || self.snap_styled.get()
     }
     // `kinds` owed, of those this realm has observers of: whether any was not owed before.
     pub(crate) fn owe_observations(&self, kinds: u32) -> bool {
@@ -62,10 +62,8 @@ impl RealmState {
 pub(crate) fn show_post_layout(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     crate::anchors::show(scope, cid);
     crate::scroll_state::show(scope, cid);
-    if crate::dom::realm(scope, cid).settles_scrollers() {
-        if crate::walk_ops::lay_out_realm(scope, cid).is_ok() {
-            crate::walk_ops::settle_waiting(scope, cid, None);
-        }
+    if crate::dom::realm(scope, cid).settles_scrollers() && crate::walk_ops::update_scrolls(scope, cid).is_ok() {
+        crate::walk_ops::settle_waiting(scope, cid, None);
     }
     ran(crate::dom::realm(scope, cid), POST_LAYOUT);
 }

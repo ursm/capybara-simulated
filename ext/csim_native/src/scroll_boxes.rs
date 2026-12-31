@@ -158,7 +158,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 // scrolled, and the observations a scroll owes noted (walk_ops.rs `note_scrolled`). Whether it moved. The realm laid out
 // first, by the caller.
 pub(crate) fn scroll_move(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, to: [Option<f64>; 2]) -> bool {
-    let moved = move_offset(scope, cid, id, to);
+    let moved = move_offset(scope, cid, id, to, false);
     // (…by something other than anchoring: the anchor it kept is selected again, scroll_anchoring.rs — and where its load
     // scrolled the viewport to, it is no more: document_scroll.rs)
     if moved {
@@ -181,24 +181,24 @@ pub(crate) fn relative_move(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: Node
     }
     moved
 }
-// …and the move a SCROLL ANCHORING adjustment makes (scroll_anchoring.rs `adjust`), after a layout moved the anchor: a
-// scroll as any other, its `scroll` event fired (CSS Scroll Anchoring 1 §2.2) and its `scrollend` (Chrome 159, Firefox
-// 162), but its anchor kept.
-pub(crate) fn anchoring_move(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, to: [f64; 2]) {
-    move_offset(scope, cid, id, to.map(Some));
+// …and the move a LAYOUT makes of it, to the range its box has now (geometry.rs `clamped_scrolls`) or by a SCROLL ANCHORING
+// adjustment (scroll_anchoring.rs `adjust`): a scroll as any other, its `scroll` event fired (CSS Scroll Anchoring 1 §2.2)
+// and its `scrollend` (Chrome 159, Firefox 162, of either), but its anchor kept.
+pub(crate) fn layout_move(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, to: [f64; 2]) {
+    move_offset(scope, cid, id, to.map(Some), true);
 }
 // (…to the fraction it is given: `scrollTop` is an `unrestricted double` to CSSOM View, and Firefox 162 keeps 10.4, where
 // Chrome 159 scrolls to whole pixels)
-fn move_offset(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, to: [Option<f64>; 2]) -> bool {
+fn move_offset(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, to: [Option<f64>; 2], by_layout: bool) -> bool {
     // (…a document in a `display: none` frame has no scrolling box: Chrome, Firefox)
     if !crate::rendered::frames_rendered(scope, cid, false) {
         return false;
     }
     let arena = crate::dom::realm(scope, cid);
     let range = crate::geometry::scroll_range(arena, id);
-    let Some(node) = arena.get(id) else { return false };
-    let to = [0, 1].map(|axis| to[axis].map(|v| range.map_or(0.0, |r| v.max(r[axis][0]).min(r[axis][1]))));
-    if !(0..2).any(|axis| to[axis].is_some_and(|v| v != node.scroll[axis])) {
+    let Some(from) = arena.get(id).map(|n| n.scroll) else { return false };
+    let to = [0, 1].map(|axis| to[axis].map_or(from[axis], |v| range.map_or(0.0, |r| v.max(r[axis][0]).min(r[axis][1]))));
+    if to == from {
         return false;
     }
     let Some(doc) = crate::dom::node_document(scope, id) else { return false };
@@ -209,17 +209,15 @@ fn move_offset(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, to: [Opti
     let arena = crate::dom::realm(scope, cid);
     arena.scrolled();
     if let Some(node) = arena.get_mut_quietly(id) {
-        for (axis, v) in to.into_iter().enumerate() {
-            if let Some(v) = v {
-                node.scroll[axis] = v;
-            }
-        }
-        if node.scroll != [0.0; 2] && !arena.scrolled_nodes.contains(&id) {
-            arena.scrolled_nodes.push(id);
-        }
+        node.scroll = to;
+        arena.note_scrolled_node(id, to != [0.0; 2]);
     }
     let target = if viewport { doc } else { id };
-    arena.queue_scroll_events(doc, target);
+    if by_layout {
+        arena.queue_layout_scroll_events(doc, target, from, to);
+    } else {
+        arena.queue_scroll_events(doc, target);
+    }
     crate::timers::wake(scope);
     crate::walk_ops::note_scrolled(scope, cid);
     true
@@ -274,7 +272,7 @@ pub(crate) fn shown_offset(arena: &RealmArena, id: NodeId, axis: usize) -> f64 {
     arena.get(id).filter(|_| crate::geometry::has_offset(arena, id)).map_or(0.0, |node| node.scroll[axis])
 }
 // …read once its realm is laid out, as a browser's is, so an offset whose content has shrunk since reads at its new end
-// (geometry.rs `reclamp_scrolls`), in the scale it is given in (`offset_scale`). One that keeps 0, which is in
+// (geometry.rs `clamped_scrolls`), in the scale it is given in (`offset_scale`). One that keeps 0, which is in
 // every range, is moved by no layout but one that snaps the box (`may_snap`) or shows an option selected in it
 // (list_box.rs `options_to_reveal`) or a caret (`caret_reveals`): the everyday read pays for none.
 fn settled_offset(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, axis: usize) -> f64 {
