@@ -116,6 +116,25 @@ RSpec.describe 'a preload’s destination' do
     expect(requested).to eq(%w[/ /b])
   end
 
+  # A `modulepreload` of `text`, a module preload destination as HTML has it, fails with no request in Chrome 159 and Firefox 162,
+  # though both import one `with {type: 'text'}` (2027-01-01).
+  it 'is none of a module that is a text' do
+    requested = []
+    s = simulated_session(lambda {|env|
+      requested << env['PATH_INFO']
+      next [200, {'content-type' => 'text/plain'}, ['x']] unless env['PATH_INFO'] == '/'
+
+      [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset=utf-8><body>']]
+    })
+    s.visit '/'
+    got = s.evaluate_async_script(<<~JS)
+      const done = arguments[0], link = Object.assign(document.createElement('link'), {rel: 'modulepreload', as: 'text', href: '/a'});
+      link.onload = link.onerror = async (e) => done([e.type, (await import('/b', {with: {type: 'text'}})).default]);
+      document.head.append(link);
+    JS
+    expect([got, requested]).to eq([%w[error x], %w[/ /b]])
+  end
+
   # A request's blob URL entry is had as its URL is parsed (Fetch), so a link has the blob its URL named as it was inserted.
   it 'has the blob of a URL revoked once the link is in' do
     s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!doctype html><body>']] })

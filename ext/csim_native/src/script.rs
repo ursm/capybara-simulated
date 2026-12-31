@@ -967,7 +967,8 @@ fn as_keyword(as_value: &str) -> Option<&'static str> {
 // The destination a `<link rel=modulepreload>` fetches with, by its `as` (HTML "fetch and process the linked resource",
 // modulepreload): the module preload destination it names, `script` for an `as` in no state (missing, empty, or naming
 // no destination: `invalid-dest`); None for one naming a destination no module is (`audio`, `image`, `fetch`,
-// `document`, …), which fetches nothing and fails — WPT preload/modulepreload-as.html, Chrome.
+// `document`, …), which fetches nothing and fails — WPT preload/modulepreload-as.html, Chrome — and so for `text`, a module
+// preload destination as the text has it, of a module both import, in Chrome 159 and Firefox 162.
 pub(crate) fn modulepreload_destination(as_value: &str) -> Option<&'static str> {
     // (…the request destinations an `as` may name: Fetch's, `fetch` the empty one's keyword)
     const DESTINATIONS: [&str; 24] = [
@@ -976,7 +977,7 @@ pub(crate) fn modulepreload_destination(as_value: &str) -> Option<&'static str> 
         "worker", "xslt",
     ];
     let Some(named) = DESTINATIONS.iter().copied().find(|d| d.eq_ignore_ascii_case(as_value)) else { return Some("script") };
-    MODULE_PRELOAD_DESTINATIONS.iter().copied().find(|d| *d == named)
+    MODULE_PRELOAD_DESTINATIONS.iter().copied().find(|d| *d == named && named != "text")
 }
 // The destination a `<link rel=preload>` fetches with (HTML "translate a preload destination"): the preload destination
 // its `as` names, `fetch` the empty one — None for any other (missing, empty, no keyword, a module's alone: `json`,
@@ -1195,6 +1196,7 @@ mod tests {
         assert_eq!(modulepreload_destination("worker"), Some("worker"));
         assert_eq!(modulepreload_destination("image"), None);
         assert_eq!(modulepreload_destination("fetch"), None);
+        assert_eq!(modulepreload_destination("text"), None);
         assert_eq!((preload_destination("Style"), preload_destination("fetch")), (Some("style"), Some("")));
         assert_eq!((preload_destination(""), preload_destination("bogus")), (None, None));
         assert_eq!((preload_destination("audio"), preload_destination("worker")), (None, None));
