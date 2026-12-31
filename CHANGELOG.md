@@ -398,8 +398,8 @@
 - What a session keeps past a reset is bounded: the room a page of tens of thousands of nodes took goes back after some
   visits that don't need it, and the HTTP cache keeps 16 MB at most of the pages and JSON the app is asked for again at each use,
   where it kept up to 256 MB of them.
-- The process keeps 512 MB of decoded images, where it kept 512 of any size, and 256 MB of compiled scripts, the others read from
-  disk again: a big inline script with a request's own data in it added one per visit.
+- The process keeps 512 MB of decoded images, where it kept 512 images of any size, and 256 MB of compiled scripts, the others read
+  from disk again: a big inline script with a request's own data in it added one per visit.
 
 ### Installation
 
