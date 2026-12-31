@@ -140,6 +140,9 @@
 - `attr(DATA-X)` finds the attribute in any case on an HTML element.
 - `FontFace` has `width`, and a `@font-face` its `font-width`, beside `stretch` and `font-stretch`; and `font-family: "Arial"`
   reads back as `Arial`, as in Chrome and Firefox.
+- **`:muted`, `:seeking` and `:buffering`** match a `<video>` or an `<audio>` by its state (`:stalled` and `:volume-locked` are known, and
+  match none).
+- `font-variant-emoji` is a property, and `font` and `font-variant` reset it.
 
 ### Canvas
 
