@@ -169,6 +169,8 @@
 - A `filter` naming a `<filter>` draws what that brings onto the canvas from off it.
 - A text's overlapping glyphs cast one shadow under any operator but `source-over`.
 - A `font` and a `letterSpacing` take the viewport's and a query container's units (`5vw`, `10cqw`).
+- `createImageBitmap()` resizes smoothly, as `resizeQuality` says: it took the nearest pixel, `pixelated` or not. It takes
+  `imageOrientation: 'none'`, the old name of `from-image`.
 
 ### Input
 

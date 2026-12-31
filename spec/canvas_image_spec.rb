@@ -3285,4 +3285,57 @@ RSpec.describe 'Canvas / ImageData / OffscreenCanvas' do
     JS
     expect(got).to eq([[1, 2, 0, 255, 0, 255]] * 2)
   end
+
+  # Chrome 159's and Firefox 162's figures (2027-01-01), the two alike but for the qualities above "low", which are Chrome's.
+  it 'resizes a bitmap by the quality asked for' do
+    s = simulated_session(app)
+    s.visit '/'
+    got = s.evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      const source = (width, red, alpha = () => 255) => {
+        const canvas = new OffscreenCanvas(width, 1), data = new ImageData(width, 1);
+        for (let i = 0; i < width; i++) data.data.set([red(i), 0, 0, alpha(i)], i * 4);
+        canvas.getContext('2d').putImageData(data, 0, 0);
+        return canvas;
+      };
+      const row = (bitmap, channel = 0) => {
+        const context = new OffscreenCanvas(bitmap.width, 1).getContext('2d');
+        context.drawImage(bitmap, 0, 0);
+        return Array.from(context.getImageData(0, 0, bitmap.width, 1).data).filter((_, i) => i % 4 === channel);
+      };
+      const ramp = source(8, (i) => i * 32), comb = source(16, (i) => i % 2 * 255), edge = source(2, () => 255, (i) => (1 - i) * 255);
+      const made = async (image, resizeWidth, resizeQuality) => row(await createImageBitmap(image, {resizeWidth, resizeHeight: 1, resizeQuality}));
+      (async () => {
+        const got = {};
+        for (const quality of ['pixelated', 'low', undefined, 'medium', 'high']) {
+          got[quality] = [await made(ramp, 4, quality), await made(ramp, 3, quality), await made(ramp, 12, quality), await made(comb, 2, quality)];
+        }
+        got.cropped = row(await createImageBitmap(ramp, 2, 0, 2, 1, {resizeWidth: 6, resizeHeight: 1}));
+        const faded = await createImageBitmap(edge, {resizeWidth: 4, resizeHeight: 1});
+        got.faded   = [row(faded), row(faded, 3)];
+        done(got);
+      })();
+    JS
+    bilinear = [[16, 80, 144, 208], [27, 112, 197], [0, 16, 37, 59, 80, 101, 123, 144, 165, 187, 208, 224], [128, 128]]
+    expect(got).to eq(
+      'pixelated' => [[0, 64, 128, 192], [32, 96, 192], [0, 0, 32, 64, 64, 96, 128, 128, 160, 192, 192, 224], [255, 255]],
+      'low'       => bilinear,
+      'undefined' => bilinear,
+      'medium'    => bilinear,
+      'high'      => bilinear,
+      'cropped'   => [64, 64, 75, 85, 96, 96],
+      'faded'     => [[255, 255, 255, 0], [255, 191, 64, 0]]
+    )
+  end
+
+  # HTML: "There used to be a "none" enum value. It was renamed to "from-image"." Chrome and Firefox take it still.
+  it "takes the old name of a bitmap's own orientation" do
+    s = simulated_session(app)
+    s.visit '/'
+    got = s.evaluate_async_script(<<~JS)
+      const done = arguments[0], take = (imageOrientation) => createImageBitmap(new ImageData(2, 1), {imageOrientation}).then((b) => b.width, (e) => e.name);
+      Promise.all(['none', 'from-image', 'exif'].map(take)).then(done);
+    JS
+    expect(got).to eq([2, 2, 'TypeError'])
+  end
 end

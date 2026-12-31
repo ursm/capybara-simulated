@@ -1998,7 +1998,7 @@ pub(crate) fn decode_image(bytes: &[u8]) -> Option<crate::image_decode::Bitmap> 
     if bytes.is_empty() {
         return None;
     }
-    match std::panic::catch_unwind(|| crate::image_decode::decode(bytes, None)) {
+    match std::panic::catch_unwind(|| crate::image_decode::decode(bytes)) {
         Ok(crate::image_decode::Decoded::Bitmap(b)) => Some(b),
         _ => None,
     }

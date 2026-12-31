@@ -66,21 +66,14 @@ pub(crate) enum Decoded {
     Broken,
 }
 
-// `bytes` decoded, shrunk to fit inside `fit` (width, height) where it is larger.
-pub(crate) fn decode(bytes: &[u8], fit: Option<(u32, u32)>) -> Decoded {
+pub(crate) fn decode(bytes: &[u8]) -> Decoded {
     let decoded = match image::guess_format(bytes) {
         Ok(ImageFormat::Avif) => crate::av1::avif(bytes).ok_or(Decoded::Broken),
         Ok(ImageFormat::Jpeg) => jpeg(bytes),
         Ok(_) => raster(bytes),
         Err(_) => svg(bytes),
     };
-    match decoded {
-        Ok(b) => Decoded::Bitmap(match fit {
-            Some((w, h)) => shrink_to_fit(b, w, h),
-            None => b,
-        }),
-        Err(d) => d,
-    }
+    decoded.map_or_else(|refused| refused, Decoded::Bitmap)
 }
 
 // A raster format the `image` crate reads, turned and colour-managed.
@@ -297,18 +290,38 @@ pub(crate) fn unpremultiplied(pixmap: &tiny_skia::Pixmap) -> Vec<u8> {
     rgba.collect()
 }
 
-// `b` scaled down (Lanczos3) to fit inside `max_w` × `max_h`, its aspect ratio kept.
-fn shrink_to_fit(b: Bitmap, max_w: u32, max_h: u32) -> Bitmap {
-    let shrink = (f64::from(b.width) / f64::from(max_w)).max(f64::from(b.height) / f64::from(max_h));
-    if max_w == 0 || max_h == 0 || b.rgba.is_empty() || shrink <= 1.0 {
-        return b;
-    }
-    let (w, h) = (((f64::from(b.width) / shrink).round() as u32).max(1), ((f64::from(b.height) / shrink).round() as u32).max(1));
-    let scale = |rgba: Vec<u8>| -> Vec<u8> {
-        let img = image::RgbaImage::from_raw(b.width, b.height, rgba).expect("a buffer its own size");
-        image::imageops::resize(&img, w, h, image::imageops::FilterType::Lanczos3).into_raw()
+// The `width` × `height` pixels `rgba` made `w` × `h`, no larger either way: each pixel the mean of those it is of, as a
+// browser's mipmaps make a picture drawn smaller than it is.
+pub(crate) fn shrunk(rgba: &[u8], [width, height]: [u32; 2], [w, h]: [u32; 2]) -> Vec<u8> {
+    let spans = |from: u32, to: u32| -> Vec<Vec<(usize, f32)>> {
+        let step = f64::from(from) / f64::from(to);
+        let span = |i: u32| {
+            let (a, b) = (f64::from(i) * step, f64::from(i + 1) * step);
+            (a.floor() as usize..(b.ceil() as usize).min(from as usize)).map(|p| (p, ((b.min(p as f64 + 1.0) - a.max(p as f64)) / step) as f32)).collect()
+        };
+        (0..to).map(span).collect()
     };
-    Bitmap { width: w, height: h, rgba: scale(b.rgba), rgba_p3: b.rgba_p3.map(scale), ..b }
+    let (across, down) = (spans(width, w), spans(height, h));
+    let mut rows: Vec<Vec<[f32; 4]>> = Vec::with_capacity(height as usize);
+    for row in rgba.chunks_exact(width as usize * 4) {
+        let mean = |span: &Vec<(usize, f32)>| {
+            span.iter().fold([0f32; 4], |sum, &(x, share)| {
+                let [r, g, b, a]: [f32; 4] = std::array::from_fn(|k| f32::from(row[x * 4 + k]));
+                let a = a * share;
+                [sum[0] + r * a, sum[1] + g * a, sum[2] + b * a, sum[3] + a]
+            })
+        };
+        rows.push(across.iter().map(mean).collect());
+    }
+    let mut out = Vec::with_capacity(w as usize * h as usize * 4);
+    for span in &down {
+        for x in 0..w as usize {
+            let [r, g, b, a] = span.iter().fold([0f32; 4], |sum, &(y, share)| std::array::from_fn(|k| sum[k] + rows[y][x][k] * share));
+            let own = |c: f32| if a > 0.0 { (c / a).round() as u8 } else { 0 };
+            out.extend([own(r), own(g), own(b), a.round() as u8]);
+        }
+    }
+    out
 }
 
 impl Bitmap {
@@ -319,38 +332,10 @@ impl Bitmap {
         }
         self
     }
-    // …no larger than `w` × `h` each way: each pixel the mean of those it is of, as a browser's mipmaps make a
-    // picture drawn smaller than it is.
+    // …no larger than `w` × `h` each way (`shrunk`).
     pub(crate) fn shrunk(&self, w: u32, h: u32) -> Bitmap {
         let (w, h) = (w.clamp(1, self.width), h.clamp(1, self.height));
-        let spans = |from: u32, to: u32| -> Vec<Vec<(usize, f32)>> {
-            let step = f64::from(from) / f64::from(to);
-            let span = |i: u32| {
-                let (a, b) = (f64::from(i) * step, f64::from(i + 1) * step);
-                (a.floor() as usize..(b.ceil() as usize).min(from as usize)).map(|p| (p, ((b.min(p as f64 + 1.0) - a.max(p as f64)) / step) as f32)).collect()
-            };
-            (0..to).map(span).collect()
-        };
-        let (across, down) = (spans(self.width, w), spans(self.height, h));
-        let mut rows: Vec<Vec<[f32; 4]>> = Vec::with_capacity(self.height as usize);
-        for row in self.rgba.chunks_exact(self.width as usize * 4) {
-            let mean = |span: &Vec<(usize, f32)>| {
-                span.iter().fold([0f32; 4], |sum, &(x, share)| {
-                    let [r, g, b, a]: [f32; 4] = std::array::from_fn(|k| f32::from(row[x * 4 + k]));
-                    let a = a * share;
-                    [sum[0] + r * a, sum[1] + g * a, sum[2] + b * a, sum[3] + a]
-                })
-            };
-            rows.push(across.iter().map(mean).collect());
-        }
-        let mut rgba = Vec::with_capacity(w as usize * h as usize * 4);
-        for span in &down {
-            for x in 0..w as usize {
-                let [r, g, b, a] = span.iter().fold([0f32; 4], |sum, &(y, share)| std::array::from_fn(|k| sum[k] + rows[y][x][k] * share));
-                let own = |c: f32| if a > 0.0 { (c / a).round() as u8 } else { 0 };
-                rgba.extend([own(r), own(g), own(b), a.round() as u8]);
-            }
-        }
+        let rgba = shrunk(&self.rgba, [self.width, self.height], [w, h]);
         Bitmap { width: w, height: h, natural: self.natural, rgba, rgba_p3: None, display_p3: self.display_p3, vector: None }
     }
     // Its natural size as four numbers — width, height, view box width and height — NaN for one it has not.
@@ -361,17 +346,16 @@ impl Bitmap {
     }
 }
 
-// Capybara::Simulated::Native.decode_image(bytes, max_w, max_h) -> `{'width', 'height', 'natural', 'colorSpace',
+// Capybara::Simulated::Native.decode_image(bytes) -> `{'width', 'height', 'natural', 'colorSpace',
 // 'bytes'[, 'bytesP3']}` (`bytes` packed RGBA as a String), `{'width', 'height', 'natural', 'svg'}` for an SVG image, its
-// document in place of its pixels, `{…, 'noPixels' => true}` for one with none, or nil for no image. `max_w` / `max_h` 0 for no
-// limit. The decode runs without the GVL — an image is decoded on the thread that fetched it, beside the others in flight — and
-// a decoder that panics on a corrupt file has decoded no image.
-pub(crate) fn decode_for_ruby(ruby: &magnus::Ruby, bytes: magnus::RString, max_w: u32, max_h: u32) -> Result<magnus::Value, magnus::Error> {
+// document in place of its pixels, `{…, 'noPixels' => true}` for one with none, or nil for no image. The decode
+// runs without the GVL — an image is decoded on the thread that fetched it, beside the others in flight — and a decoder that
+// panics on a corrupt file has decoded no image.
+pub(crate) fn decode_for_ruby(ruby: &magnus::Ruby, bytes: magnus::RString) -> Result<magnus::Value, magnus::Error> {
     use magnus::IntoValue;
     // SAFETY: the bytes are copied out before the GVL is released, and nothing else reads the string meanwhile.
     let bytes = unsafe { bytes.as_slice() }.to_vec();
-    let fit = (max_w > 0 && max_h > 0).then_some((max_w, max_h));
-    let decoded = crate::gvl::without_gvl(|| std::panic::catch_unwind(|| decode(&bytes, fit)).unwrap_or(Decoded::Broken))?;
+    let decoded = crate::gvl::without_gvl(|| std::panic::catch_unwind(|| decode(&bytes)).unwrap_or(Decoded::Broken))?;
     let Decoded::Bitmap(b) = decoded else { return Ok(ruby.qnil().into_value_with(ruby)) };
     let hash = ruby.hash_new();
     hash.aset("width", b.width)?;
@@ -396,7 +380,7 @@ mod tests {
 
     #[test]
     fn sizes_an_svg_as_chrome_does() {
-        let size = |svg: &str| match decode(svg.as_bytes(), None) {
+        let size = |svg: &str| match decode(svg.as_bytes()) {
             Decoded::Bitmap(b) => Some((b.width, b.height)),
             _ => None,
         };
@@ -411,10 +395,10 @@ mod tests {
         assert_eq!(size(&format!("<svg {ns} width='1e2' height='+40'/>")), Some((100, 40)));
         assert_eq!(size(&format!("<svg {ns} width='10.5' height='20.4'/>")), Some((11, 20)));
         assert_eq!(size(&format!("<svg {ns} width='-5' height='10'/>")), Some((0, 10)));
-        assert!(matches!(decode(b"not an image", None), Decoded::Broken));
+        assert!(matches!(decode(b"not an image"), Decoded::Broken));
         // (…a PNG whose data is corrupt past its header: its size, no pixels)
         let bad = std::fs::read("../../spec/wpt/images/undecodable.png").unwrap();
-        assert!(matches!(decode(&bad, None), Decoded::Bitmap(b) if (b.width, b.height) == (100, 50) && b.rgba.is_empty()));
+        assert!(matches!(decode(&bad), Decoded::Bitmap(b) if (b.width, b.height) == (100, 50) && b.rgba.is_empty()));
     }
 
     #[test]
@@ -425,9 +409,9 @@ mod tests {
         png[16..24].copy_from_slice(&[0, 0, 0xEA, 0x60, 0, 0, 0xEA, 0x60]);
         let crc = crc32(&png[12..29]);
         png[29..33].copy_from_slice(&crc.to_be_bytes());
-        assert!(matches!(decode(&png, None), Decoded::Bitmap(b) if (b.width, b.height) == (60000, 60000) && b.rgba.is_empty()));
+        assert!(matches!(decode(&png), Decoded::Bitmap(b) if (b.width, b.height) == (60000, 60000) && b.rgba.is_empty()));
         let huge = r#"<svg xmlns="http://www.w3.org/2000/svg" width="500000000" height="1000"/>"#;
-        assert!(matches!(decode(huge.as_bytes(), None), Decoded::Bitmap(b) if b.rgba.is_empty()));
+        assert!(matches!(decode(huge.as_bytes()), Decoded::Bitmap(b) if b.rgba.is_empty()));
     }
     fn crc32(bytes: &[u8]) -> u32 {
         !bytes.iter().fold(!0u32, |crc, &b| (0..8).fold(crc ^ u32::from(b), |c, _| if c & 1 == 1 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 }))
@@ -437,16 +421,16 @@ mod tests {
     fn decodes_an_adobe_ycck_jpeg_through_its_profile() {
         // (…WPT's Generic CMYK cyan: C 100%)
         let bytes = std::fs::read("../../spec/wpt/html/canvas/element/manual/wide-gamut-canvas/resources/Generic-CMYK-FF000000.jpg").unwrap();
-        let Decoded::Bitmap(b) = decode(&bytes, None) else { panic!("a bitmap") };
+        let Decoded::Bitmap(b) = decode(&bytes) else { panic!("a bitmap") };
         let [r, g, bl] = [b.rgba[0], b.rgba[1], b.rgba[2]];
         assert!(r < 64 && g > 128 && bl > 192 && b.rgba_p3.is_some(), "{:?}", &b.rgba[..4]);
     }
 
     #[test]
-    fn decodes_a_png_and_shrinks_it_to_fit() {
+    fn decodes_a_png() {
         let mut png = Vec::new();
         image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 255])).write_to(&mut Cursor::new(&mut png), ImageFormat::Png).expect("a PNG");
-        let Decoded::Bitmap(b) = decode(&png, Some((2, 8))) else { panic!("a bitmap") };
-        assert_eq!((b.width, b.height, &b.rgba[..4]), (2, 2, &[255, 0, 0, 255][..]));
+        let Decoded::Bitmap(b) = decode(&png) else { panic!("a bitmap") };
+        assert_eq!((b.width, b.height, &b.rgba[..4]), (4, 4, &[255, 0, 0, 255][..]));
     }
 }

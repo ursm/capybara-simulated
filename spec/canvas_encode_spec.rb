@@ -150,6 +150,6 @@ RSpec.describe 'canvas encoding' do
     at = png.index('iCCP')
     profile = Zlib::Inflate.inflate(png.byteslice(at + 4, png.unpack1('N', offset: at - 4)).split("\0".b, 2).last.byteslice(1..))
     expect([profile.bytesize % 4, profile.unpack1('N'), profile.byteslice(68, 12).unpack('N3')]).to eq([0, profile.bytesize, [0xF6D6, 0x10000, 0xD32D]])
-    expect(Capybara::Simulated::Native.decode_image(png, 0, 0)['colorSpace']).to eq('display-p3')
+    expect(Capybara::Simulated::Native.decode_image(png)['colorSpace']).to eq('display-p3')
   end
 end

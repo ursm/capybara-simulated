@@ -348,7 +348,7 @@ fn contained<R>(draw: impl FnOnce() -> Option<R>) -> Option<R> {
 
 // The image a URL holds itself.
 fn holding(href: &str) -> Option<Held> {
-    let Decoded::Bitmap(bitmap) = decode(&crate::data_url::process(href.trim())?.1, None) else { return None };
+    let Decoded::Bitmap(bitmap) = decode(&crate::data_url::process(href.trim())?.1) else { return None };
     Some(Held { bitmap: bitmap.viewed(href).into(), tainted: false })
 }
 impl Held {

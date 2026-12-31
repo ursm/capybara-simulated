@@ -14,7 +14,7 @@ class Raster
   end
 
   def initialize(bytes)
-    decoded = Capybara::Simulated::Native.decode_image(bytes.b, 0, 0)
+    decoded = Capybara::Simulated::Native.decode_image(bytes.b)
     raise ArgumentError, 'not an image the decoder reads' unless decoded && decoded['bytes']
 
     @width, @height, @rgba = decoded['width'], decoded['height'], decoded['bytes']
