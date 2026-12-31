@@ -11056,55 +11056,6 @@ html/browsers/origin/cross-origin-objects/cross-origin-objects.html:
 - A and B jointly observe the same identity for cross-origin Window and Location (cross-site)
 - A and B jointly observe the same identity for cross-origin Window and Location (same-origin
   + document.domain)
-- LegacyLenientThis behavior (cross-origin)
-- LegacyLenientThis behavior (cross-site)
-- LegacyLenientThis behavior (same-origin + document.domain)
-- Only certain properties are accessible cross-origin (cross-origin)
-- Only certain properties are accessible cross-origin (cross-site)
-- Only certain properties are accessible cross-origin (same-origin + document.domain)
-- Only certain properties are usable as cross-origin this objects (cross-origin)
-- Only certain properties are usable as cross-origin this objects (cross-site)
-- Only certain properties are usable as cross-origin this objects (same-origin + document.domain)
-- "[[DefineOwnProperty]] Should throw for cross-origin objects (cross-origin)"
-- "[[DefineOwnProperty]] Should throw for cross-origin objects (cross-site)"
-- "[[DefineOwnProperty]] Should throw for cross-origin objects (same-origin + document.domain)"
-- "[[Delete]] Should throw on cross-origin objects (cross-origin)"
-- "[[Delete]] Should throw on cross-origin objects (cross-site)"
-- "[[Delete]] Should throw on cross-origin objects (same-origin + document.domain)"
-- "[[GetOwnProperty]] - Subframe named 'then' should shadow the default 'then' value
-  (cross-origin)"
-- "[[GetOwnProperty]] - Subframe named 'then' should shadow the default 'then' value
-  (cross-site)"
-- "[[GetOwnProperty]] - Subframe named 'then' should shadow the default 'then' value
-  (same-origin + document.domain)"
-- "[[GetOwnProperty]] - Subframes should be visible cross-origin only if their names
-  don't match the names of cross-origin-exposed IDL properties (cross-origin)"
-- "[[GetOwnProperty]] - Subframes should be visible cross-origin only if their names
-  don't match the names of cross-origin-exposed IDL properties (cross-site)"
-- "[[GetOwnProperty]] - Subframes should be visible cross-origin only if their names
-  don't match the names of cross-origin-exposed IDL properties (same-origin + document.domain)"
-- "[[OwnPropertyKeys]] should not reorder where 'then' appears if it's a named subframe,
-  nor add another copy of 'then' (cross-origin)"
-- "[[OwnPropertyKeys]] should not reorder where 'then' appears if it's a named subframe,
-  nor add another copy of 'then' (cross-site)"
-- "[[OwnPropertyKeys]] should not reorder where 'then' appears if it's a named subframe,
-  nor add another copy of 'then' (same-origin + document.domain)"
-- "{}.toString.call() does the right thing on cross-origin objects (cross-origin)"
-- "{}.toString.call() does the right thing on cross-origin objects (cross-site)"
-- "{}.toString.call() does the right thing on cross-origin objects (same-origin +
-  document.domain)"
-html/browsers/origin/cross-origin-objects/window-location-and-location-href-cross-realm-set.html:
-- Cross-origin location.href getter throws SecurityError in lexical realm
-- Cross-origin location.href setter throws TypeError in lexical realm on invalid |this|
-  value
-- Cross-origin window.location setter throws TypeError in lexical realm on invalid
-  |this| value
-- Cross-origin window.location setter throws TypeError in lexical realm on non-coercible
-  URL argument
-- Same-origin window.location getter throws TypeError in holder's realm on invalid
-  |this| value
-- Same-origin window.location setter throws TypeError in holder's realm on invalid
-  |this| value
 html/browsers/sandboxing/sandbox-disallow-forms.html:
 - A form adopted during formdata into a live sandboxed document without allow-forms
   cannot submit
@@ -11130,10 +11081,6 @@ html/browsers/the-window-object/accessing-other-browsing-contexts/indexed-browsi
 - Accessing child browsing contexts 3
 html/browsers/the-window-object/accessing-other-browsing-contexts/indexed-browsing-contexts-03.html:
 - Indexed child browsing contexts
-html/browsers/the-window-object/length-attribute.window.js:
-- Window object's length IDL attribute (and named access)
-html/browsers/the-window-object/named-access-on-the-window-object/cross-origin-named-access.sub.html:
-- Accessing a cross-origin child global by name returns undefined
 html/browsers/the-window-object/open-close/script-closable-webdriver.html:
 - A window created by WebDriver is not script-closable once its session history size
   is greater than 1
@@ -11191,8 +11138,6 @@ html/browsers/windows/embedded-opener.html:
 html/browsers/windows/nested-browsing-contexts/window-top.html:
 - One nested iframe
 - Two nested iframes
-html/browsers/windows/opener-string.window.js:
-- Setting popup.opener to a string
 html/canvas/element/canvas-context/getContext-options-reentrancy.window.js:
 - getContext("2d") whose options getter calls getContext("webgl")
 - getContext("2d") whose options getter calls getContext("webgl2")
@@ -13865,32 +13810,6 @@ resource-timing/iframe-failed-commit.html:
 - Same-origin empty iframe with a 205 status gets reported
 - Same-origin iframe that doesn't comply with CSP attribute gets reported
 - Test iframe from non-existent host gets reported
-resource-timing/interim-response-times.h2.html:
-- Fetch from cross-origin with early hints, with 100 response
-- Fetch from cross-origin with early hints, without 100 response
-- Fetch from cross-origin without early hints, with 100 response
-- Fetch from cross-origin without early hints, without 100 response
-- Fetch from cross-origin-with-TAO with early hints, with 100 response
-- Fetch from cross-origin-with-TAO with early hints, without 100 response
-- Fetch from cross-origin-with-TAO without early hints, with 100 response
-- Fetch from cross-origin-with-TAO without early hints, without 100 response
-- Fetch from same-origin with early hints, with 100 response
-- Fetch from same-origin with early hints, without 100 response
-- Fetch from same-origin without early hints, with 100 response
-- Fetch from same-origin without early hints, without 100 response
-resource-timing/interim-response-times.html:
-- Fetch from cross-origin with early hints, with 100 response
-- Fetch from cross-origin with early hints, without 100 response
-- Fetch from cross-origin without early hints, with 100 response
-- Fetch from cross-origin without early hints, without 100 response
-- Fetch from cross-origin-with-TAO with early hints, with 100 response
-- Fetch from cross-origin-with-TAO with early hints, without 100 response
-- Fetch from cross-origin-with-TAO without early hints, with 100 response
-- Fetch from cross-origin-with-TAO without early hints, without 100 response
-- Fetch from same-origin with early hints, with 100 response
-- Fetch from same-origin with early hints, without 100 response
-- Fetch from same-origin without early hints, with 100 response
-- Fetch from same-origin without early hints, without 100 response
 resource-timing/nested-nav-fallback-timing.html:
 - Cross-origin TAO-fail IFrame entries should report window load time
 - Cross-origin TAO-fail object entries should report window load time
@@ -16131,44 +16050,11 @@ svg/idlharness.window.js:
   @@unscopables property'
 - 'TimeEvent interface: operation initTimeEvent(DOMString, optional Window?, optional
   long)'
-svg/types/scripted/SVGGeometryElement.getPointAtLength-05.svg:
-- 'SVGGeometryElement.getPointAtLength: ''display'' and empty path, circle with display:
-  default and an empty path'
-- 'SVGGeometryElement.getPointAtLength: ''display'' and empty path, circle with display:
-  none and an empty path'
-- 'SVGGeometryElement.getPointAtLength: ''display'' and empty path, ellipse with display:
-  default and an empty path'
-- 'SVGGeometryElement.getPointAtLength: ''display'' and empty path, ellipse with display:
-  none and an empty path'
-- 'SVGGeometryElement.getPointAtLength: ''display'' and empty path, rect with display:
-  default and an empty path'
-- 'SVGGeometryElement.getPointAtLength: ''display'' and empty path, rect with display:
-  none and an empty path'
 svg/types/scripted/SVGGeometryElement.getTotalLength-01.svg:
 - SVGGeometryElement.prototype.getTotalLength(), getTotalLength - path modified with
   setPathData
-svg/types/scripted/SVGGeometryElement.isPointInStroke-01.svg:
-- SVGGeometryElement.prototype.isPointInStroke, 'pathLength'.
-- SVGGeometryElement.prototype.isPointInStroke, 'stroke-dasharray'.
-- SVGGeometryElement.prototype.isPointInStroke, 'stroke-dashoffset'.
-- SVGGeometryElement.prototype.isPointInStroke, 'stroke-miterlimit'.
-- SVGGeometryElement.prototype.isPointInStroke, 'vector-effect'.
-svg/types/scripted/SVGGeometryElement.isPointInStroke-02.svg:
-- isPointInStroke w/dashes works properly at large scale factors
-svg/types/scripted/SVGGeometryElement.isPointInStroke-closed-subpath-join.html:
-- 'closed_miter: (33,33) is in the mitered corner'
 svg/types/scripted/SVGGraphicsElement-clone.svg:
 - check clone does not copy the animated value
-svg/types/scripted/SVGGraphicsElement.getBBox-03.html:
-- circle
-- ellipse3
-- ellipse4
-- foreign1
-- foreign2
-- image3
-- image4
-- rect1
-- rect2
 svg/types/scripted/SVGGraphicsElement.getBBox-05.html:
 - foreignObject with fill, stroke, markers and clipping
 - image with fill, stroke, markers and clipping
@@ -16180,46 +16066,6 @@ svg/types/scripted/SVGGraphicsElement.getBBox-05.html:
 svg/types/scripted/SVGGraphicsElement.getBBox-06.html:
 - 'display:none <g>: the rect child reports the geometry it would have if rendered'
 - 'symbol: the non-rendered container reports zero'
-svg/types/scripted/SVGGraphicsElement.getBBox-07.html:
-- circle with no r attribute (default 0)
-- circle with zero radius
-- ellipse with both rx and ry negative
-- ellipse with zero rx (not rendered)
-- ellipse with zero rx and ry
-- ellipse with zero ry (not rendered)
-- path with multiple MoveTo commands (last moveto position)
-- rect with both width and height negative
-- rect with no width/height attributes (default auto resolves to 0)
-- rect with zero height
-- rect with zero width
-- rect with zero width and height
-- use element referencing zero-dimension rect returns zero bbox
-svg/types/scripted/SVGGraphicsElement.getBBox-08.html:
-- foreignObject with no width/height attributes
-- foreignObject with zero height
-- foreignObject with zero width
-- foreignObject with zero width and height
-- image with no width/height attributes
-- image with zero height
-- image with zero width
-- image with zero width and height
-- rect with negative width and scale(2) (not rendered)
-- zero-dim rect inside rotated group (not rendered)
-- zero-radius circle with translate (not rendered)
-- zero-width rect with scale(3) (not rendered)
-svg/types/scripted/SVGGraphicsElement.getBBox-09.html:
-- 'stroked ellipse with zero rx: not rendered, stroke bbox is all zeros'
-- 'stroked path MoveTo only with round linecap: stroke bbox same as fill bbox'
-- 'stroked zero-dim rect: not rendered, fill bbox is all zeros'
-- 'stroked zero-dim rect: not rendered, stroke bbox is all zeros'
-- 'stroked zero-height rect: not rendered, fill bbox is all zeros'
-- 'stroked zero-height rect: not rendered, stroke bbox is all zeros'
-- 'stroked zero-radius circle: not rendered, fill bbox is all zeros'
-- 'stroked zero-radius circle: not rendered, stroke bbox is all zeros'
-- 'stroked zero-width rect: not rendered, fill bbox is all zeros'
-- 'stroked zero-width rect: not rendered, stroke bbox is all zeros'
-svg/types/scripted/SVGGraphicsElement.getBBox-10.html:
-- text with zoom
 svg/types/scripted/SVGLength-invalid-value-initial-value.html:
 - 'circle r: newValueSpecifiedUnits(PX, -20) reads back like markup'
 - 'circle r: newValueSpecifiedUnits(PX, -20) reads back like markup through animVal'
@@ -16588,9 +16434,6 @@ web-animations/timing-model/animations/setting-the-current-time-of-an-animation.
 - Validate different value types that can be used to set current time
 web-animations/timing-model/animations/setting-the-start-time-of-an-animation.html:
 - Validate different value types that can be used to set start time
-web-animations/timing-model/timelines/sibling-iframe-timeline.html:
-- "[harness] TIMEOUT"
-- animation tied to another frame's timeline runs properly
 web-animations/timing-model/timelines/timelines.html:
 - Timeline time increases once per animation frame
 webmessaging/postMessage_CryptoKey_insecure.sub.html:
