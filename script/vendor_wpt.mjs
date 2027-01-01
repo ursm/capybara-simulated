@@ -700,8 +700,10 @@ const SUPPORT_FILES = [
 
 // Files the WPT server serves under a name of its own (tools/serve aliases): vendored at the served path from the
 // path in the tree. `/resources/WebIDLParser.js` is webidl2, which idlharness tests include by the served name.
+// `/media/movie_300.webm`, of five megabytes, is the five-second one: what asks for it asks its origin, not its length.
 const ALIASED_FILES = {
-  'resources/WebIDLParser.js': 'resources/webidl2/lib/webidl2.js'
+  'resources/WebIDLParser.js': 'resources/webidl2/lib/webidl2.js',
+  'media/movie_300.webm':      'media/movie_5.webm'
 };
 
 // Runs git on the clone, with none of the user's configuration: the fetch is anonymous, and says nothing of who makes it.
