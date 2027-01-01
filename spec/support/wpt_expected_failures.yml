@@ -12,8 +12,9 @@
 # Shrinking THIS file is the roadmap.
 #
 # A comment above an entry says why its failure is no backlog to chase for now: the driver follows the spec's CURRENT text
-# where the test asserts otherwise and the text is not withdrawn — so no earned out-of-scope (CLAUDE.md rule 1, case 3,
-# needs a withdrawn text) — quoting both, or a justified gap. Written by hand; a regen keeps it, and this header.
+# where the test asserts otherwise, quoting both — it is earned out-of-scope (CLAUDE.md rule 1, cases 3 and 5) once the
+# text is found withdrawn or both engines are measured to differ — or a justified gap. Written by hand; a regen keeps it,
+# and this header.
 #
 # Regenerate after a driver fix:  bundle exec ruby script/regen_wpt_expected_failures.rb
 #
