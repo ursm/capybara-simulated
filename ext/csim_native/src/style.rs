@@ -5011,7 +5011,7 @@ pub(crate) fn pseudo_named(name: &str) -> PseudoElement {
         "search-text" => PseudoElement::SearchText,
         "spelling-error" => PseudoElement::SpellingError,
         "grammar-error" => PseudoElement::GrammarError,
-        "cue" => PseudoElement::Cue,
+        "cue" => PseudoElement::Cue(None),
         _ => crate::highlights::pseudo_named(name).or_else(|| crate::view_transitions::pseudo_named(name)).unwrap_or_else(|| PseudoElement::UnknownWebkit(Atom::from(name))),
     }
 }

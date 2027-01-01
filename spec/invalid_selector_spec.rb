@@ -121,4 +121,33 @@ RSpec.describe 'an invalid selector' do
       "SyntaxError | Failed to execute 'closest' on 'Element': 'div[' is not a valid selector."
     ])
   end
+
+  # A pseudo-element matches no element, whatever follows an element-backed one (Chrome, Firefox) and whatever `::cue()` is of,
+  # WebVTT §8.2.1 (Chrome; Firefox has `::cue` alone).
+  it 'takes the selectors of pseudo-elements that may follow `::details-content`, and of a cue' do
+    session = session_at_page
+    selectors = {
+      'p::details-content::before'       => 'p::details-content::before',
+      'p::details-content:hover'         => 'p::details-content:hover',
+      '::slotted(p)::details-content'    => '::slotted(p)::details-content',
+      'video::cue'                       => 'video::cue',
+      'video::cue(b,i.x)'                => 'video::cue(b, i.x)',
+      '::cue(:past)'                     => '::cue(:past)',
+      'p::before::details-content'       => nil,
+      '::cue(b i)'                       => nil,
+      '::cue()'                          => nil,
+      '::cue(::before)'                  => nil,
+      '::cue(b)::before'                 => nil
+    }
+    got = session.evaluate_script(<<~JS)
+      #{selectors.keys.to_json}.map((selector) => {
+        const sheet = new CSSStyleSheet();
+        let found = 'an error';
+        try { found = document.querySelector(selector); } catch {}
+        sheet.replaceSync(`${selector} { color: red }`);
+        return [found, sheet.cssRules[0]?.selectorText ?? null, CSS.supports(`selector(${selector})`)];
+      })
+    JS
+    expect(selectors.keys.zip(got).to_h).to eq(selectors.transform_values {|text| [text ? nil : 'an error', text, !text.nil?] })
+  end
 end

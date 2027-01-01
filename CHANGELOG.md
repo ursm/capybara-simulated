@@ -219,6 +219,10 @@
 - `attr(var(--name))`: an `attr()` takes its name and type from another function, or in braces, as in Firefox.
 - `getComputedStyle(element).textDecoration` resolves a colour made of `currentcolor`, as `textDecorationColor` does.
 - An attribute that only the fallback of an `attr()` or a `var()` names has its own `var()` and `attr()` replaced there.
+- A cycle of attributes that `attr()`s and `var()`s name one another by is invalid as a whole, whatever order they name them in, and so is
+  a `font-size` or `line-height` that an attribute takes back to itself through a registered property in `em` or `lh`.
+- `::details-content::before` and the like, and `::cue(b)`, are selectors: `querySelector()` threw at the one, and a rule of the other
+  was dropped.
 
 ### Canvas
 

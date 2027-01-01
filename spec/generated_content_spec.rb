@@ -234,7 +234,7 @@ RSpec.describe 'generated content', engine_global: true do
       %q(a="attr(b type(*),3px)" b="attr(a type(*),4px)" style="--a:a")     => 'attr(var(--a) type(*),7px)',
       %q(a="attr(var(--a) type(*),5px)" style="--a:a")                       => 'attr(a type(*),7px)',
       %q(a="var(--y)" style="--a:a;--y:attr(var(--a) type(*),4px)")          => 'var(--y,7px)',
-      %q(a="attr(b type(*),2px)" b="var(--y,7px)" style="--a:a;--y:attr(var(--a) type(*),4px)") => 'attr(b type(*),6px)'
+      %q(a="attr(b type(*),2px)" b="var(--y,6px)" style="--a:a;--y:attr(var(--a) type(*),4px)") => 'attr(b type(*),7px)'
     }.each do |attributes, value|
       _, _, s = measure("<div id=t #{attributes}></div>", "#t { width: #{value} }")
       expect([attributes, s.evaluate_script('getComputedStyle(t).width')]).to eq([attributes, '7px'])
@@ -243,6 +243,36 @@ RSpec.describe 'generated content', engine_global: true do
     _, _, s = measure('<div id=t a="attr(var(--b) type(*),2px)" b="attr(var(--a) type(*),3px)" c="attr(a type(*),4px)" style="--a:a;--b:b;--c:c"></div>',
                       '#t { margin: attr(var(--a) type(*),10px) attr(var(--b) type(*),20px) attr(var(--c) type(*),30px) }')
     expect(s.evaluate_script('getComputedStyle(t).margin')).to eq('10px 20px 4px')
+  end
+
+  # …whatever order they name one another in, and however the first of them is come to: Firefox, and Chrome but where the name
+  # is substituted.
+  it 'takes the fallback outside two cycles that share an attribute' do
+    [
+      %q(a="attr(b type(*),1px)" b="attr(c type(*),attr(a type(*),2px))" c="attr(b type(*),3px)"),
+      %q(a="attr(b type(*),1px)" b="attr(a type(*),attr(c type(*),2px))" c="attr(b type(*),3px)")
+    ].each do |attributes|
+      ['attr(a type(*),7px)', 'attr(z type(*),attr(a type(*),7px))', 'var(--none,attr(a type(*),7px))', 'attr(var(--a) type(*),7px)'].each do |value|
+        _, _, s = measure("<div id=t #{attributes} style='--a:a'></div>", "#t { width: #{value} }")
+        expect([attributes, value, s.evaluate_script('getComputedStyle(t).width')]).to eq([attributes, value, '7px'])
+      end
+    end
+  end
+
+  # css-properties-values-api-1 §2.7.1: a registered property in `em` has "an edge between the property and the font-size of the
+  # current element", "and font-size will behave as if the value unset was specified" (Firefox; Chrome takes a fallback there).
+  it 'has no font-size or line-height of an attribute that comes to a registered length in its own em or lh' do
+    ['attr(c type(*),30px)', 'attr(z type(*),attr(c type(*)))', 'attr(z type(*),attr(c type(*),30px))', 'attr(var(--c) type(*),30px)'].each do |value|
+      {'font-size' => '2em', 'line-height' => '2lh'}.each do |property, length|
+        _, _, s = measure('<div id=t c="var(--reg)"></div>', <<~CSS)
+          @property --reg { syntax: "<length>"; inherits: true; initial-value: 0px }
+          body { line-height: 20px }
+          #t { --c: c; --reg: #{length}; #{property}: #{value} }
+        CSS
+        expected = property == 'font-size' ? '16px' : '20px'
+        expect([property, value, s.evaluate_script("getComputedStyle(t).getPropertyValue('#{property}')")]).to eq([property, value, expected])
+      end
+    end
   end
 
   # Chrome and Firefox alike.

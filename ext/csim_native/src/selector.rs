@@ -128,8 +128,12 @@ impl ToCss for PseudoEl {
 }
 impl PseudoElement for PseudoEl {
     type Impl = CsimImpl;
+    // (…an element-backed one takes what an element does after it, `::details-content::before`)
+    fn parses_as_element_backed(&self) -> bool {
+        matches!(self.0.as_str(), "details-content" | "picker(select)")
+    }
     fn accepts_state_pseudo_classes(&self) -> bool {
-        self.0.starts_with("-webkit-") || self.0 == "picker(select)" || self.is_in_pseudo_element_tree()
+        self.0.starts_with("-webkit-") || self.parses_as_element_backed() || self.is_in_pseudo_element_tree()
     }
     // …`:only-child` alone after one of a view transition's named ones (CSS View Transitions 1 §3.1).
     fn is_in_pseudo_element_tree(&self) -> bool {
@@ -137,7 +141,7 @@ impl PseudoElement for PseudoEl {
     }
     // A tree-abiding pseudo-element may follow `::slotted()` (CSS Scoping): `::slotted(p)::before`.
     fn valid_after_slotted(&self) -> bool {
-        matches!(self.0.as_str(), "before" | "after" | "marker" | "placeholder" | "file-selector-button" | "checkmark" | "picker-icon" | "picker(select)")
+        matches!(self.0.as_str(), "before" | "after" | "marker" | "placeholder" | "file-selector-button" | "details-content" | "checkmark" | "picker-icon" | "picker(select)")
     }
 }
 
@@ -309,6 +313,13 @@ impl<'i> Parser<'i> for CsimParser<'_> {
             "picker" => {
                 arguments.expect_ident_matching("select")?;
                 return Ok(PseudoEl(format!("{lower}(select)")));
+            }
+            // (…what in a cue the compound selectors match, WebVTT §8.2.1: Chrome)
+            "cue" => {
+                let selectors = SelectorList::parse(self, arguments, ParseRelative::No)?;
+                if selectors.slice().iter().any(|s| s.iter_raw_match_order().any(|c| c.is_combinator())) {
+                    return Err(arguments.new_custom_error(SelectorParseErrorKind::UnsupportedPseudoClassOrElement(name)));
+                }
             }
             "view-transition-group" | "view-transition-image-pair" | "view-transition-old" | "view-transition-new" => {
                 // `<pt-name-and-class-selector>`: `*` or a name, then `.class`es — or the classes alone — each a
