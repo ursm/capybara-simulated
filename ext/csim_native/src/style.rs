@@ -6252,7 +6252,10 @@ impl<'a> TElement for StyleNode<'a> {
             let written = node.written_style.as_ref().and_then(|w| w.declared_by(css, &engine.url, engine.quirks == QuirksMode::Quirks));
             let block = match written {
                 Some(block) => block.clone(),
-                None => parse_style_attribute(css, &engine.url, None, engine.quirks, CssRuleType::Style),
+                None => {
+                    let moved = engine.doc.and_then(|doc| self.arena().style_base(doc, css)).map(crate::cssom_decl::url_data);
+                    parse_style_attribute(css, moved.as_ref().unwrap_or(&engine.url), None, engine.quirks, CssRuleType::Style)
+                }
             };
             Some(Arc::new(engine.lock.wrap(block)))
         });

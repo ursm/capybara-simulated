@@ -87,6 +87,9 @@ struct DocumentTexts {
     // …and what its Content Security Policy said of the `<base>` it was last computed of, by that element and the URL it
     // names (`base_blocked`).
     base_verdict: Option<(NodeId, String, bool)>,
+    // …and the base URL each text of a `style` attribute that has a `var()` was resolved at as the document's URL moved: another
+    // element given that text has its URLs of that one too (Chrome and Firefox).
+    style_bases: rustc_hash::FxHashMap<String, String>,
 }
 const TEXTS: usize = 7;
 pub(crate) const TEXT_URL: usize = 0;
@@ -494,6 +497,13 @@ impl RealmArena {
         let Some(doc) = self.realm_document(self.cur()) else { return };
         let base = self.document_base_url(doc);
         self.base_moves_from(doc, &base);
+        if let Some(texts) = self.document_states.1.get_mut(&doc) {
+            texts.style_bases.clear();
+        }
+    }
+    // The base URL the `style` attribute `css` of an element of `doc` is parsed at, where that is not the one the document has.
+    pub(crate) fn style_base(&self, doc: NodeId, css: &str) -> Option<&str> {
+        self.document_states.1.get(&doc)?.style_bases.get(css).map(String::as_str)
     }
     // …of the realm's document `doc`, from `base` — all but those in the tree of another document, or in a template's
     // contents, whose document is another.
@@ -509,8 +519,14 @@ impl RealmArena {
             if root != doc && (self.is_document(root) || contents.contains(&root)) {
                 continue;
             }
+            let css = self.get(id).and_then(NodeData::style_declarations).unwrap_or_default();
+            let base = self.style_base(doc, css).unwrap_or(base).to_owned();
+            if css.to_ascii_lowercase().contains("var(") {
+                let css = css.to_owned();
+                self.document_states.1.entry(doc).or_default().style_bases.insert(css, base.clone());
+            }
             let Some(node) = self.get_mut_quietly(id) else { continue };
-            let key = crate::cssom_decl::Key::new(node.style_declarations().unwrap_or_default(), crate::cssom_decl::Kind::Style, quirks, base);
+            let key = crate::cssom_decl::Key::new(node.style_declarations().unwrap_or_default(), crate::cssom_decl::Kind::Style, quirks, &base);
             let block = crate::cssom_decl::WrittenStyle::kept(node.written_style.take(), &key);
             node.written_style = Some(Box::new(block));
         }

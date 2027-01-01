@@ -183,6 +183,7 @@
 - A shadow root keeps its `adoptedStyleSheets` as its host is moved into a `<template>`'s contents and out of them.
 - A `<base>` inserted, moved or changed, and a `history.pushState()`, no longer change what the `url()`s of the styles there already are
   of, and what is parsed after goes by the new base.
+- A `style` attribute set to the text it has is not held to a `Content-Security-Policy` the page has taken since.
 - `overflow-clip-margin` on an `<svg>` is heeded.
 - An animation run in reverse holds a `steps()` keyframe on the side of the jump a browser does.
 

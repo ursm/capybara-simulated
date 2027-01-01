@@ -340,6 +340,27 @@ RSpec.describe 'Content Security Policy' do
       expect(log).to eq([false, 'width: 5px', '', 'height: 6px;', '7px', '7px', '7px', false, false, false] + ['violation:inline:style-src-attr:enforce'] * 3)
     end
 
+    # (…CSSOM has no step to skip it; both engines' answer)
+    it 'judges no style attribute set to the text it has, but one refused before' do
+      log = page_log(<<~HTML)
+        <p id="a" style="color: red"></p><p id="b"></p>
+        <script nonce="n0">
+          const meta = document.createElement('meta'), color = (el) => getComputedStyle(el).color;
+          meta.httpEquiv = 'Content-Security-Policy';
+          meta.content = "style-src 'none'";
+          document.head.append(meta);
+          a.setAttribute('style', 'color: red');
+          log.push(color(a));
+          for (let i = 0; i < 2; i++) b.setAttribute('style', 'color: red');
+          log.push(color(b));
+          a.setAttribute('style', 'color:red');
+          log.push(color(a));
+        </script>
+      HTML
+      expect(log.first(3)).to eq(['rgb(255, 0, 0)', 'rgb(0, 0, 0)', 'rgb(0, 0, 0)'])
+      expect(log.drop(3).uniq).to eq(['violation:inline:style-src-attr:enforce'])
+    end
+
     it "takes a style attribute's hash with unsafe-hashes alone" do
       hash  = "'sha256-#{Digest::SHA256.base64digest('width: 5px')}'"
       probe = %(<p id="a" style="width: 5px"></p><script>log.push(getComputedStyle(document.getElementById('a')).width === '5px')</script>)
