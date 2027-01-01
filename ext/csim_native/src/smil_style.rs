@@ -12,6 +12,7 @@ use style::shared_lock::Locked;
 use style::values::animated::{Animate, Procedure, ToAnimatedZero};
 use style::values::computed::Context;
 use style::values::distance::ComputeSquaredDistance;
+use style::values::generics::svg::GenericSVGPaintKind as SVGPaintKind;
 
 use crate::animations::Target;
 use crate::dom::{NodeId, RealmArena};
@@ -71,6 +72,18 @@ impl Domain for Longhands<'_, '_, '_> {
     }
     fn sum(&self, a: &Vec<AnimationValue>, b: &Vec<AnimationValue>) -> Option<Vec<AnimationValue>> {
         self.each(a, b, Procedure::Add)
+    }
+    fn over(&self, under: &Vec<AnimationValue>, own: &Vec<AnimationValue>) -> Option<Vec<AnimationValue>> {
+        // (…a colour over a paint that is none shows as it is: SVG Animations §2.17 "additive animations are possible if the
+        // subsequent animation uses a numeric value even if the base animation uses a keyword value")
+        match (&under[..], &own[..]) {
+            ([AnimationValue::Fill(a) | AnimationValue::Stroke(a)], [AnimationValue::Fill(b) | AnimationValue::Stroke(b)])
+                if !matches!(a.kind, SVGPaintKind::Color(_)) && matches!(b.kind, SVGPaintKind::Color(_)) =>
+            {
+                Some(own.clone())
+            }
+            _ => self.sum(under, own),
+        }
     }
     fn times(&self, value: &Vec<AnimationValue>, count: f64) -> Option<Vec<AnimationValue>> {
         let zero = value.iter().map(|v| v.to_animated_zero().ok()).collect::<Option<Vec<_>>>()?;

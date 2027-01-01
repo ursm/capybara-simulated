@@ -73,6 +73,23 @@ RSpec.describe 'what SVG animation elements show' do
     end
   end
 
+  # …a sum in the unit of what is added, so a percentage is of the viewport as it is now: what Chrome and Firefox have in the turn of a
+  # change, and Firefox after it, where Chrome adds to the base it first had.
+  it 'adds lengths in the unit of the one that is added' do
+    shape = '<svg id=s width=200 height=100><rect id=r %s height=9><animate attributeName=width %s dur=1s fill=freeze /></rect></svg>'
+    ask   = <<~JS
+      s.pauseAnimations();
+      s.setCurrentTime(2);
+      const wide = () => [r.width.animVal.valueAsString, Math.round(r.getBBox().width)], answers = [wide()];
+      s.setAttribute('width', 400);
+      answers.push(wide());
+      await wait(50);
+      return [...answers, wide()];
+    JS
+    expect(js(format(shape, 'width=20', 'by=50%'), ask)).to eq([['60%', 120], ['60%', 240], ['55%', 220]])
+    expect(js(format(shape, 'width=10%', 'by=10'), ask).first).to eq(['30', 30])
+  end
+
   describe 'the place of an animated property in the cascade' do
     # (SVG Animations has the "SMIL override" sheet over the author's rules, and an `!important` one over that.)
     it 'is over the rules and the style attribute, and under an important one and a CSS animation' do
@@ -108,6 +125,27 @@ RSpec.describe 'what SVG animation elements show' do
     it 'animates a property and a geometry attribute alike under any attributeType' do
       expect(shown('<animate attributeName=x attributeType=CSS to=90></animate>', "[r.x.animVal.value, style(r, 'x')]")).to eq([[10, '10px'], [30, '30px'], [50, '50px'], [70, '70px']])
       expect(shown('<animate attributeName=opacity attributeType=XML from=0 to=1></animate>', "style(r, 'opacity')")).to eq(%w[0 0.25 0.5 0.75])
+    end
+  end
+
+  # (…half way Firefox's, where Chrome goes from black: the text has a colour add to a keyword)
+  it 'adds a colour to a paint that is none' do
+    animation = '<animate attributeName=stroke by=red fill=freeze></animate>'
+    shape     = %(<path id=r d="M0 0H9" %s>#{animation.sub('>', ' dur=2s>')}</path>)
+    ['', 'stroke=none', %(stroke="url('#nothing')")].each do |attributes|
+      expect(js("<svg id=s>#{format(shape, attributes)}</svg>", "return at([1, 3], () => style(r, 'stroke'))")).to eq(['rgba(255, 0, 0, 0.5)', 'rgb(255, 0, 0)'])
+    end
+    expect(js('<svg id=s><path id=r d="M0 0H9"><animate attributeName=stroke from=none by=red dur=2s fill=freeze /></path></svg>', "return at([1, 3], () => style(r, 'stroke'))")).to eq(%w[none none])
+  end
+
+  it 'animates no property that neither engine does' do
+    {'transform-origin' => '10px 10px', 'white-space' => 'nowrap', 'text-overflow' => 'ellipsis'}.each do |name, value|
+      expect(js("<svg id=s><text id=r>x<set attributeName=#{name} to='#{value}' /></text></svg>", <<~JS)).to be(true), name
+        await wait(50);
+        const animated = style(r, '#{name}');
+        r.lastChild.remove();
+        return animated === style(r, '#{name}');
+      JS
     end
   end
 

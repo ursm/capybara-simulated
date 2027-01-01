@@ -405,9 +405,9 @@ pub(crate) fn geometry_property(tag: &str, name: &str) -> Option<&'static str> {
     geometry_attributes(tag).iter().find(|p| **p == name).copied()
 }
 // The property a presentation attribute is, where an animation element may animate it (SVG Animations §4.2; SVG 2's property index,
-// where these three are "Animatable: no").
+// where the first three are "Animatable: no" — and the others Chrome and Firefox animate none of, whatever their own specs say).
 pub(crate) fn animated_property(tag: &str, name: &str) -> Option<&'static str> {
-    const STILL: [&str; 3] = ["direction", "unicode-bidi", "writing-mode"];
+    const STILL: [&str; 6] = ["direction", "unicode-bidi", "writing-mode", "text-overflow", "transform-origin", "white-space"];
     SVG_PROPERTIES.iter().find(|p| **p == name && !STILL.contains(p)).copied().or_else(|| geometry_property(tag, name))
 }
 fn svg_presentation_attributes(node: &NodeData, out: &mut Vec<Hint>) {

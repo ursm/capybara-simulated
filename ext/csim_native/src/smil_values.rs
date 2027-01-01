@@ -15,6 +15,10 @@ pub(crate) trait Domain {
     fn parse(&self, text: &str) -> Option<Self::Value>;
     fn mix(&self, from: &Self::Value, to: &Self::Value, at: f64) -> Option<Self::Value>;
     fn sum(&self, a: &Self::Value, b: &Self::Value) -> Option<Self::Value>;
+    // …what an animation shows that adds `own` to what is `under` it.
+    fn over(&self, under: &Self::Value, own: &Self::Value) -> Option<Self::Value> {
+        self.sum(under, own)
+    }
     fn times(&self, value: &Self::Value, count: f64) -> Option<Self::Value>;
     fn distance(&self, a: &Self::Value, b: &Self::Value) -> Option<f64>;
 }
@@ -205,7 +209,7 @@ impl Function {
     pub(crate) fn show<D: Domain>(&self, domain: &D, sample: &Sample, under: Option<&D::Value>) -> Option<D::Value> {
         let own = self.own(domain, sample, || under.cloned())?;
         match under.filter(|_| self.adds()) {
-            Some(under) => domain.sum(under, &own).or_else(|| (self.form != Form::By).then_some(own)),
+            Some(under) => domain.over(under, &own).or_else(|| (self.form != Form::By).then_some(own)),
             None => Some(own),
         }
     }
@@ -485,15 +489,16 @@ impl Domain for Attribute<'_> {
     fn sum(&self, a: &Value, b: &Value) -> Option<Value> {
         match (a, b) {
             (Value::Numbers(a), Value::Numbers(b)) => each(a, b, |a, b| a + b).map(Value::Numbers),
-            // (…each of a list with its fellow, one with none as it is: Chrome's, and where the second is the shorter Firefox's)
+            // (…in the unit of what is added: Chrome and Firefox — and each of a list with its fellow, one with none as it is:
+            // Chrome's, and where the second is the shorter Firefox's)
             (Value::Lengths(a), Value::Lengths(b)) => (0..a.len().max(b.len()))
                 .map(|i| match (a.get(i), b.get(i)) {
-                    (Some(a), Some(b)) => self.added((a, 1.0), (b, 1.0), a[0][1]),
+                    (Some(a), Some(b)) => self.added((a, 1.0), (b, 1.0), b[0][1]),
                     (one, other) => one.or(other).cloned(),
                 })
                 .collect::<Option<_>>()
                 .map(Value::Lengths),
-            (&Value::Angle([a, unit]), &Value::Angle([b, unit_b])) => Some(Value::Angle([a + b * DEGREES[unit_b as usize] / DEGREES[unit as usize], unit])),
+            (&Value::Angle([a, unit_a]), &Value::Angle([b, unit])) => Some(Value::Angle([a * DEGREES[unit_a as usize] / DEGREES[unit as usize] + b, unit])),
             _ => None,
         }
     }
