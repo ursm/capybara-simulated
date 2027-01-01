@@ -1968,21 +1968,38 @@ impl StyleEngine {
         });
     }
 
-    // …and what quirks mode takes the margins of among `parent`'s children, and `parent` itself, where a change of that child list
-    // moved them (`hints::quirky_margins`).
-    fn restyle_quirky_margins(&self, arena: &RealmArena, parent: NodeId) {
+    // …and what quirks mode takes the margins of among `parent`'s children, and `parent` itself, where a change of that child list at
+    // the index `from`, or of a text in it, moved them (`hints::quirky_margins`): of the children styled already, those
+    // next to the change, and a cell's last.
+    fn restyle_quirky_margins(&self, arena: &RealmArena, parent: NodeId, from: usize) {
         let Some(p) = arena.get(parent).filter(|p| self.quirky() && p.kind == NodeKind::Element) else { return };
         in_arena(arena, self, || {
-            let children = &p.children[..if matches!(&*p.local_name, "body" | "td" | "th") { p.children.len() } else { 0 }];
-            for &c in children.iter().chain([&parent]) {
-                let moved = |s: &StyleSlot| unsafe { &*s.data.get() }.is_some() && s.styled_margins.get() != crate::hints::quirky_margins(arena, c);
-                if arena.existing_style_slot(c).is_some_and(moved) {
+            let styled = |id: NodeId| arena.existing_style_slot(id).filter(|s| unsafe { &*s.data.get() }.is_some());
+            if styled(parent).is_none() {
+                return;
+            }
+            let is_styled = |c: &&NodeId| styled(**c).is_some();
+            let cell = matches!(&*p.local_name, "td" | "th");
+            let (before, after) = p.children.split_at(from.min(p.children.len()));
+            let after = if cell || &*p.local_name == "body" { after } else { &[] };
+            let [before, all] = if cell { [before, &p.children[..]] } else { [&[][..]; 2] };
+            let next = after.iter().filter(is_styled).take(2);
+            let prior = before.iter().rev().filter(is_styled).take(2);
+            let last = all.iter().rfind(is_styled);
+            for &c in next.chain(prior).chain(last).chain([&parent]) {
+                if styled(c).is_some_and(|s| s.styled_margins.get() != crate::hints::quirky_margins(arena, c)) {
                     let el = StyleNode::new(arena, c);
                     mark_ancestors_dirty(el);
                     hint_element(el, RestyleHint::RESTYLE_SELF);
                 }
             }
         });
+    }
+    // The data of `text`, a child of `parent`, changed, from some to some.
+    pub(crate) fn text_changed(&mut self, arena: &RealmArena, parent: NodeId, text: NodeId) {
+        if self.quirky() {
+            self.guarded(|engine| engine.restyle_quirky_margins(arena, parent, arena.child_index(text)));
+        }
     }
     fn quirky(&self) -> bool {
         self.stylist.quirks_mode() == QuirksMode::Quirks
@@ -2235,7 +2252,7 @@ impl StyleEngine {
     fn children_changed_unguarded(&mut self, arena: &RealmArena, parent: NodeId, from: usize) {
         let Some(p) = arena.get(parent) else { return };
         self.restyle_picture_images(arena, parent);
-        self.restyle_quirky_margins(arena, parent);
+        self.restyle_quirky_margins(arena, parent, from);
         if p.kind == NodeKind::Document {
             self.restyle_all |= self.doc == Some(parent);
             return;

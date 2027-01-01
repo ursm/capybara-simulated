@@ -43,6 +43,8 @@ RSpec.describe 'the layout of a page in quirks mode' do
       expect(tops('<p id=a>x</p>', 'a', after: "document.body.prepend(document.createElement('i'))")).to eq([16])
       expect(tops('<i id=i></i><p id=a>x</p>', 'a', after: 'a.getBoundingClientRect(); i.remove()')).to eq([0])
       expect(tops('<p id=a>x</p>', 'a', after: "a.getBoundingClientRect(); document.body.prepend('t')")).to eq([36])
+      expect(tops(' <p id=a>x</p>', 'a', after: "a.getBoundingClientRect(); document.body.firstChild.data = 't'")).to eq([36])
+      expect(tops('t<p id=a>x</p>', 'a', after: "a.getBoundingClientRect(); document.body.firstChild.data = ' '")).to eq([0])
     end
 
     context 'in limited-quirks mode' do

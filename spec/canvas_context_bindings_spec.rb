@@ -71,14 +71,14 @@ RSpec.describe 'Canvas context bindings', :app_answers_every_host do
   # (Chrome and Firefox)
   it 'converts the options of every kind of context before it looks at the one the canvas has, WebGL it has none of too' do
     got = session.evaluate_script(<<~JS)
-      ['2d', 'bitmaprenderer', 'webgl', 'webgl2', 'none'].map((kind) => {
+      ['2d', 'bitmaprenderer', 'webgl', 'webgl2', 'experimental-webgl', 'none'].map((kind) => {
         const canvas = document.createElement('canvas');
         let asked = 0, made;
         const context = canvas.getContext(kind, {get alpha() { asked++; made = canvas.getContext('2d'); return false; }});
         return [asked, context === (made ?? null), canvas.getContext('2d') === (made ?? canvas.getContext('2d'))];
       })
     JS
-    expect(got).to eq([[1, true, true], [1, false, true], [1, false, true], [1, false, true], [0, true, true]])
+    expect(got).to eq([[1, true, true], *[[1, false, true]] * 4, [0, true, true]])
   end
 
   # An image source is one by its slots — a forged OffscreenCanvas or ImageBitmap none (Chrome: TypeError) — and a

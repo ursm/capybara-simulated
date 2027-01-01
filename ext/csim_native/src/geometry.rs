@@ -156,6 +156,8 @@ pub(crate) struct Memo {
     // …whether nothing of each is shown, for how a transform turns it (`unshown`).
     unshown: rustc_hash::FxHashMap<NodeId, Unshown>,
     below: rustc_hash::FxHashMap<NodeId, [f64; 2]>,
+    // …and how far down the viewport each piece of text may be drawn (text_geometry.rs `text_bands`).
+    text_bands: Option<std::rc::Rc<[[f64; 2]]>>,
     // How far each sticky box has stuck with the ones around it in its scroller, which carry it (`sticky_delta`).
     carried: rustc_hash::FxHashMap<NodeId, [f64; 2]>,
     boxes_epoch: u64,
@@ -205,6 +207,7 @@ fn memo(arena: &RealmArena) -> std::cell::RefMut<'_, Memo> {
         memo.chains.clear();
         memo.unshown.clear();
         memo.below.clear();
+        memo.text_bands = None;
         memo.carried.clear();
     }
     let boxes_epoch = arena.boxes_epoch.get();
@@ -217,6 +220,12 @@ fn memo(arena: &RealmArena) -> std::cell::RefMut<'_, Memo> {
         memo.offsets.clear();
     }
     memo
+}
+pub(crate) fn kept_text_bands(arena: &RealmArena) -> Option<std::rc::Rc<[[f64; 2]]>> {
+    memo(arena).text_bands.clone()
+}
+pub(crate) fn keep_text_bands(arena: &RealmArena, bands: std::rc::Rc<[[f64; 2]]>) {
+    memo(arena).text_bands = Some(bands);
 }
 pub(crate) fn kept_graphics_box(arena: &RealmArena, id: NodeId) -> Option<Option<[f64; 4]>> {
     memo(arena).graphics.get(&id).copied()

@@ -1012,26 +1012,41 @@ impl RealmArena {
     pub(crate) fn texts_drawn_at(&self, g: &TextView, x: f64, y: f64) -> Vec<(NodeId, [f64; 4])> {
         let mut point = RowPoint { arena: self, at: [x, y], last: None };
         let mut out: Vec<(NodeId, [f64; 4])> = Vec::new();
-        let mut from = 0;
-        for run in g.rows.chunk_by(|a, b| a[0] == b[0]) {
-            let first = from;
-            from += run.len();
-            let Some(mark) = g.mark(run[0][0] as usize).filter(|m| !m.placeholder) else { continue };
-            for (i, r) in (first..).zip(run).filter(|(_, r)| r[1] != r[2]) {
-                let [top, h] = mark.band_of(r);
-                let Some([px, _]) = point.in_row(mark, r).filter(|&[_, py]| py >= top && py < top + h) else { continue };
-                for s in mark.sources.iter() {
-                    // (…a generated box's text no node of the tree)
-                    let node = self.get(s.node).map(|_| s.node).or_else(|| owner_at(mark, s.offset));
-                    let Some(node) = node.filter(|&node| !out.iter().any(|&(found, _)| found == node)) else { continue };
-                    let across = self.run_range(mark, s.node, 0, u32::MAX).and_then(|(a, b)| self.piece_rect(g, i, a, b));
-                    if across.is_some_and(|[left, right]| px >= left && px < right) {
-                        out.push((node, text_row_rect(r, [r[3], top, r[6], h])));
-                    }
+        let bands = self.text_bands(g);
+        for (i, r) in g.rows.iter().enumerate().filter(|&(i, _)| y >= bands[i][0] && y < bands[i][1]) {
+            let Some(mark) = g.mark(r[0] as usize).filter(|m| !m.placeholder) else { continue };
+            let [top, h] = mark.band_of(r);
+            let Some([px, _]) = point.in_row(mark, r).filter(|&[_, py]| py >= top && py < top + h) else { continue };
+            for s in mark.sources.iter() {
+                // (…a generated box's text no node of the tree)
+                let node = self.get(s.node).map(|_| s.node).or_else(|| owner_at(mark, s.offset));
+                let Some(node) = node.filter(|&node| !out.iter().any(|&(found, _)| found == node)) else { continue };
+                let across = self.run_range(mark, s.node, 0, u32::MAX).and_then(|(a, b)| self.piece_rect(g, i, a, b));
+                if across.is_some_and(|[left, right]| px >= left && px < right) {
+                    out.push((node, text_row_rect(r, [r[3], top, r[6], h])));
                 }
             }
         }
         out
+    }
+    // From where to where down the viewport each piece of text may be drawn: nowhere for one of no text, and anywhere for one whose
+    // line runs down the page or that a transform moves. Kept until what it is made of changes, as a page asks for many points.
+    fn text_bands(&self, g: &TextView) -> std::rc::Rc<[[f64; 2]]> {
+        if let Some(bands) = crate::geometry::kept_text_bands(self).filter(|bands| bands.len() == g.rows.len()) {
+            return bands;
+        }
+        let band = |r: &TextRow| {
+            let Some(mark) = g.mark(r[0] as usize).filter(|_| r[1] != r[2]) else { return [0.0; 2] };
+            let frame = self.row_frame(mark, r[1] as u32);
+            if frame.chain.is_some() || r[crate::layout::TEXT_ROW_WM] != 0.0 {
+                return [f64::NEG_INFINITY, f64::INFINITY];
+            }
+            let [top, h] = mark.band_of(r);
+            [top - frame.shift[1] - 1.0, top + h - frame.shift[1] + 1.0]
+        };
+        let bands: std::rc::Rc<[[f64; 2]]> = g.rows.iter().map(band).collect();
+        crate::geometry::keep_text_bands(self, bands.clone());
+        bands
     }
     // The node the piece `r` starts in, but for one of no text.
     fn row_source(&self, g: &TextView, r: &TextRow) -> Option<NodeId> {

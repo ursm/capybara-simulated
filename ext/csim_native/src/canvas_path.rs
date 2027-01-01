@@ -14,8 +14,8 @@ fn apply(m: &Matrix, x: f64, y: f64) -> (f64, f64) {
 }
 // …on the canvas, however far from it: a scale past what a number holds leaves a point at the far end of a float's range, as
 // both engines' have it, and a shape one that still has insides.
+const FAR: f64 = f32::MAX as f64;
 fn placed(m: &Matrix, x: f64, y: f64) -> (f64, f64) {
-    const FAR: f64 = f32::MAX as f64;
     let (x, y) = apply(m, x, y);
     (x.clamp(-FAR, FAR), y.clamp(-FAR, FAR))
 }
@@ -343,6 +343,8 @@ fn svg_arc(out: &mut Vec<f64>, p: [f64; 9]) {
 // added, baked in — a later transform does not move a point already in the path), user space for a Path2D (the
 // consuming context's CTM maps it at paint time). An op that outgrows the array writes a bigger one.
 const HEAD: usize = 4;
+// …and each point's numbers in a path array: x, y, and whether it is one INSIDE a curve that was flattened, no corner of the path.
+const POINT: usize = 3;
 
 struct Builder<'a> {
     // The array as handed over, its first `len` in use; what the op adds goes to `tail`, after them.
@@ -365,7 +367,7 @@ impl<'a> Builder<'a> {
         if len < HEAD {
             return Builder { old, len: 0, tail: SmallVec::from_elem(0.0, HEAD), cx: 0.0, cy: 0.0, cur: None, ctm };
         }
-        let cur = (old[3] >= HEAD as f64 && old[3] + 3.0 < len as f64).then_some(old[3] as usize);
+        let cur = (old[3] >= HEAD as f64 && old[3] + ((2 + POINT) as f64) <= len as f64).then_some(old[3] as usize);
         let (cx, cy) = (old[1], old[2]);
         Builder { old, len, tail: SmallVec::new(), cx, cy, cur, ctm }
     }
@@ -403,8 +405,17 @@ impl<'a> Builder<'a> {
 
     // Add a user-space point to the current subpath, in its stored form.
     fn store(&mut self, x: f64, y: f64) {
+        self.store_point((x, y), false);
+    }
+    // …those of a curve: all but its ends are inside it.
+    fn store_curve(&mut self, points: &[(f64, f64)], from_first: bool) {
+        for (i, &point) in points.iter().enumerate() {
+            self.store_point(point, (i > 0 || !from_first) && i + 1 < points.len());
+        }
+    }
+    fn store_point(&mut self, (x, y): (f64, f64), in_curve: bool) {
         let (x, y) = self.ctm.map_or((x, y), |m| placed(&m, x, y));
-        self.tail.extend([x, y]);
+        self.tail.extend([x, y, f64::from(u8::from(in_curve))]);
         let c = self.cur.expect("a subpath to add to");
         *self.slot(c + 1) += 1.0;
     }
@@ -435,7 +446,7 @@ impl<'a> Builder<'a> {
         *self.slot(c) = 1.0;
         let (fx, fy) = (*self.slot(c + 2), *self.slot(c + 3));
         self.cur = Some(self.end());
-        self.tail.extend([0.0, 1.0, fx, fy]);
+        self.tail.extend([0.0, 1.0, fx, fy, 0.0]);
         (self.cx, self.cy) = self.ctm.and_then(|m| invert(&m)).map_or((fx, fy), |inv| apply(&inv, fx, fy));
     }
     // A closed rectangle, leaving a new subpath at its corner.
@@ -450,16 +461,12 @@ impl<'a> Builder<'a> {
     }
     fn cubic_to(&mut self, p: [f64; 6]) {
         self.ensure(p[0], p[1]);
-        for (x, y) in cubic([self.cx, self.cy, p[0], p[1], p[2], p[3], p[4], p[5]], self.scale()) {
-            self.store(x, y);
-        }
+        self.store_curve(&cubic([self.cx, self.cy, p[0], p[1], p[2], p[3], p[4], p[5]], self.scale()), false);
         (self.cx, self.cy) = (p[4], p[5]);
     }
     fn quadratic_to(&mut self, p: [f64; 4]) {
         self.ensure(p[0], p[1]);
-        for (x, y) in quadratic([self.cx, self.cy, p[0], p[1], p[2], p[3]], self.scale()) {
-            self.store(x, y);
-        }
+        self.store_curve(&quadratic([self.cx, self.cy, p[0], p[1], p[2], p[3]], self.scale()), false);
         (self.cx, self.cy) = (p[2], p[3]);
     }
     // An elliptical arc (`arc`), joined to the current point by its first point — or starting the subpath there.
@@ -468,9 +475,7 @@ impl<'a> Builder<'a> {
         if self.cur.is_none() {
             self.move_to(pts[0].0, pts[0].1);
         }
-        for &(x, y) in &pts {
-            self.store(x, y);
-        }
+        self.store_curve(&pts, true);
         (self.cx, self.cy) = *pts.last().expect("an arc has points");
     }
     // arcTo: the edge to the first tangent point and the arc to the second (`arc_to`), or a line to the corner.
@@ -539,7 +544,8 @@ impl<'a> Builder<'a> {
         if flip {
             let pts = &mut self.tail[sub + 2..self.cur.expect("the subpath after it") - self.len];
             pts.reverse();
-            pts.chunks_exact_mut(2).for_each(|p| p.swap(0, 1));
+            // (…the numbers of each, turned round with them, put back in their order)
+            pts.chunks_exact_mut(POINT).for_each(|p| p.reverse());
         }
         self.move_to(x, y);
         Ok(())
@@ -551,15 +557,15 @@ impl<'a> Builder<'a> {
         let (len, mut k) = (used(src), HEAD);
         while k + 1 < len {
             let (closed, n) = (src[k], src[k + 1] as usize);
-            let Some(pts) = src.get(k + 2..k + 2 + 2 * n) else { break };
+            let Some(pts) = src.get(k + 2..k + 2 + POINT * n) else { break };
             self.cur = Some(self.end());
             self.tail.extend([closed, n as f64]);
-            for p in pts.chunks_exact(2) {
+            for p in pts.chunks_exact(POINT) {
                 let (x, y) = m.map_or((p[0], p[1]), |m| apply(&m, p[0], p[1]));
-                self.tail.extend([x, y]);
+                self.tail.extend([x, y, p[2]]);
                 (self.cx, self.cy) = (x, y);
             }
-            k += 2 + 2 * n;
+            k += 2 + POINT * n;
         }
     }
 
@@ -663,11 +669,23 @@ fn used(path: &[f64]) -> usize {
 pub(crate) struct Path {
     ctm: Matrix,
     baked: bool,
-    subs: Vec<(bool, Ring)>,
+    subs: Vec<Subpath>,
+}
+struct Subpath {
+    closed: bool,
+    points: Ring,
+    // Whether each is inside a curve — none, of an outline that doesn't tell.
+    in_curve: Vec<bool>,
+}
+impl Subpath {
+    // One of straight lines.
+    fn of_lines(closed: bool, points: Ring) -> Subpath {
+        Subpath { closed, points, in_curve: Vec::new() }
+    }
 }
 
 impl Path {
-    // A path array's (`Builder`), each subpath `[closed, count, x, y, …]` — the array the page's own, so nothing in it is
+    // A path array's (`Builder`), each subpath `[closed, count, x, y, in a curve, …]` — the array the page's own, so nothing in it is
     // trusted to index by.
     pub(crate) fn of(path: &[f64], ctm: Matrix, baked: bool) -> Option<Path> {
         let flat = path.get(HEAD..used(path)).unwrap_or(&[]);
@@ -675,15 +693,15 @@ impl Path {
         let mut k = 0;
         while k + 1 < flat.len() {
             let (closed, n) = (flat[k] != 0.0, flat[k + 1] as usize);
-            let pts = flat.get(k + 2..k + 2 + 2 * n)?;
-            subs.push((closed, pts.chunks_exact(2).map(|p| (p[0], p[1])).collect()));
-            k += 2 + 2 * n;
+            let points = flat.get(k + 2..n.checked_mul(POINT)?.checked_add(k + 2)?)?.chunks_exact(POINT);
+            subs.push(Subpath { closed, points: points.clone().map(|p| (p[0], p[1])).collect(), in_curve: points.map(|p| p[2] != 0.0).collect() });
+            k += 2 + POINT * n;
         }
         Some(Path { ctm, baked, subs })
     }
     // …a user-space rectangle's: its closed corners.
     pub(crate) fn rect(ctm: Matrix, [x, y, w, h]: [f64; 4]) -> Path {
-        Path { ctm, baked: false, subs: vec![(true, vec![(x, y), (x + w, y), (x + w, y + h), (x, y + h)])] }
+        Path { ctm, baked: false, subs: vec![Subpath::of_lines(true, vec![(x, y), (x + w, y), (x + w, y + h), (x, y + h)])] }
     }
 
     // The rings its fill or its stroke covers, as `how` says (`FILL_NONZERO` …) under the state `s`'s pen, and whether
@@ -699,11 +717,11 @@ impl Path {
 
     // The rings a fill covers: every subpath of two points or more (implicitly closed), in device space.
     pub(crate) fn fill_rings(&self) -> Vec<Ring> {
-        let subs = self.subs.iter().filter(|(_, pts)| pts.len() >= 2);
+        let subs = self.subs.iter().map(|sub| &sub.points).filter(|pts| pts.len() >= 2);
         if self.baked {
-            return subs.map(|(_, pts)| pts.clone()).collect();
+            return subs.cloned().collect();
         }
-        subs.map(|(_, pts)| pts.iter().map(|&(x, y)| placed(&self.ctm, x, y)).collect()).collect()
+        subs.map(|pts| pts.iter().map(|&(x, y)| placed(&self.ctm, x, y)).collect()).collect()
     }
 
     // The rings a stroke with `pen` covers, in device space, every one wound the same way so their nonzero fill is
@@ -719,14 +737,13 @@ impl Path {
             None
         };
         let stroker = Stroker { m: self.ctm, half: pen.width / 2.0, pen };
-        for (closed, pts) in &self.subs {
-            let pts: Ring = match &back {
-                Some(inv) => pts.iter().map(|&(x, y)| apply(inv, x, y)).collect(),
-                None => pts.clone(),
-            };
-            if pts.len() < 2 {
+        for Subpath { closed, points, in_curve } in &self.subs {
+            // (…nor one scaled past what a number holds: Chrome and Firefox)
+            if points.len() < 2 || self.baked && points.iter().any(|&(x, y)| x.abs().max(y.abs()) >= FAR) {
                 continue;
             }
+            let in_curve = in_curve.iter().copied().chain(std::iter::repeat(false));
+            let pts: Vec<Vertex> = points.iter().zip(in_curve).map(|(&(x, y), in_curve)| Vertex { at: back.map_or((x, y), |inv| apply(&inv, x, y)), in_curve }).collect();
             if pen.dash.is_empty() {
                 stroker.polyline(&mut rings, &pts, *closed);
             } else {
@@ -809,6 +826,13 @@ impl Pen {
 // How far from the outline a corner of a glyph's stroke reaches, in half widths.
 pub(crate) const LETTERING_MITER: f64 = 4.0;
 
+// A point of a line to stroke, and whether it is inside a curve rather than a corner.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Vertex {
+    at: (f64, f64),
+    in_curve: bool,
+}
+
 struct Seg {
     p1: (f64, f64),
     p2: (f64, f64),
@@ -817,6 +841,8 @@ struct Seg {
     nx: f64,
     ny: f64,
     len: f64,
+    // …its end inside a curve.
+    curves_on: bool,
 }
 
 impl Seg {
@@ -854,12 +880,12 @@ impl Stroker<'_> {
             .collect()
     }
 
-    fn polyline(&self, rings: &mut Vec<Ring>, pts: &[(f64, f64)], closed: bool) {
+    fn polyline(&self, rings: &mut Vec<Ring>, pts: &[Vertex], closed: bool) {
         let n = pts.len();
         let count = if closed { n } else { n - 1 };
         let mut segs = Vec::new();
         for i in 0..count {
-            let (p1, p2) = (pts[i], pts[(i + 1) % n]);
+            let (Vertex { at: p1, .. }, Vertex { at: p2, in_curve: curves_on }) = (pts[i], pts[(i + 1) % n]);
             let (dx, dy) = (p2.0 - p1.0, p2.1 - p1.1);
             let len = dx.hypot(dy);
             // (…a repeated point is no segment)
@@ -868,7 +894,7 @@ impl Stroker<'_> {
             }
             let (ux, uy) = (dx / len, dy / len);
             let (nx, ny) = (-uy * self.half, ux * self.half);
-            segs.push(Seg { p1, p2, ux, uy, nx, ny, len });
+            segs.push(Seg { p1, p2, ux, uy, nx, ny, len, curves_on });
         }
         if segs.is_empty() {
             return;
@@ -891,7 +917,10 @@ impl Stroker<'_> {
     }
 
     fn curve_turn(&self, a: &Seg, b: &Seg) -> Option<CurveTurn> {
-        // (…no sharper than the chords of a coarse curve are)
+        if !a.curves_on {
+            return None;
+        }
+        // (…one that turns back on itself has a corner there all the same)
         const SHARPEST: f64 = 0.8;
         let (cos, sin) = (a.ux * b.ux + a.uy * b.uy, a.ux * b.uy - a.uy * b.ux);
         // (…its half-angle's tangent, by which the offset of a segment goes past that of the next)
@@ -983,7 +1012,7 @@ fn line_intersect(p: (f64, f64), d1: (f64, f64), q: (f64, f64), d2: (f64, f64)) 
 // The rings of the line through `points` — back to the first, where it is `closed` — `width` wide, in the dashes and gaps of
 // `dash`, solid for none: a border's or a text decoration's (paint.rs).
 pub(crate) fn line_rings(points: &[(f64, f64)], closed: bool, width: f64, dash: Vec<f64>) -> Vec<Ring> {
-    let line = Path { ctm: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], baked: false, subs: vec![(closed, points.to_vec())] };
+    let line = Path { ctm: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], baked: false, subs: vec![Subpath::of_lines(closed, points.to_vec())] };
     line.stroke_rings(&Pen { width, cap: Cap::Butt, join: Join::Miter, miter_limit: 10.0, dash, dash_offset: 0.0 })
 }
 
@@ -1001,7 +1030,7 @@ pub(crate) fn embolden(rings: &mut Vec<Ring>, width: f64) {
 }
 // …and the rings of its stroke with `pen` alone.
 pub(crate) fn stroked(rings: &[Ring], pen: &Pen) -> Vec<Ring> {
-    let outline = Path { ctm: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], baked: false, subs: rings.iter().map(|r| (true, r.clone())).collect() };
+    let outline = Path { ctm: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], baked: false, subs: rings.iter().map(|r| Subpath::of_lines(true, r.clone())).collect() };
     outline.stroke_rings(pen)
 }
 
@@ -1016,7 +1045,7 @@ const MAX_DASHES: f64 = 1_000_000.0;
 // A polyline cut into the "on" pieces of a dash pattern (`dashes`, on / off lengths, shifted by `offset`), each with
 // whether it is closed. A closed polyline includes its closing edge, and a dash across its start is one piece (a join
 // there, not two caps) — the whole loop, closed, where it is one "on" run. A zero-length "on" run is dropped.
-fn dash_polyline(pts: &[(f64, f64)], closed: bool, dashes: &[f64], offset: f64) -> Vec<(Ring, bool)> {
+fn dash_polyline(pts: &[Vertex], closed: bool, dashes: &[f64], offset: f64) -> Vec<(Vec<Vertex>, bool)> {
     let pattern: f64 = dashes.iter().sum();
     let mut verts = pts.to_vec();
     if closed {
@@ -1024,7 +1053,7 @@ fn dash_polyline(pts: &[(f64, f64)], closed: bool, dashes: &[f64], offset: f64) 
     }
     // (…and a pattern so fine the path would break into more than a million dashes is stroked whole, as Skia
     // refuses one too — rather than grow the pieces until the process runs out of memory)
-    let length: f64 = verts.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum();
+    let length: f64 = verts.windows(2).map(|w| (w[1].at.0 - w[0].at.0).hypot(w[1].at.1 - w[0].at.1)).sum();
     if pattern <= 0.0 || !(length / pattern * dashes.len() as f64 <= MAX_DASHES) {
         return vec![(verts, closed)];
     }
@@ -1036,10 +1065,10 @@ fn dash_polyline(pts: &[(f64, f64)], closed: bool, dashes: &[f64], offset: f64) 
     }
     let start_on = di % 2 == 0;
     let (mut on, mut remain) = (start_on, dashes[di] - phase);
-    let mut pieces: Vec<(Ring, bool)> = Vec::new();
-    let mut cur: Option<Ring> = on.then(|| vec![verts[0]]);
+    let mut pieces: Vec<(Vec<Vertex>, bool)> = Vec::new();
+    let mut cur: Option<Vec<Vertex>> = on.then(|| vec![verts[0]]);
     for s in 0..verts.len() - 1 {
-        let ((ax, ay), (bx, by)) = (verts[s], verts[s + 1]);
+        let (Vertex { at: (ax, ay), .. }, Vertex { at: (bx, by), in_curve }) = (verts[s], verts[s + 1]);
         let len = (bx - ax).hypot(by - ay);
         if len == 0.0 {
             continue;
@@ -1050,7 +1079,7 @@ fn dash_polyline(pts: &[(f64, f64)], closed: bool, dashes: &[f64], offset: f64) 
             let step = remain.min(len - t);
             t += step;
             remain -= step;
-            let p = (ax + ux * t, ay + uy * t);
+            let p = Vertex { at: (ax + ux * t, ay + uy * t), in_curve: in_curve && len - t <= 1e-9 };
             if on {
                 if let Some(c) = cur.as_mut() {
                     c.push(p);
@@ -1282,7 +1311,7 @@ mod tests {
     fn trusts_nothing_in_the_array_it_is_handed() {
         // (…the page can hand over any array: a current subpath past the length in use, or at its very end, is none)
         for cur in [100.0, 7.0, 6.0, 1e300, f64::NAN, -1.0] {
-            let mut buf = vec![8.0, 0.0, 0.0, cur, 0.0, 0.0, 0.0, 0.0];
+            let mut buf = vec![9.0, 0.0, 0.0, cur, 0.0, 0.0, 0.0, 0.0, 0.0];
             let mut b = Builder::new(&mut buf, None);
             assert!(b.op(OP_LINE_TO, &[1.0, 1.0]).is_ok() && b.op(OP_CLOSE, &[]).is_ok());
             b.finish();
@@ -1293,7 +1322,7 @@ mod tests {
     fn builds_a_path_in_place_and_grows_it() {
         let lines: Vec<(i32, &[f64])> = std::iter::repeat_n((OP_LINE_TO, &[1.0, 2.0][..]), 100).collect();
         let path = built(None, &lines);
-        assert_eq!(&path[..HEAD + 4], &[206.0, 1.0, 2.0, 4.0, 0.0, 100.0, 1.0, 2.0]);
+        assert_eq!(&path[..HEAD + 5], &[306.0, 1.0, 2.0, 4.0, 0.0, 100.0, 1.0, 2.0, 0.0]);
     }
 
     #[test]
@@ -1301,12 +1330,12 @@ mod tests {
         // (…a translated CTM baked into the points; the subpath after the close starts at the first point as stored,
         // and the current point is that one in user space)
         let path = built(Some([1.0, 0.0, 0.0, 1.0, 10.0, 0.0]), &[(OP_MOVE_TO, &[1.0, 1.0]), (OP_LINE_TO, &[2.0, 1.0]), (OP_CLOSE, &[])]);
-        assert_eq!(path, vec![14.0, 1.0, 1.0, 10.0, 1.0, 2.0, 11.0, 1.0, 12.0, 1.0, 0.0, 1.0, 11.0, 1.0]);
+        assert_eq!(path, vec![17.0, 1.0, 1.0, 12.0, 1.0, 2.0, 11.0, 1.0, 0.0, 12.0, 1.0, 0.0, 0.0, 1.0, 11.0, 1.0, 0.0]);
     }
 
     #[test]
     fn a_flipped_round_rect_winds_the_other_way() {
-        let area = |path: &[f64]| signed_area(&path[HEAD + 2..].chunks_exact(2).take(path[HEAD + 1] as usize).map(|p| (p[0], p[1])).collect::<Vec<_>>());
+        let area = |path: &[f64]| signed_area(&path[HEAD + 2..].chunks_exact(POINT).take(path[HEAD + 1] as usize).map(|p| (p[0], p[1])).collect::<Vec<_>>());
         let plain = built(None, &[(OP_ROUND_RECT, &[0.0, 0.0, 10.0, 10.0, 2.0, 2.0])]);
         let flipped = built(None, &[(OP_ROUND_RECT, &[10.0, 0.0, -10.0, 10.0, 2.0, 2.0])]);
         assert!(area(&plain) * area(&flipped) < 0.0);
@@ -1323,7 +1352,7 @@ mod tests {
         b.add(&src, Some([1.0, 0.0, 0.0, 1.0, 0.0, 5.0]));
         b.line_to(60.0, 70.0);
         let grown = b.finish().expect("a bigger array");
-        assert_eq!(&grown[..used(&grown)], &[16.0, 60.0, 70.0, 8.0, 0.0, 1.0, 10.0, 10.0, 0.0, 3.0, 50.0, 55.0, 60.0, 55.0, 60.0, 70.0]);
+        assert_eq!(&grown[..used(&grown)], &[20.0, 60.0, 70.0, 9.0, 0.0, 1.0, 10.0, 10.0, 0.0, 0.0, 3.0, 50.0, 55.0, 0.0, 60.0, 55.0, 0.0, 60.0, 70.0, 0.0]);
     }
 
     #[test]
@@ -1352,16 +1381,16 @@ mod tests {
 
     #[test]
     fn dashes_a_closed_square_across_its_seam() {
-        let sq = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)];
+        let sq = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)].map(|at| Vertex { at, in_curve: false });
         let pieces = dash_polyline(&sq, true, &[3.0, 1.0], 1.0);
         // The run that reaches the seam (15..16, up the left side) and the one that leaves it (0..2) are one piece.
-        assert_eq!(pieces[0].0.first(), Some(&(0.0, 1.0)));
-        assert_eq!(pieces[0].0.last(), Some(&(2.0, 0.0)));
+        assert_eq!(pieces[0].0.first().map(|v| v.at), Some((0.0, 1.0)));
+        assert_eq!(pieces[0].0.last().map(|v| v.at), Some((2.0, 0.0)));
     }
 
     #[test]
     fn finds_a_point_on_a_stroke() {
-        let flat = [10.0, 0.0, 0.0, -1.0, 0.0, 2.0, 0.0, 5.0, 10.0, 5.0];
+        let flat = [12.0, 0.0, 0.0, -1.0, 0.0, 2.0, 0.0, 5.0, 0.0, 10.0, 5.0, 0.0];
         let path = Path::of(&flat, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], false).unwrap();
         let pen = Pen { width: 2.0, cap: Cap::Butt, join: Join::Miter, miter_limit: 10.0, dash: Vec::new(), dash_offset: 0.0 };
         let rings = path.stroke_rings(&pen);

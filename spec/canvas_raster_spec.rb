@@ -264,6 +264,39 @@ RSpec.describe 'canvas rasterizer' do
     expect(got[2]).to eq([0] * 5)
   end
 
+  # (…where Chrome and Firefox have 0, 140, 210, 255, 0)
+  it 'strokes straight lines as such, however short they are and little they turn' do
+    s = simulated_session(app)
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const g = Object.assign(document.createElement('canvas'), {width: 100, height: 100}).getContext('2d');
+        g.lineWidth = 40;
+        for (let i = 0; i <= 12; i++) g.lineTo(50 + 4 * Math.cos(Math.PI * i / 12), 50 + 4 * Math.sin(Math.PI * i / 12));
+        g.stroke();
+        return [[50, 32], [38, 40], [62, 40], [50, 66], [50, 76]].map(([x, y]) => g.getImageData(x, y, 1, 1).data[3]);
+      })()
+    JS
+    expect(got).to match([0, a_value_within(20).of(140), a_value_within(20).of(210), 255, 0])
+  end
+
+  it 'strokes nothing of a line scaled past any number' do
+    s = simulated_session(app)
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const g = Object.assign(document.createElement('canvas'), {width: 100, height: 100}).getContext('2d');
+        g.scale(1e300, 1);
+        g.lineWidth = 5;
+        g.moveTo(-1e100, 50);
+        g.lineTo(1e100, 50);
+        g.stroke();
+        return g.getImageData(50, 50, 1, 1).data[3];
+      })()
+    JS
+    expect(got).to eq(0)
+  end
+
   it 'finds a point in a path scaled past any number, and none in one scaled to nothing' do
     s = simulated_session(app)
     s.visit '/'
