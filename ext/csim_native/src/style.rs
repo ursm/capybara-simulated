@@ -2875,14 +2875,12 @@ impl StyleEngine {
 
     // A shorthand's value in `style`, as CSSOM's `getPropertyValue` gives it: its longhands' resolved values serialized
     // as the shorthand — None where they do not make one. …except `text-decoration`'s colour, which Chrome and Firefox
-    // both leave out while it is `currentcolor` (`<del>`'s is `line-through`), however it resolves: taken COMPUTED, it is
-    // the initial the shortest serialization omits. (`text-emphasis` keeps its resolved one in both: `none rgb(0, 0, 0)`.)
+    // both leave out while it is `currentcolor` (`<del>`'s is `line-through`), however it resolves: the initial the shortest
+    // serialization omits. (`text-emphasis` keeps its resolved one in both: `none rgb(0, 0, 0)`.)
     fn shorthand_value(&self, style: &ComputedValues, shorthand: ShorthandId) -> Option<String> {
         self.serialize_shorthand(shorthand, |longhand| {
-            Some(if longhand == LonghandId::TextDecorationColor {
-                let mut computed = String::new();
-                style.computed_or_resolved_value(longhand, None, &mut computed).ok()?;
-                computed
+            Some(if longhand == LonghandId::TextDecorationColor && style.get_text().text_decoration_color.is_currentcolor() {
+                "currentcolor".to_owned()
             } else {
                 declared_or_remembered(style, longhand, style.computed_value_to_string(PropertyDeclarationId::Longhand(longhand)))
             })
