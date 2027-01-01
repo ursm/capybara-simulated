@@ -1059,6 +1059,10 @@ impl RealmArena {
         self.row_frame(mark, r[1] as u32).point(x, y).map(|p| text_row_point(r, p)).is_some_and(|[px, py]| px >= r[3] && px < r[3] + r[6] && py >= r[4] && py < r[4] + r[9])
     }
 
+    // The text node the run's offset `at` is in: None where that is a generated box's text, or a control's value.
+    pub(crate) fn text_of_run(&self, g: &TextView, run: usize, at: u32) -> Option<NodeId> {
+        self.run_place(g, run, at).map(|(node, _)| node).filter(|&node| self.get(node).is_some_and(|n| n.kind == crate::dom::NodeKind::Text))
+    }
     // The place the run's offset `at` is in its source: a text node and the offset in its data, or a control and the
     // offset in its value.
     fn run_place(&self, g: &TextView, run: usize, at: u32) -> Option<(NodeId, u32)> {
@@ -1159,6 +1163,21 @@ impl RealmArena {
             out.extend(blank.or_else(|| g.spaces_of(node).find_map(|k| self.space_rect(g, &g.spaces[k].1, node, from, to))));
         }
         out
+    }
+
+    // What `node`'s text takes up on its lines together, `[x, y, w, h]` in the layout's coordinates, each piece its font's content
+    // box tall — None for text not rendered.
+    pub(crate) fn text_box(&self, g: &TextView, node: NodeId) -> Option<[f64; 4]> {
+        let rects = g.pieces_of(node).filter_map(|i| {
+            let r = &g.rows[i];
+            let mark = g.mark(r[0] as usize)?;
+            let (a, b) = self.run_range(mark, node, 0, u32::MAX)?;
+            let [left, right] = self.piece_rect(g, i, a, b)?;
+            let [top, h] = mark.band_of(r);
+            Some(text_row_rect(r, [left, top, right - left, h]))
+        });
+        let [x0, y0, x1, y1] = rects.map(|[x, y, w, h]| [x, y, x + w, y + h]).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])?;
+        Some([x0, y0, x1 - x0, y1 - y0])
     }
 
     // Where along the line what the piece `i` holds of its run's places `a..b` is, or the caret at `a` where `b` is the same.

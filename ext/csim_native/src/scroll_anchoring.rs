@@ -18,8 +18,8 @@
 // no read asked for is made there, its `scroll` event the next update's; in contents nobody sees it waits until someone
 // reads or sees them (skipped_scrollers.rs), and its anchor is chosen then (`Unseen`).
 //
-// The anchor is an ELEMENT's box. Chrome also anchors to a TEXT node's line boxes, which no pass records unless asked
-// (text_geometry.rs): a scroller whose first visible content is bare text anchors to the block around it instead.
+// The anchor is an element's box, or a TEXT node's pieces on its lines together (text_geometry.rs `text_box`): the text of a
+// block that is only partly visible is a better anchor than the block, whose own top no text added in it moves.
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -30,11 +30,11 @@ use style::properties::ComputedValues;
 use style::values::computed::OverflowAnchor;
 
 use crate::deep_stack::on_deep_stack;
-use crate::dom::{NodeId, RealmArena};
-use crate::geometry::{box_children, box_style, contained, flat_inclusive_ancestor, flat_parent, has_offset, laid, placed_box, reach, scroll_range, scroll_shift, scrolled_children, transform_chain, transformed_rect};
+use crate::dom::{NodeId, NodeKind, RealmArena};
+use crate::geometry::{anchor_children, box_style, contained, flat_inclusive_ancestor, flat_parent, has_offset, laid, placed_box, reach, scroll_range, scroll_shift, transform_chain, transformed_rect};
 use crate::layout::{CLIP_SCROLLS, CLIP_X, CLIP_Y, POSITION_ABSOLUTE, POSITION_FIXED, POSITION_STICKY};
 use crate::scroll_into_view::{inset, rect_in, scroll_padding};
-use crate::walk::Side;
+use crate::walk::{Prior, Side};
 
 // A realm's scroll anchors, and since its last layout the suppression triggers fired and what left the tree.
 #[derive(Default)]
@@ -80,8 +80,8 @@ struct Anchor {
     node: NodeId,
     at: f64,
 }
-// …of a scroller in contents nobody sees, or that the layout to come may leave unseen (skipped_scrollers.rs): what it chooses
-// its anchor of once it is seen again, by where the last layout anybody saw had each — the one it kept, then the
+// …of a scroller in contents nobody sees, or that the layout to come may leave unseen (skipped_scrollers.rs), or whose anchor is a
+// text that layout may leave with nothing on a line (`is_blank`): what it chooses its anchor of once it is seen again, by where the last layout anybody saw had each — the one it kept, then the
 // candidates of a selection on that layout's boxes, in their order — whatever became of them meanwhile (Chrome, which
 // lays none of it out until then); and the suppression triggers fired since.
 #[derive(Default)]
@@ -204,15 +204,17 @@ fn moves_boxes(was: &ComputedValues, is: &ComputedValues) -> bool {
 // edge is that axis's far one (`vertical-rl`), where its padding edge on that side is in the layout's coordinates, and its
 // OPTIMAL VIEWING REGION — its scrollport less its `scroll-padding` (CSS Scroll Snap 1 §4) — where the page shows it, the
 // viewport for the root's.
-struct Scroller {
+struct Scroller<'a> {
     id: NodeId,
     axis: usize,
     far: bool,
     edge: f64,
     region: [f64; 4],
+    // …and the runs of the layout asked of, which say where its texts are (`TextGeometry`).
+    prior: Option<&'a Prior>,
 }
-impl Scroller {
-    fn of(arena: &RealmArena, id: NodeId) -> Option<Scroller> {
+impl<'a> Scroller<'a> {
+    fn of(arena: &RealmArena, prior: Option<&'a Prior>, id: NodeId) -> Option<Scroller<'a>> {
         let style = box_style(arena, id)?;
         let block_start = crate::walk::flow_sides(&style)[0];
         let (axis, far) = match block_start {
@@ -233,7 +235,7 @@ impl Scroller {
         let [x, y, w, h] = port;
         let edge = if far { [x + w, y + h][axis] } else { [x, y][axis] };
         let region = inset([x - sx, y - sy, w, h], scroll_padding(arena, id, [w, h]));
-        Some(Scroller { id, axis, far, edge, region })
+        Some(Scroller { id, axis, far, edge, region, prior })
     }
     // Its offset in its block axis.
     fn offset(&self, arena: &RealmArena) -> f64 {
@@ -249,9 +251,13 @@ impl Scroller {
         let shown = if Some(self.id) == arena.layout_root { Some(shown) } else { rect_in(arena, shown, self.id) };
         shown.map_or(rect, |[x, y, w, h]| [x + sx, y + sy, w, h])
     }
+    // Where the layout put `node`: an element's box, or a text's.
+    fn placed(&self, arena: &RealmArena, node: NodeId) -> Option<[f64; 4]> {
+        if is_text(arena, node) { arena.with_text(self.prior, |g| arena.text_box(g, node))? } else { placed_box(arena, node) }
+    }
     // Where the layout put `node`'s block-start edge, from this scroller's (`Anchor::at`).
     fn at(&self, arena: &RealmArena, node: NodeId) -> Option<f64> {
-        let [x, y, w, h] = self.transformed(arena, node, placed_box(arena, node)?);
+        let [x, y, w, h] = self.transformed(arena, node, self.placed(arena, node)?);
         let start = if self.far { [x + w, y + h][self.axis] } else { [x, y][self.axis] };
         Some(start - self.edge)
     }
@@ -270,7 +276,7 @@ enum Examined {
 // Before a layout replaces the boxes of the last: each scroller whose offset in its block axis is not 0, and whose
 // `overflow-anchor` is not `none`, holds its anchor — the one it kept, where that is still in its reach, else one selected
 // on these boxes. Every other scroller holds none, and one that waited to be seen what it held as it was last.
-pub(crate) fn hold(arena: &mut RealmArena) {
+pub(crate) fn hold(arena: &mut RealmArena, prior: Option<&Prior>) {
     if arena.scrolled_nodes.is_empty() && arena.scroll_anchors.held.is_empty() {
         arena.scroll_anchors.detached.clear();
         return;
@@ -288,14 +294,15 @@ pub(crate) fn hold(arena: &mut RealmArena) {
             continue;
         }
         let anchored = (!opted_out(arena, s) && !resting.contains(&s))
-            .then(|| Scroller::of(arena, s))
+            .then(|| Scroller::of(arena, prior, s))
             .flatten()
             .filter(|sc| sc.offset(arena) != 0.0)
             .and_then(|sc| {
                 let kept = held.get(&s).map(|h| h.anchor.node).filter(|&node| reachable(arena, &sc, node));
                 let node = kept.or_else(|| select(arena, &sc))?;
                 let anchor = Anchor { node, at: sc.at(arena, node)? };
-                let unseen = may_wait.of(arena, s).map(|_| Box::new(Unseen::of(arena, &sc, anchor)));
+                let waits = may_wait.of(arena, s).is_some() || is_blank(arena, node);
+                let unseen = waits.then(|| Box::new(Unseen::of(arena, &sc, anchor)));
                 Some(Held { anchor, offset: sc.offset(arena), unseen })
             });
         match anchored {
@@ -312,7 +319,7 @@ pub(crate) fn hold(arena: &mut RealmArena) {
 // block-start edge in its block axis — none where it did not move, or a suppression trigger fired, which invalidates the
 // anchor, as the scroller being one no more does (Chrome and Firefox). The move clamps it to the range the scroller's box
 // has now (scroll_boxes.rs `layout_move`). One nobody sees waits. The triggers are spent.
-pub(crate) fn adjust(arena: &mut RealmArena) -> Vec<(NodeId, [f64; 2])> {
+pub(crate) fn adjust(arena: &mut RealmArena, prior: Option<&Prior>) -> Vec<(NodeId, [f64; 2])> {
     let triggers = std::mem::take(&mut *arena.scroll_anchors.triggers.borrow_mut());
     let mut held = std::mem::take(&mut arena.scroll_anchors.held);
     let mut moves = Vec::new();
@@ -323,7 +330,7 @@ pub(crate) fn adjust(arena: &mut RealmArena) -> Vec<(NodeId, [f64; 2])> {
             }
             return true;
         }
-        settled(arena, s, h, &triggers, &mut moves)
+        settled(arena, prior, s, h, &triggers, &mut moves)
     });
     arena.scroll_anchors.held = held;
     arena.scroll_anchors.adjusted.extend(moves.iter().map(|&(s, _)| s));
@@ -332,11 +339,11 @@ pub(crate) fn adjust(arena: &mut RealmArena) -> Vec<(NodeId, [f64; 2])> {
     moves
 }
 // …and those of `ready`, which waited.
-pub(crate) fn adjust_waiting(arena: &mut RealmArena, ready: &[NodeId]) -> Vec<(NodeId, [f64; 2])> {
+pub(crate) fn adjust_waiting(arena: &mut RealmArena, prior: Option<&Prior>, ready: &[NodeId]) -> Vec<(NodeId, [f64; 2])> {
     let mut held = std::mem::take(&mut arena.scroll_anchors.held);
     let mut moves = Vec::new();
     for s in ready {
-        if held.get_mut(s).is_some_and(|h| !settled(arena, *s, h, &Triggers::default(), &mut moves)) {
+        if held.get_mut(s).is_some_and(|h| !settled(arena, prior, *s, h, &Triggers::default(), &mut moves)) {
             held.remove(s);
         }
     }
@@ -347,7 +354,7 @@ pub(crate) fn adjust_waiting(arena: &mut RealmArena, ready: &[NodeId]) -> Vec<(N
 // last go round (`Round`) are anchored no more until they are scrolled.
 pub(crate) fn rest(arena: &mut RealmArena, now: f64, followed: impl Fn(&RealmArena, NodeId) -> bool) {
     for s in std::mem::take(&mut arena.scroll_anchors.adjusted) {
-        let Some(offset) = Scroller::of(arena, s).filter(|_| followed(arena, s)).map(|sc| sc.offset(arena)) else { continue };
+        let Some(offset) = Scroller::of(arena, None, s).filter(|_| followed(arena, s)).map(|sc| sc.offset(arena)) else { continue };
         let round = arena.scroll_anchors.rounds.entry(s).or_insert(Round { base: offset, times: 0, at: now });
         if now - round.at > ROUND_GAP_MS {
             *round = Round { base: offset, times: 0, at: now };
@@ -364,13 +371,13 @@ pub(crate) fn rest(arena: &mut RealmArena, now: f64, followed: impl Fn(&RealmAre
     }
 }
 // Whether scroller `s` keeps the anchor it `held` where the layout put it, the move that takes noted in `moves`.
-fn settled(arena: &RealmArena, s: NodeId, held: &mut Held, triggers: &Triggers, moves: &mut Vec<(NodeId, [f64; 2])>) -> bool {
-    let Some(sc) = Scroller::of(arena, s).filter(|_| has_offset(arena, s)) else { return false };
+fn settled(arena: &RealmArena, prior: Option<&Prior>, s: NodeId, held: &mut Held, triggers: &Triggers, moves: &mut Vec<(NodeId, [f64; 2])>) -> bool {
+    let Some(sc) = Scroller::of(arena, prior, s).filter(|_| has_offset(arena, s)) else { return false };
     if let Some(mut unseen) = held.unseen.take() {
         unseen.triggers.extend(triggers);
         let Some(anchor) = unseen.chosen(arena, &sc) else { return false };
         held.anchor = anchor;
-        return settled(arena, s, held, &unseen.triggers, moves);
+        return settled(arena, prior, s, held, &unseen.triggers, moves);
     }
     let Held { anchor, offset, .. } = held;
     let Some(at) = sc.at(arena, anchor.node) else { return false };
@@ -405,6 +412,15 @@ fn suppressed(arena: &RealmArena, scroller: NodeId, anchor: NodeId, triggers: &T
 // or it left the tree since (`ScrollAnchors::detached`).
 fn boxless(arena: &RealmArena, id: NodeId, style: &ComputedValues) -> bool {
     style.get_box().clone_display().is_none() || arena.scroll_anchors.detached.contains(&id)
+}
+
+fn is_text(arena: &RealmArena, id: NodeId) -> bool {
+    arena.get(id).is_some_and(|n| n.kind == NodeKind::Text)
+}
+
+// Whether `id` is a text with nothing in it now, or white space alone, which may be on no line.
+fn is_blank(arena: &RealmArena, id: NodeId) -> bool {
+    arena.get(id).is_some_and(|n| n.kind == NodeKind::Text && n.data.iter().all(|&u| matches!(u, 0x09 | 0x0A | 0x0C | 0x0D | 0x20)))
 }
 
 // Whether `id` opts out of anchoring — `overflow-anchor: none` (§3): a scroller, for its own anchor; any other element,
@@ -451,9 +467,14 @@ fn within(arena: &RealmArena, sc: &Scroller, from: Option<NodeId>, mut stop: imp
 // as things are now too (`boxless`), though the last layout's box is still there to read.
 fn reachable(arena: &RealmArena, sc: &Scroller, node: NodeId) -> bool {
     let root = Some(sc.id) == arena.layout_root;
-    if (node == sc.id && !root) || !arena.get(node).is_some_and(|n| laid(arena, n).is_some()) {
-        return false;
+    if is_text(arena, node) {
+        let kept = !arena.scroll_anchors.detached.contains(&node) && sc.placed(arena, node).is_some();
+        return kept && flat_parent(arena, node).is_some_and(|p| p == sc.id || in_reach(arena, sc, p));
     }
+    (node != sc.id || root) && arena.get(node).is_some_and(|n| laid(arena, n).is_some()) && in_reach(arena, sc, node)
+}
+// …as element `node` is, and what is round it.
+fn in_reach(arena: &RealmArena, sc: &Scroller, node: NodeId) -> bool {
     let gone = |n| box_style(arena, n).is_none_or(|s| boxless(arena, n, &s));
     !gone(node) && within(arena, sc, Some(node), |n| gone(n) || excludes(arena, sc, n))
 }
@@ -470,7 +491,14 @@ fn select(arena: &RealmArena, sc: &Scroller) -> Option<NodeId> {
     anchor
 }
 fn top_candidates(arena: &RealmArena, sc: &Scroller) -> Vec<NodeId> {
-    if Some(sc.id) == arena.layout_root { vec![sc.id] } else { with_contained(arena, sc.id, scrolled_children(arena, sc.id)) }
+    if Some(sc.id) == arena.layout_root { vec![sc.id] } else { with_contained(arena, sc.id, scrolled(arena, sc.id)) }
+}
+
+// What box `id` holds that its own scrolling moves: all but a fieldset's rendered legend.
+fn scrolled(arena: &RealmArena, id: NodeId) -> Vec<NodeId> {
+    let mut children = anchor_children(arena, id);
+    children.retain(|&c| !arena.get(c).and_then(|n| laid(arena, n)).is_some_and(|b| b.legend));
+    children
 }
 
 // The anchor a PRIORITY CANDIDATE yields (§2.1): the focused element where it is editable (Chrome: in an editing host),
@@ -506,7 +534,7 @@ fn find(arena: &RealmArena, sc: &Scroller, c: NodeId, anchor: &mut Option<NodeId
         Examined::Descend => {}
     }
     // (…deep content first: a descendant fully or partly visible is a better anchor than the box around it)
-    let deeper = with_contained(arena, c, box_children(arena, c));
+    let deeper = with_contained(arena, c, anchor_children(arena, c));
     deeper.into_iter().any(|n| on_deep_stack(|| find(arena, sc, n, anchor))) || examined == Examined::Constrain
 }
 // …and all it could come to, were those before one gone: each candidate that is an anchor, in tree order.
@@ -517,7 +545,7 @@ fn survey(arena: &RealmArena, sc: &Scroller, candidates: Vec<NodeId>, found: &mu
             found.push((c, examined));
         }
         if matches!(examined, Examined::Constrain | Examined::Descend) {
-            on_deep_stack(|| survey(arena, sc, with_contained(arena, c, box_children(arena, c)), found));
+            on_deep_stack(|| survey(arena, sc, with_contained(arena, c, anchor_children(arena, c)), found));
         }
     }
 }
@@ -533,6 +561,10 @@ fn with_contained(arena: &RealmArena, c: NodeId, mut children: Vec<NodeId>) -> V
 // where it lies wholly inside it; else an anchor unless its content holds a better one. A non-atomic inline is no
 // anchor, only the way to what it holds.
 fn examine(arena: &RealmArena, sc: &Scroller, c: NodeId) -> Examined {
+    if is_text(arena, c) {
+        let there = !arena.scroll_anchors.detached.contains(&c);
+        return sc.placed(arena, c).filter(|_| there).map_or(Examined::Skip, |rect| seen(arena, sc, c, rect));
+    }
     let Some(style) = box_style(arena, c) else { return Examined::Skip };
     if boxless(arena, c, &style) || style.get_box().overflow_anchor == OverflowAnchor::None || stays_put(arena, sc, c, &style) {
         return Examined::Skip;
@@ -546,7 +578,11 @@ fn examine(arena: &RealmArena, sc: &Scroller, c: NodeId) -> Examined {
             h = h.max(bottom - b.y);
         }
     }
-    let [x, y, w, h] = sc.transformed(arena, c, [b.x, b.y, b.w, h]);
+    seen(arena, sc, c, [b.x, b.y, b.w, h])
+}
+// …by how much of its `rect`, in the layout's coordinates, is in the region.
+fn seen(arena: &RealmArena, sc: &Scroller, c: NodeId, rect: [f64; 4]) -> Examined {
+    let [x, y, w, h] = sc.transformed(arena, c, rect);
     let [sx, sy] = scroll_shift(arena, c);
     let [x, y] = [x - sx, y - sy];
     let [rx, ry, rw, rh] = sc.region;

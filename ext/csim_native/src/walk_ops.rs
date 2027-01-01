@@ -148,7 +148,7 @@ pub(crate) fn settle_waiting(scope: &mut v8::PinScope<'_, '_>, cid: i32, read: O
         return;
     }
     clamp_scrolls(scope, cid, &ready);
-    for (scroller, to) in crate::scroll_anchoring::adjust_waiting(realm(scope, cid), &ready) {
+    for (scroller, to) in adjusted(scope, cid, |arena, prior| crate::scroll_anchoring::adjust_waiting(arena, prior, &ready)) {
         crate::scroll_boxes::layout_move(scope, cid, scroller, to);
     }
     for (container, to) in crate::scroll_snap::snap_waiting(realm(scope, cid), &ready) {
@@ -201,7 +201,7 @@ fn settle_scrolls(scope: &mut v8::PinScope<'_, '_>, cid: i32, rested: &[crate::s
     let waited = std::mem::replace(&mut arena.waiting_scrollers, waiting);
     let seen: Vec<_> = arena.scrolled_nodes.iter().copied().filter(|&id| !arena.waiting_scrollers.holds(id)).collect();
     clamp_scrolls(scope, cid, &seen);
-    for (scroller, to) in crate::scroll_anchoring::adjust(realm(scope, cid)) {
+    for (scroller, to) in adjusted(scope, cid, crate::scroll_anchoring::adjust) {
         crate::scroll_boxes::layout_move(scope, cid, scroller, to);
     }
     if realm(scope, cid).scroll_snaps.any() {
@@ -209,6 +209,12 @@ fn settle_scrolls(scope: &mut v8::PinScope<'_, '_>, cid: i32, rested: &[crate::s
             crate::scroll_boxes::scroll_move(scope, cid, container, to.map(Some));
         }
     }
+}
+// The moves `adjust` has of realm `cid`'s scrollers, by the layout's boxes and its runs.
+fn adjusted(scope: &mut v8::PinScope<'_, '_>, cid: i32, adjust: impl FnOnce(&mut RealmArena, Option<&walk::Prior>) -> Vec<(NodeId, [f64; 2])>) -> Vec<(NodeId, [f64; 2])> {
+    let d = dom(scope);
+    let prior = d.walk_reuse.get(&cid).and_then(|r| r.last());
+    d.arena.enter_known(cid).map_or_else(Vec::new, |arena| adjust(arena, prior))
 }
 // …in a rendering update: laid out where something since the last layout may move one (scroll_stirs.rs); where boxes were turned
 // alone, each clamped to the range it has with them so.
@@ -413,7 +419,7 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
     // (…each scroller's anchor and what it is snapped to held on the boxes of the last settled layout: `settle_scrolls`)
     if arena.scroll_rests.is_none() {
         arena.scroll_rests = Some(crate::scroll_snap::rests(arena));
-        crate::scroll_anchoring::hold(arena);
+        crate::scroll_anchoring::hold(arena, d.walk_reuse.get(&cid).and_then(|r| r.last()));
     }
     arena.renew_opened();
     // (…and its style engine, for a style the traversal leaves to whoever asks: a `::placeholder`'s)
