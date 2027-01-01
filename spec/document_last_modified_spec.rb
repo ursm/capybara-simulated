@@ -27,7 +27,8 @@ RSpec.describe 'document.lastModified' do
       body = name == 'top' ? '<iframe src="/imf"></iframe><iframe srcdoc="x"></iframe>' : name
       headers = {'content-type' => 'text/html'}
       headers['last-modified'] = dates[name] if dates[name]
-      [200, headers, ["<!DOCTYPE html><meta charset=utf-8><body>#{body}"]]
+      headers.update('content-type' => 'text/xml', 'last-modified' => dates['imf']) if name == 'xml'
+      [200, headers, [name == 'xml' ? '<x/>' : "<!DOCTYPE html><meta charset=utf-8><body>#{body}"]]
     })
   end
 
@@ -54,6 +55,17 @@ RSpec.describe 'document.lastModified' do
     session.visit '/top'
     expect(last_modified('frames[0]')).to eq(time)
     expect(last_modified('frames[1]')).to be_within(5000).of(Time.now.to_i * 1000)
+  end
+
+  it "is an XMLHttpRequest's document's" do
+    session.visit '/none'
+    session.execute_script(<<~JS)
+      const x = new XMLHttpRequest();
+      x.open('GET', '/xml', false);
+      x.send();
+      window.held = {document: x.responseXML};
+    JS
+    expect(last_modified('held')).to eq(time)
   end
 
   it "is a pop-up's" do

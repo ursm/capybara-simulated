@@ -263,6 +263,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "docParseUrl", doc_parse_url);
     crate::dom::register(scope, ns, "setDocText", set_doc_text);
     crate::dom::register(scope, ns, "docLastModified", doc_last_modified);
+    crate::dom::register(scope, ns, "docModified", doc_modified);
     crate::dom::register(scope, ns, "currentScript", current_script);
     crate::dom::register(scope, ns, "setCurrentScript", set_current_script);
     crate::dom::register(scope, ns, "ignoreDestructiveWrites", ignore_destructive_writes);
@@ -403,6 +404,12 @@ fn doc_last_modified(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
         Some(time) => rv.set_double(time),
         None => rv.set_null(),
     }
+}
+// __dom.docModified(docNid, value): …it was at the time a response's Last-Modified gives, `value`.
+fn doc_modified(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(doc) = nid_arg(scope, &args, 0) else { return };
+    let time = crate::response_headers::last_modified(&args.get(1).to_rust_string_lossy(scope));
+    crate::dom::dom(scope).arena.document_states.1.entry(doc).or_default().last_modified = time;
 }
 
 // __dom.docIsHtml(docNid) -> whether the document is an HTML document: its content type no XML MIME type, as the
