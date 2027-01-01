@@ -396,6 +396,8 @@
 - `:open` matches a select no more once it is a list box.
 - A hidden row of a table, or a group of them, that a page's own style displays is visible, where it was collapsed.
 - A custom element that a script inserted with it takes out has its `connectedCallback` called before its `disconnectedCallback`.
+- `textLength` of an SVG text is 0 once the attribute is taken away or is no length, as in Chrome and Firefox, and a negative length
+  given an `SVGLength` by `valueAsString` is its initial value.
 
 ### Content Security Policy
 
