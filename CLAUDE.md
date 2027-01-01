@@ -913,6 +913,8 @@ Firefox 162, but for those that give a date:
 - An IntersectionObserver in a frame of another site clips its target to what the page shows of the frame, in the frame's own coordinates,
   where IntersectionObserver §3.2.7 has "Map intersectionRect to the coordinate space of container" for any frame
   (`intersection_observer_spec.rb`; 2027-01-01).
+- A page's parser inserts an element its own constructor or callback has put elsewhere already, moving it, where HTML has "element's parent is
+  non-null" among the conditions to return at (`live_parse_build_spec.rb`; 2027-01-01).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.

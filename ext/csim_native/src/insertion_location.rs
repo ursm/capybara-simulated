@@ -24,6 +24,7 @@ impl Redirections {
     pub(crate) fn redirect(&mut self, node: NodeId, to: Location) {
         self.0.insert(node, to);
     }
+    // `node` taken from where it was: nothing goes there for it any more.
     pub(crate) fn forget(&mut self, node: NodeId) {
         self.0.remove(&node);
     }

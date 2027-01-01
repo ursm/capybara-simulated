@@ -99,7 +99,7 @@ fn type_name(node_type: u32) -> &'static str {
 // Whether `node` is a host-including inclusive ancestor of `of`: its inclusive ancestor, or one of the host of the
 // fragment its root is — a shadow root's host, a template's contents' template — and so on up. (…a node with no
 // children, no shadow root and no contents is one only of itself: no walk, as `is_inclusive_ancestor`)
-fn host_including_ancestor(arena: &RealmArena, node: NodeId, of: NodeId) -> bool {
+pub(crate) fn host_including_ancestor(arena: &RealmArena, node: NodeId, of: NodeId) -> bool {
     if arena.get(node).is_some_and(|n| n.children.is_empty() && n.shadow_root.is_none() && n.template_content.is_none()) {
         return node == of;
     }
@@ -691,13 +691,7 @@ pub(crate) fn record_child_list(
     }
     if renewals.is_some_and(|r| r != crate::dom::dom(scope).arena.sheet_renewals) {
         // (…the walk to the target's root only here, where a sheet came or went: never on the commonest change)
-        let arena = realm(scope, cid);
-        let (in_shadow, shadow_hosts) = (arena.get(arena.root_of(target)).is_some_and(|r| r.host.is_some()), arena.shadow_hosts);
-        let dom = crate::dom::dom(scope);
-        dom.arena.stale_cascade(cid, in_shadow);
-        if shadow_hosts {
-            dom.arena.stale_cascade(cid, true);
-        }
+        realm(scope, cid).stale_cascade_of(target);
     }
     // (…the record's arrays made only where an observer is to have it)
     if !crate::mutation_observers::observed(realm(scope, cid), target, &crate::mutation_observers::Change::ChildList) {

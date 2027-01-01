@@ -390,6 +390,7 @@ const INTERFACES = [
   ['trusted-types', 'TrustedHTML', { classOnly: true, asAsked: 'trustedTypes' }],
   ['trusted-types', 'TrustedScript', { classOnly: true, asAsked: 'trustedTypes' }],
   ['trusted-types', 'TrustedScriptURL', { classOnly: true, asAsked: 'trustedTypes' }],
+  ['trusted-types-ed', 'TrustedHTMLParserOptions', { classOnly: true, asAsked: 'trustedTypes' }],
   ['trusted-types', 'TrustedTypePolicyFactory', { shell: true, platform: 0, asAsked: 'trustedTypes' }],
   ['trusted-types', 'TrustedTypePolicy', { shell: true, platform: 2, asAsked: 'trustedTypes', slots: ['name'] }],
   ['scroll-animations', 'ScrollTimeline', { shell: true, platform: 1, asAsked: 'scrollTimelines' }],
@@ -1068,7 +1069,44 @@ const EDITORS_DRAFT_ADDITIONS = {
   // https://svgwg.org/svg2-draft/interact.html#InterfaceSVGScriptElement
   'svg-referrer-policy-ed': `
     partial interface SVGImageElement { attribute DOMString referrerPolicy; };
-    partial interface SVGScriptElement { attribute DOMString referrerPolicy; };`
+    partial interface SVGScriptElement { attribute DOMString referrerPolicy; };`,
+  // https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-parsing-and-serialization: a member of Element's is
+  // ShadowRoot's too
+  'html-insertion-ed': ['Element', 'ShadowRoot'].map((target) => `
+    partial interface ${target} {
+      [CEReactions] undefined appendHTML(DOMString html, optional SetHTMLOptions options = {});
+      [CEReactions] undefined prependHTML(DOMString html, optional SetHTMLOptions options = {});
+      [CEReactions, NewObject] WritableStream streamHTML(optional SetHTMLOptions options = {});
+      [NewObject] WritableStream streamAppendHTML(optional SetHTMLOptions options = {});
+      [NewObject] WritableStream streamPrependHTML(optional SetHTMLOptions options = {});
+      [CEReactions] undefined appendHTMLUnsafe((TrustedHTML or DOMString) html, optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions) options = {});
+      [CEReactions] undefined prependHTMLUnsafe((TrustedHTML or DOMString) html, optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions) options = {});
+      [CEReactions, NewObject] WritableStream streamHTMLUnsafe(optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions) options = {});
+      [NewObject] WritableStream streamAppendHTMLUnsafe(optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions) options = {});
+      [NewObject] WritableStream streamPrependHTMLUnsafe(optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions) options = {});
+    };`).join('') + `
+    partial interface mixin NonDocumentTypeChildNode {
+      [CEReactions] undefined beforeHTML(DOMString html, optional SetHTMLOptions options = {});
+      [CEReactions] undefined afterHTML(DOMString html, optional SetHTMLOptions options = {});
+      [CEReactions] undefined replaceWithHTML(DOMString html, optional SetHTMLOptions options = {});
+      [NewObject] WritableStream streamBeforeHTML(optional SetHTMLOptions options = {});
+      [NewObject] WritableStream streamAfterHTML(optional SetHTMLOptions options = {});
+      [CEReactions, NewObject] WritableStream streamReplaceWithHTML(optional SetHTMLOptions options = {});
+      [CEReactions] undefined beforeHTMLUnsafe((TrustedHTML or DOMString) html, optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions) options = {});
+      [CEReactions] undefined afterHTMLUnsafe((TrustedHTML or DOMString) html, optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions) options = {});
+      [CEReactions] undefined replaceWithHTMLUnsafe((TrustedHTML or DOMString) html, optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions) options = {});
+      [NewObject] WritableStream streamBeforeHTMLUnsafe(optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions) options = {});
+      [NewObject] WritableStream streamAfterHTMLUnsafe(optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions) options = {});
+      [CEReactions, NewObject] WritableStream streamReplaceWithHTMLUnsafe(optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions) options = {});
+    };`,
+  // https://w3c.github.io/trusted-types/dist/spec/#trusted-html-parser-options
+  'trusted-types-ed': `
+    [Exposed=Window] interface TrustedHTMLParserOptions {};
+    partial interface TrustedTypePolicy {
+      [Exposed=Window] TrustedHTMLParserOptions createParserOptions(optional SetHTMLUnsafeOptions options = {}, any... arguments);
+    };
+    partial dictionary TrustedTypePolicyOptions { CreateParserOptionsCallback createParserOptions; };
+    callback CreateParserOptionsCallback = SetHTMLUnsafeOptions? (SetHTMLUnsafeOptions options, any... arguments);`
 };
 for (const [spec, text] of Object.entries(EDITORS_DRAFT_ADDITIONS)) all[spec] = parseIdl(text);
 // …and the members no spec has that Chrome and pages built on it call (Blink's IDL; Firefox has
@@ -1172,6 +1210,16 @@ const REDEFINITIONS = {
       [CEReactions] attribute (TrustedScriptURL or USVString) src;
       [CEReactions] attribute (TrustedScript or DOMString) text;
     };`,
+  // https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-parsing-and-serialization
+  'html-insertion-ed': ['Element', 'ShadowRoot'].map((target) => `
+    partial interface ${target} {
+      [CEReactions] undefined setHTMLUnsafe((TrustedHTML or DOMString) html, optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions) options = {});
+    };`).join('') + `
+    partial dictionary SetHTMLUnsafeOptions { (Sanitizer or SanitizerConfig or SanitizerPresets) sanitizer; };
+    partial dictionary ParseHTMLUnsafeOptions { (Sanitizer or SanitizerConfig or SanitizerPresets) sanitizer; };
+    partial interface Document {
+      static Document parseHTMLUnsafe((TrustedHTML or DOMString) html, optional (ParseHTMLUnsafeOptions or TrustedHTMLParserOptions) options = {});
+    };`,
   // (…a list's `auto` written as a string, which the draft's IDL leaves out and Chrome and Firefox take)
   'scroll-animations-engines': `
     partial dictionary ViewTimelineOptions {
@@ -1208,6 +1256,12 @@ for (const [spec, defs] of Object.entries(all)) {
 // (…an editor's-draft addition @webref/idl has caught up with is an error: the entry goes)
 for (const spec of Object.keys(EDITORS_DRAFT_ADDITIONS)) {
   for (const d of all[spec]) {
+    if (!d.partial) {
+      if (Object.entries(all).some(([other, defs]) => other !== spec && defs.some((o) => o.name === d.name && !o.partial))) {
+        throw new Error(`${d.name}: @webref/idl has it now — remove it from EDITORS_DRAFT_ADDITIONS`);
+      }
+      continue;
+    }
     const others = [definitions.get(d.name) || dictionaries.get(d.name), ...(additions.get(d.name) || []).filter((a) => a.partial && a.partial !== spec).map((a) => a.def)];
     for (const m of d.members) {
       if (others.some((o) => o && o.members.some((x) => x.name === m.name))) {
@@ -1242,7 +1296,7 @@ for (const [spec, text] of Object.entries(REDEFINITIONS)) {
       const { members } = defined.find((o) => o.members.some((x) => x.name === m.name)) ?? defined[0];
       const at = members.findIndex((o) => o.name === m.name);
       const types = (o) => [o, ...(o.arguments ?? [])].map((t) => typeName(t.idlType)).join();
-      const same = (o) => types(o) === types(m) && o.required === m.required;
+      const same = (o) => types(o) === types(m) && o.required === m.required && JSON.stringify(o.default) === JSON.stringify(m.default);
       if (at === -1 || same(members[at])) throw new Error(`${d.name}.${m.name}: nothing for ${spec} to redefine now — remove it from REDEFINITIONS`);
       members[at] = m;
     }

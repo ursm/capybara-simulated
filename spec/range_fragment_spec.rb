@@ -48,6 +48,23 @@ RSpec.describe 'Range fragments' do
     expect(got).to eq([['p http://www.w3.org/1999/xhtml'], 'SyntaxError', ['svg http://www.w3.org/1999/xhtml']])
   end
 
+  # (…HTML: "If the parser was created as part of the XML fragment parsing algorithm, then the element's already started must be
+  # set to true": Chrome; Firefox runs it)
+  it 'runs no script of an XML fragment' do
+    xhtml = '<html xmlns="http://www.w3.org/1999/xhtml"><body><div id="d"/></body></html>'
+    s = simulated_session(->(_env) { [200, {'content-type' => 'application/xhtml+xml'}, [xhtml]] })
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const r = document.createRange(), d = document.getElementById('d');
+        r.selectNodeContents(d);
+        d.append(r.createContextualFragment('<script>window.ran = true</script>'));
+        return [window.ran ?? 'not run', d.firstChild.async];
+      })()
+    JS
+    expect(got).to eq(['not run', false])
+  end
+
   it 'gives a contextual fragment scripts that are "force async"' do
     s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><body>']] })
     s.visit '/'
