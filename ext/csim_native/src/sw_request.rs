@@ -246,6 +246,8 @@ fn request_of(ruby: &Ruby, params: RHash) -> Result<SwRequest, Error> {
 pub(crate) struct RbSwChain {
     chain: std::cell::RefCell<SwChain>,
     consumer: Consumer,
+    // How the worker's rules routed its last hop (sw_router.rs `Routed`), on the wire.
+    routed: std::cell::RefCell<Option<String>>,
 }
 // The client of a chain the host runs, as `SwChain.new` takes it.
 type RequestClient = (String, String, Vec<Option<String>>, Option<String>, Option<u64>);
@@ -273,14 +275,16 @@ impl RbSwChain {
         let mut request = request_of(ruby, params)?;
         let origin = client.as_ref().map(|c| c.1.clone()).unwrap_or_default();
         request.client = client;
-        Ok(RbSwChain { chain: std::cell::RefCell::new(SwChain::new(request, origin, csp)), consumer })
+        Ok(RbSwChain { chain: std::cell::RefCell::new(SwChain::new(request, origin, csp)), consumer, routed: std::cell::RefCell::default() })
     }
     fn wire(&self) -> String {
         self.chain.borrow().request.wire()
     }
     // (…a reply that is none or no JSON as one that lets the request through: the worker gave no answer)
     fn take(ruby: &Ruby, rb_self: &Self, reply: Option<magnus::RString>) -> Result<Value, Error> {
-        let Some(reply) = WireReply::of(reply).filter(|r| !r.given("fallthrough")) else { return Ok(ruby.qnil().as_value()) };
+        let reply = WireReply::of(reply);
+        rb_self.routed.replace(reply.as_ref().and_then(WireReply::routed));
+        let Some(reply) = reply.filter(|r| !r.given("fallthrough")) else { return Ok(ruby.qnil().as_value()) };
         if reply.given("networkError") {
             return Ok(blocked(ruby)?.as_value());
         }
@@ -425,6 +429,10 @@ impl RbSwChain {
     fn fallthrough(&self) -> Option<String> {
         self.chain.borrow().network_request()
     }
+    // #routed -> how the worker's rules routed its last hop, nil for a worker of no rules.
+    fn routed(&self) -> Option<String> {
+        self.routed.borrow().clone()
+    }
 }
 // The headers of the response an opaque answer hides that its consumer's checks read: its Content-Type and
 // `X-Content-Type-Options`.
@@ -486,6 +494,10 @@ impl WireReply {
     // Its type, `default` for none given (a constructed response's), and whether its URL list is more than one.
     pub(crate) fn response_type(&self) -> &str {
         Some(self.text("type")).filter(|t| !t.is_empty()).unwrap_or("default")
+    }
+    // How the worker's rules routed the request it answers (sw_router.rs `Routed`), none where it has none.
+    pub(crate) fn routed(&self) -> Option<String> {
+        self.0.get("routed").and_then(Json::as_str).map(str::to_owned)
     }
     pub(crate) fn redirected(&self) -> bool {
         self.0.get("redirected") == Some(&Json::Bool(true))
@@ -638,6 +650,11 @@ fn answer_times_for_ruby(reply: Option<magnus::RString>) -> Vec<f64> {
     times.iter().filter_map(Json::as_f64).collect()
 }
 
+// Capybara::Simulated::Native.sw_answer_routed(reply) -> how the worker's rules routed the request its `reply` answers.
+fn answer_routed_for_ruby(reply: Option<magnus::RString>) -> Option<String> {
+    WireReply::of(reply).and_then(|reply| reply.routed())
+}
+
 // Capybara::Simulated::Native.race_leg_wire(response) -> the network leg of a race-network-and-fetch-handler route
 // (`rack_fetch`'s Hash) as a worker's reply carries a response, JSON (response-wire.js `rawFromWire` takes it back): its
 // fields as they are, its bytes base64 — its text's where the Hash holds no bytes beside it (a pure-ASCII text body) —
@@ -664,6 +681,7 @@ pub(crate) fn race_leg_wire_for_ruby(response: RHash) -> Result<String, Error> {
     if o.get("type").is_none_or(Json::is_null) {
         o.insert("type".into(), Json::from("basic"));
     }
+    o.insert("routed".into(), Json::from(crate::sw_router::Routed::RACED.wire()));
     o.insert("body_b64".into(), Json::from(crate::data_url::base64_encode(&bytes.or(text).unwrap_or_default())));
     if let Some(render) = render {
         o.insert("render_b64".into(), Json::from(crate::data_url::base64_encode(&render)));
@@ -731,6 +749,7 @@ fn ruby_of(ruby: &Ruby, json: &Json) -> Result<Value, Error> {
 pub(crate) fn define(native: magnus::RModule, ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("sw_navigation_answer", magnus::function!(navigation_answer_for_ruby, 2))?;
     native.define_module_function("sw_answer_times", magnus::function!(answer_times_for_ruby, 1))?;
+    native.define_module_function("sw_answer_routed", magnus::function!(answer_routed_for_ruby, 1))?;
     native.define_module_function("race_leg_wire", magnus::function!(race_leg_wire_for_ruby, 1))?;
     let class = native.define_class("SwChain", ruby.class_object())?;
     class.define_singleton_method("new", magnus::function!(RbSwChain::new, 1))?;
@@ -738,6 +757,7 @@ pub(crate) fn define(native: magnus::RModule, ruby: &Ruby) -> Result<(), Error> 
     class.define_method("take", magnus::method!(RbSwChain::take, 1))?;
     class.define_method("network", magnus::method!(RbSwChain::network, 1))?;
     class.define_method("fallthrough", magnus::method!(RbSwChain::fallthrough, 0))?;
+    class.define_method("routed", magnus::method!(RbSwChain::routed, 0))?;
     Ok(())
 }
 

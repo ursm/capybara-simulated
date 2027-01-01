@@ -1107,7 +1107,7 @@ impl Navigation {
     // document's timing reads it (navigation_timing.rs `navigated_of`) — `fetched` whether a response made it, its
     // body's sizes on the wire and decoded, `took` how long its servers did, `interim` the first interim response of the last, `cached` whether it came of a cache ("cache") or was revalidated there ("validated"), and
     // its service worker's part of it (`Fetched`: Browser's `NavigationTimes`).
-    fn navigated(ruby: &Ruby, rb_self: &Self, fetched: bool, encoded: f64, decoded: f64, took: [f64; 3], interim: Option<f64>, cached: Option<String>, worker: Option<(Option<f64>, f64)>, answer: Option<String>, began: Option<f64>) -> RArray {
+    fn navigated(ruby: &Ruby, rb_self: &Self, fetched: bool, encoded: f64, decoded: f64, took: [f64; 3], interim: Option<f64>, cached: Option<String>, worker: Option<(Option<f64>, f64, Option<String>)>, answer: Option<String>, began: Option<f64>) -> RArray {
         let m = rb_self.0.borrow();
         let kind = match m.handling {
             Some(Handling::Reload) => NavigationType::Reload,
@@ -1128,13 +1128,12 @@ impl Navigation {
             let _ = out.cat(&facts);
             let _ = out.cat(&f.took.map(|ms| ms.into_value_with(ruby)));
             let _ = out.push(f.cached);
-            let _ = match worker {
-                Some((dispatched, left)) => out.cat(&[dispatched, Some(left)].map(|ms| ms.into_value_with(ruby))),
-                None => out.cat(&[ruby.qnil(), ruby.qnil()]),
-            };
+            let (dispatched, left, routed) = worker.map_or((None, None, None), |(dispatched, left, routed)| (dispatched, Some(left), routed));
+            let _ = out.cat(&[dispatched, left].map(|ms| ms.into_value_with(ruby)));
             let _ = out.push(answer);
             let _ = out.push(began);
             let _ = out.push(interim);
+            let _ = out.push(routed);
         }
         out
     }

@@ -5876,7 +5876,8 @@ module Capybara
       # for its consumer (`SwChain#take`): the worker's, or — a hop past the first let through — `network`'s of the request at
       # it; nil where the worker let the first through. With what a Resource Timing entry tells of a chain of hops
       # (`'passed'`): how long after its request was made, on `clock`, the last was offered to the worker, and it answered or
-      # let it go.
+      # let it go — and, for a worker of router rules, how they routed it (`'routed'`), of one let through at the first too:
+      # `{'let_go' => true}` beside it, no answer.
       private def sw_chain_answer(chain, clock, network)
         began = offered = clock.call
         hops  = 0
@@ -5888,10 +5889,11 @@ module Capybara
         end
         left = clock.call
         unless step
-          at   = chain.fallthrough or return nil
+          at   = chain.fallthrough or return (chain.routed && {'let_go' => true, 'routed' => chain.routed})
           step = chain.network(network.call(JSON.parse(at)))
         end
         step['passed'] = [offered - began, left - began] if hops > 1
+        step['routed'] = chain.routed if chain.routed
         step
       end
 
@@ -7536,8 +7538,9 @@ module Capybara
         redirected, responded, = times.took(server_slept)
         return {'timing' => fetch.timing(redirected, responded, times.interim)} unless times.worker
 
+        dispatched, left, routed = times.worker
         # (…its redirects' time before that hop was offered)
-        {'timing' => fetch.timing(0.0, responded, times.interim), 'worker' => [redirected, redirected + times.worker.last, times.worker.first.nil?], 'answered' => times.answer}
+        {'timing' => fetch.timing(0.0, responded, times.interim), 'worker' => [redirected, redirected + left, dispatched.nil?, routed], 'answered' => times.answer}
       end
 
       # HTML "navigate" as the engine runs it (navigate.rs `Navigation`), one algorithm for every navigable's navigation
@@ -7670,7 +7673,8 @@ module Capybara
       # let go or none's, the network's, told by how long the navigation's servers had slept (`Browser#server_slept`).
       class NavigationTimes
         # The last hop's time with the service worker it was offered to, `[its fetch event's dispatch, its answer or its
-        # letting go]` since it was offered, the first nil where the worker was gone in the wait for it — nil for one offered
+        # letting go, how that one's rules routed it]` — the times since it was offered, the first nil where the worker was
+        # gone in the wait for it, the last nil where it has no rules (sw_router.rs `Routed`) — nil for one offered
         # to none; what the last response is: a service worker's own (`'made'`), one of the network's it handed on
         # (`'relayed'`), nil the network's; and when the navigation began, on its window's clock (agent_clock.rs
         # `navigationClock`), nil where no worker was asked — and when the last hop was offered to one there.
@@ -7695,8 +7699,8 @@ module Capybara
 
         # …which took it up as its fetch event was `dispatched`, and answered it with the head of a response `left` ms after
         # it was offered, its body in `received` after that — or let it go then, `answer` nil.
-        def answered(dispatched, left, received, answer)
-          @worker   = [dispatched, left]
+        def answered(dispatched, left, received, answer, routed = nil)
+          @worker   = [dispatched, left, routed]
           @received = received
           @answer   = answer
         end
@@ -7729,7 +7733,7 @@ module Capybara
         def interim = @interim_at && !@answer ? @interim_at - @asked_at : nil
 
         private def hop_ended(slept)
-          @redirected += @worker.last if @worker
+          @redirected += @worker[1] if @worker
           @redirected += @received if @answer
           @redirected += slept - @asked_at if @asked_at
           @worker = @answer = @asked_at = @interim_at = @offered_at = nil
@@ -7859,14 +7863,14 @@ module Capybara
         # (…how long it waited since, the worker's window's clock another's than this one's where that is another window)
         waited = navigation_clock - times.offered_at
         asked  = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond)
-        answer, kind, dispatched, left, received = sw_host.service_worker_navigation_fetch(target, handle, scope, waited, **request)
+        answer, kind, dispatched, left, received, routed = sw_host.service_worker_navigation_fetch(target, handle, scope, waited, **request)
         # (…back at the navigation no earlier than it came: agent_clock.rs `navigationAnswered` — the real time it took none
         # of a script's here, whose clock that is)
         @runtime.call 'agentExcuse', Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond) - asked
         @runtime.call 'navigationAnswered', times.offered_at + left + received if left
         hop.status, hop.headers, hop.document, url = answer if answer
         # (…let go with no word of it: a worker stalled, or gone in the wait)
-        times.answered dispatched || waited, left || navigation_clock - times.offered_at, received || 0.0, kind
+        times.answered dispatched || waited, left || navigation_clock - times.offered_at, received || 0.0, kind, routed
         answer && [hop.status, hop.headers, url]
       end
       # …offered to one now, or as its wait for one still activating began.
@@ -8197,11 +8201,11 @@ module Capybara
         # error, an opaque redirect's real redirect written in — the engine's (`Native.sw_navigation_answer`).
         # (…the leg's response in as long after the event as its server took: it was fetched beside it)
         leg, slept = @worker_host.race_winner(0, fetch_id, reply || WorkerHost::FALLTHROUGH)
-        return [Native.sw_navigation_answer(leg, true), 'relayed', waited, waited + slept, 0.0] if leg
+        return [Native.sw_navigation_answer(leg, true), 'relayed', waited, waited + slept, 0.0, Native.sw_answer_routed(leg)] if leg
 
         dispatched, head, answered = Native.sw_answer_times(reply).map {|at| waited + at - asked }
         answer = Native.sw_navigation_answer(reply, false)
-        [answer, (answer[3] ? 'relayed' : 'made' if answer), dispatched, head, answered && answered - head]
+        [answer, (answer[3] ? 'relayed' : 'made' if answer), dispatched, head, answered && answered - head, Native.sw_answer_routed(reply)]
       end
 
       def worker_terminate(handle)
@@ -9412,13 +9416,14 @@ module Capybara
         result = slot[:result] or return nil
         if result[:worker]
           worker  = result
+          result  = nil
           asked   = virtual_clock
           answer  = module_worker_answer(url, r['integrity'].to_s, worker)
           now     = r['now'].to_f
           offered, left = answer&.fetch('passed', nil)
           over    = now + virtual_clock - asked
-          leg     = [offered ? now + offered : 0.0, left ? now + left : over]
-          result  = answer && {sw: answer}
+          leg     = [offered ? now + offered : 0.0, left ? now + left : over, false, answer&.fetch('routed', nil)]
+          result  = {sw: answer} if answer && !answer['let_go']
           unless result
             landed = module_passthrough(url, slot[:realm], worker[:network], id, slot[:began])
             if landed.is_a?(Float)
@@ -10906,7 +10911,7 @@ module Capybara
           if controller.positive? && http_url?(abs)
             answer = sw_worker_chain(controller, handle, csp: csp, kind: 'module', url: abs, destination: destination, credentials: credentials, referrer_source: referrer, referrer_policy: request_policy) {|request| rack_fetch_request(request, '') }
           end
-          if answer
+          if answer && !answer['let_go']
             raise ModuleScriptUnavailable, abs if answer['blocked']
 
             next [answer['body'].to_s, answer['url'].to_s.empty? ? abs : answer['url'].to_s, answer['contentType'].to_s, Native.referrer_policy_header(answer['referrerPolicy'].to_s).to_s]

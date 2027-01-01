@@ -2,6 +2,8 @@
 // header lists, its `contentType` (the response's MIME type minimized), its `contentEncoding`, and whether its
 // `Timing-Allow-Origin` lets the document see its timing. The bindings (performance.js) make the entries.
 
+use crate::sw_router::Routed;
+
 // A `Server-Timing` metric: its name, its `dur` (0 for none) and its `desc` ('' for none).
 #[derive(Debug, PartialEq)]
 pub(crate) struct Metric {
@@ -172,31 +174,35 @@ impl Chain {
 
 // A request's time with the service worker it was offered to (Service Workers "Handle Fetch"): when the hop it ended on
 // was offered to it — 0 for its first, offered as it was made — and when the worker answered or let it go, on its client's
-// clock; and whether it was `gone` by then, a navigation's wait for one still activating over with no fetch event of it.
+// clock; whether it was `gone` by then, a navigation's wait for one still activating over with no fetch event of it; and how
+// the worker's rules routed it, where it has any.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct WorkerLeg {
     from: f64,
     left: f64,
     gone: bool,
+    routed: Option<Routed>,
 }
 impl WorkerLeg {
-    // …as the bindings have it, `[from, left, gone]` (sw-client.js `swFetchChain`, whose workers never are),
+    // …as the bindings have it, `[from, left, gone, routed]` (sw-client.js `swFetchChain`, whose workers are never gone),
     // and as they are told it: undefined for none.
     pub(crate) fn of(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>) -> Option<Self> {
         let pair = v8::Local::<v8::Array>::try_from(value).ok()?;
         let [from, left] = [0, 1].map(|i| pair.get_index(scope, i).and_then(|t| t.number_value(scope)).unwrap_or(0.0));
         let gone = pair.get_index(scope, 2).is_some_and(|gone| gone.is_true());
-        Some(WorkerLeg { from, left, gone })
+        let routed = pair.get_index(scope, 3).filter(|routed| routed.is_string()).and_then(|routed| Routed::of(&routed.to_rust_string_lossy(scope)));
+        Some(WorkerLeg { from, left, gone, routed })
     }
     // …told since its request was made, at `start`.
     pub(crate) fn after(self, start: f64) -> Self {
         WorkerLeg { from: start + self.from, left: start + self.left, ..self }
     }
     pub(crate) fn value<'s>(scope: &mut v8::PinScope<'s, '_>, leg: Option<Self>) -> v8::Local<'s, v8::Value> {
-        let Some(WorkerLeg { from, left, gone }) = leg else { return v8::undefined(scope).into() };
+        let Some(WorkerLeg { from, left, gone, routed }) = leg else { return v8::undefined(scope).into() };
         let [from, left] = [from, left].map(|t| v8::Number::new(scope, t).into());
         let gone = v8::Boolean::new(scope, gone).into();
-        v8::Array::new_with_elements(scope, &[from, left, gone]).into()
+        let routed = routed.and_then(|routed| v8::String::new(scope, &routed.wire())).map_or_else(|| v8::undefined(scope).into(), Into::into);
+        v8::Array::new_with_elements(scope, &[from, left, gone, routed]).into()
     }
 }
 
@@ -262,7 +268,8 @@ impl Answer {
 // the network's from then. `workerStart` is when its last hop was offered to it, told a page of any resource of its own
 // but a frame's document that may not be timed: it is the page's own worker's (Chrome, and WPT
 // service-workers/resource-timing.sub; the text's "opaque timing info" has none; no `workerStart` in Firefox 162), and
-// none of a network error's.
+// none of a network error's, nor of one the worker's rules had go to no fetch event (`Routed`) — which are asked as it is
+// offered, and the cache one names looked up at once.
 const REDIRECT_MS: f64 = 0.1;
 // …and a response's headers, or an interim response, as long after the request as its server slept, where it did, and a
 // tick.
@@ -278,7 +285,7 @@ pub(crate) fn entry_fields(f: &Facts) -> Vec<(&'static str, Field)> {
     let exposed = !f.failed && !f.opaque && !(f.chain.crossed && (f.document || f.no_cors));
     // (…a redirect's a tick of the clock at least, as its answer took time to come)
     // (…those a worker answered with followed, its last hop's start)
-    let leg = f.worker.map_or(WorkerLeg { from: f.start, left: f.start, gone: true }, |w| WorkerLeg { from: w.from.max(f.start), left: w.left.max(f.start), ..w });
+    let leg = f.worker.map_or(WorkerLeg { from: f.start, left: f.start, gone: true, routed: None }, |w| WorkerLeg { from: w.from.max(f.start), left: w.left.max(f.start), ..w });
     let redirected = allowed && f.redirected;
     let hopped = leg.from > f.start && f.chain.redirected == 0.0;
     let fetched = match redirected {
@@ -290,7 +297,8 @@ pub(crate) fn entry_fields(f: &Facts) -> Vec<(&'static str, Field)> {
     let after = |slept: f64| requested + if slept > 0.0 { slept + RESPONDED_MS } else { 0.0 };
     let responded = if f.answered.is_some() { leg.left.max(fetched).min(f.end) } else { after(f.chain.responded).min(f.end) };
     let interim = f.chain.interim.filter(|_| allowed && f.answered.is_none()).map(|slept| after(slept).min(responded));
-    let offered = !leg.gone && !f.failed && (allowed || !f.document);
+    let offered = !leg.gone && !f.failed && (allowed || !f.document) && !leg.routed.is_some_and(Routed::past_event);
+    let routed = leg.routed.filter(|_| allowed);
     let only = |yes: bool, time: f64| Number(if yes { time } else { 0.0 });
     let at = |yes: bool| only(yes, fetched);
     let cached = f.cached.as_deref();
@@ -319,10 +327,10 @@ pub(crate) fn entry_fields(f: &Facts) -> Vec<(&'static str, Field)> {
         ("firstInterimResponseStart", Number(interim.unwrap_or(0.0))),
         ("responseStart", only(allowed, interim.unwrap_or(responded))),
         ("responseEnd", Number(f.end)),
-        ("workerRouterEvaluationStart", Number(0.0)),
-        ("workerCacheLookupStart", Number(0.0)),
-        ("workerMatchedRouterSource", Text(String::new())),
-        ("workerFinalRouterSource", Text(String::new())),
+        ("workerRouterEvaluationStart", only(routed.is_some(), leg.from.min(fetched))),
+        ("workerCacheLookupStart", only(routed.is_some_and(|r| r.matched == "cache"), leg.from.min(fetched))),
+        ("workerMatchedSourceType", Text(routed.map_or("", |r| r.matched).to_owned())),
+        ("workerFinalSourceType", Text(routed.map_or("", |r| r.answered).to_owned())),
         ("transferSize", Number(transfer)),
         ("encodedBodySize", Number(encoded)),
         ("decodedBodySize", Number(decoded)),
@@ -716,14 +724,14 @@ mod tests {
             let fields = entry_fields(&f);
             ["workerStart", "redirectEnd", "fetchStart", "requestStart", "responseStart", "responseEnd", "transferSize"].map(|key| number(&fields, key))
         };
-        let offered = |from, left, answered| Facts { worker: Some(WorkerLeg { from, left, gone: false }), answered, end: 30.0, ..facts() };
+        let offered = |from, left, answered| Facts { worker: Some(WorkerLeg { from, left, gone: false, routed: None }), answered, end: 30.0, ..facts() };
         // (…its worker's answer from then, let go the network's from then)
         assert_eq!(times(offered(10.0, 15.0, Some(Answer::Made))), [10.0, 0.0, 10.0, 10.0, 15.0, 30.0, 0.0]);
         assert_eq!(times(offered(10.0, 15.0, Some(Answer::Relayed))), [10.0, 0.0, 10.0, 10.0, 15.0, 30.0, 400.0]);
         let answered = Chain { allowed: true, responded: 5.0, ..Chain::default() };
         assert_eq!(times(Facts { chain: answered.clone(), ..offered(10.0, 15.0, None) }), [10.0, 0.0, 10.0, 15.0, 20.1, 30.0, 400.0]);
         // (…waited for in vain, the network's from then all the same)
-        let gone = Some(WorkerLeg { from: 10.0, left: 15.0, gone: true });
+        let gone = Some(WorkerLeg { from: 10.0, left: 15.0, gone: true, routed: None });
         assert_eq!(times(Facts { chain: answered, worker: gone, ..offered(10.0, 15.0, None) }), [0.0, 0.0, 10.0, 15.0, 20.1, 30.0, 400.0]);
         // (…the last hop's)
         assert_eq!(times(Facts { redirected: true, ..offered(20.0, 25.0, Some(Answer::Made)) }), [20.0, 20.0, 20.0, 20.0, 25.0, 30.0, 0.0]);
@@ -731,6 +739,23 @@ mod tests {
         let hidden = |document| Facts { chain: Chain { crossed: true, ..Chain::default() }, document, ..offered(10.0, 15.0, None) };
         assert_eq!((times(hidden(false))[0], times(hidden(true))[0], times(hidden(false))[4]), (10.0, 0.0, 0.0));
         assert_eq!(times(Facts { failed: true, ..offered(10.0, 15.0, None) })[0], 0.0);
+    }
+
+    #[test]
+    fn an_entry_tells_how_a_service_workers_rules_routed_it() {
+        let routed = |wire: &str, chain: Chain| {
+            let worker = Some(WorkerLeg { from: 10.0, left: 15.0, gone: false, routed: Routed::of(wire) });
+            let fields = entry_fields(&Facts { worker, chain, end: 30.0, ..facts() });
+            (["workerStart", "workerRouterEvaluationStart", "workerCacheLookupStart"].map(|key| number(&fields, key)), ["workerMatchedSourceType", "workerFinalSourceType"].map(|key| string(&fields, key)))
+        };
+        let own = || facts().chain;
+        let names = |matched: &str, answered: &str| [matched.to_owned(), answered.to_owned()];
+        assert_eq!(routed("", own()), ([10.0, 0.0, 0.0], names("", "")));
+        assert_eq!(routed(" ", own()), ([10.0, 10.0, 0.0], names("", "")));
+        assert_eq!(routed("fetch-event network", own()), ([10.0, 10.0, 0.0], names("fetch-event", "network")));
+        assert_eq!(routed("cache network", own()), ([0.0, 10.0, 10.0], names("cache", "network")));
+        // (…one the page may not time tells none of it)
+        assert_eq!(routed("network network", Chain { crossed: true, ..Chain::default() }), ([0.0, 0.0, 0.0], names("", "")));
     }
 
     #[test]

@@ -13,6 +13,7 @@
 use crate::dom::{dom, realm, realm_id, register, Dom, NodeId};
 use crate::resource_timing::{content_encoding, minimize_mime, server_timing, set_fields, timing_allowed, Answer, Field};
 use crate::subresource_obtain::{text, text_or_null};
+use crate::sw_router::Routed;
 
 // HTML's navigation timing type.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -83,7 +84,7 @@ pub(crate) const NAVIGATION_MS: f64 = 1.0;
 // and whether it came of a cache ("cache"), the HTTP cache's or its session history entry's, none of it over the wire, or was
 // revalidated there ("validated": resource_timing.rs) — and, its
 // last hop offered to a service worker, how long after that its fetch event was dispatched and it answered or let it go
-// (`worker`), whose answer the response is, when the navigation began, on its window's clock (agent_clock.rs
+// (`worker`) and how its rules routed it (`routed`), whose answer the response is, when the navigation began, on its window's clock (agent_clock.rs
 // `navigation_clock`), and how long after its last request the first interim response to it came, where one did.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Fetched {
@@ -98,6 +99,7 @@ pub(crate) struct Fetched {
     pub(crate) cached: Option<String>,
     // …its last hop's fetch event dispatched, none of a worker gone in the wait for it, and answered or let go.
     pub(crate) worker: Option<(Option<f64>, f64)>,
+    pub(crate) routed: Option<Routed>,
     pub(crate) answered: Option<Answer>,
     pub(crate) began: Option<f64>,
     pub(crate) interim: Option<f64>,
@@ -132,7 +134,7 @@ pub(crate) fn redirects_shown(urls: &[String], allow: &[Option<String>], unrefer
 // `navigated`, what the host hands `documentInit` of how a navigation came to its document: `[type]` one of no fetch,
 // `[type, status, redirects, crossed origins, encoded size, decoded size, Content-Encoding, Server-Timing, the three
 // times its servers took, whether the HTTP cache had it, the two of its service worker, whose answer it is (`Answer::of`),
-// when it began, its first interim response]` a response's, null for none.
+// when it began, its first interim response, how its service worker's rules routed it]` a response's, null for none.
 pub(crate) fn navigated_value<'s>(scope: &mut v8::PinScope<'s, '_>, kind: NavigationType, fetched: Option<&Fetched>) -> v8::Local<'s, v8::Value> {
     let mut items = vec![text(scope, kind.name())];
     if let Some(f) = fetched {
@@ -145,7 +147,7 @@ pub(crate) fn navigated_value<'s>(scope: &mut v8::PinScope<'s, '_>, kind: Naviga
         let [dispatched, left] = f.worker.map_or([None; 2], |(dispatched, left)| [dispatched, Some(left)]);
         let mut number = |n: Option<f64>| n.map_or_else(|| v8::null(scope).into(), |n| -> v8::Local<'_, v8::Value> { v8::Number::new(scope, n).into() });
         let [dispatched, left, began, interim] = [dispatched, left, f.began, f.interim].map(&mut number);
-        items.extend([dispatched, left, text_or_null(scope, f.answered.map(Answer::name)), began, interim]);
+        items.extend([dispatched, left, text_or_null(scope, f.answered.map(Answer::name)), began, interim, text_or_null(scope, f.routed.map(Routed::wire).as_deref())]);
     }
     v8::Array::new_with_elements(scope, &items).into()
 }
@@ -168,6 +170,7 @@ pub(crate) fn navigated_of(scope: &mut v8::PinScope<'_, '_>, facts: v8::Local<'_
         answered: item(14).and_then(|(.., name)| Answer::of(&name)),
         began: item(15).map(|(at, ..)| at),
         interim: item(16).map(|(at, ..)| at),
+        routed: item(17).and_then(|(.., wire)| Routed::of(&wire)),
     });
     (kind, fetched)
 }
@@ -182,8 +185,10 @@ pub(crate) struct NavigationTiming {
     kind: NavigationType,
     fetched: Option<Fetched>,
     content_type: Option<String>,
-    // When its last hop was offered to a service worker, 0 for one offered to none.
+    // When its last hop was offered to a service worker, and when that one's rules were asked about it: 0 for one offered to
+    // none, or routed to no fetch event, and for a worker of no rules.
     worker_start: f64,
+    router_start: f64,
     // When its response's headers were in, which its `responseStart` is but where an interim response came first; 0 for none.
     headers_start: f64,
     // Each attribute's time (`PERFORMANCE_TIMING_NAMES`), in milliseconds since the realm's time origin: 0 one not
@@ -197,7 +202,7 @@ impl NavigationTiming {
     // realm's clock and `unload` how long the `unload` of the document of its origin it replaced ran, where it did.
     fn new(serial: u32, url: &str, kind: NavigationType, fetched: Option<Fetched>, content_type: Option<String>, base: f64, unload: Option<f64>) -> Self {
         let mut times = [0.0; PERFORMANCE_TIMING_NAMES.len()];
-        let (mut worker_start, mut headers_start) = (0.0, 0.0);
+        let (mut worker_start, mut router_start, mut headers_start) = (0.0, 0.0, 0.0);
         if let Some(fetched) = &fetched {
             let [redirected, responded, received] = fetched.took;
             let fetch = base + redirected;
@@ -211,8 +216,11 @@ impl NavigationTiming {
             let dispatched = dispatch.unwrap_or(left);
             let (offered, left) = (fetch + FETCHED_AT, left.max(dispatched));
             let started = offered + dispatched;
-            if dispatch.is_some() {
+            if dispatch.is_some() && !fetched.routed.is_some_and(Routed::past_event) {
                 worker_start = offered;
+            }
+            if fetched.routed.is_some() {
+                router_start = offered;
             }
             times[FETCH_START..=CONNECT_END].fill(started);
             if url.get(..6).is_some_and(|s| s.eq_ignore_ascii_case("https:")) {
@@ -230,7 +238,7 @@ impl NavigationTiming {
             let base = base + fetched.as_ref().map_or(0.0, Fetched::waited);
             (times[UNLOAD_START], times[UNLOAD_END]) = (base + UNLOADED_AT, base + UNLOADED_AT + ran);
         }
-        NavigationTiming { serial, url: url.encode_utf16().collect(), queued: false, kind, fetched, content_type, worker_start, headers_start, times }
+        NavigationTiming { serial, url: url.encode_utf16().collect(), queued: false, kind, fetched, content_type, worker_start, router_start, headers_start, times }
     }
     // The time of attribute `at`: none of its response's end while it is still coming (`receiving`).
     pub(crate) fn time(&self, at: usize) -> f64 {
@@ -281,10 +289,10 @@ impl NavigationTiming {
             ("responseStart", time(RESPONSE_START)),
             // (…until it is in, 0: `receiving`, which the bindings ask as they read it)
             ("responseEnd", time(RESPONSE_END)),
-            ("workerRouterEvaluationStart", Number(0.0)),
-            ("workerCacheLookupStart", Number(0.0)),
-            ("workerMatchedRouterSource", words("")),
-            ("workerFinalRouterSource", words("")),
+            ("workerRouterEvaluationStart", Number(self.router_start)),
+            ("workerCacheLookupStart", Number(if fetched.routed.is_some_and(|r| r.matched == "cache") { self.router_start } else { 0.0 })),
+            ("workerMatchedSourceType", words(fetched.routed.map_or("", |r| r.matched))),
+            ("workerFinalSourceType", words(fetched.routed.map_or("", |r| r.answered))),
             ("transferSize", Number(match fetched.cached.as_deref() {
                 _ if self.fetched.is_none() || fetched.answered == Some(Answer::Made) => 0.0,
                 Some("validated") => 300.0,

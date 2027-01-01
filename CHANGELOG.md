@@ -528,6 +528,8 @@
 - The promise of a service worker's `skipWaiting()` is resolved once its `activate` event has been dispatched.
 - `new Request(request, {body})` leaves the body of `request` unread.
 - `referrerPolicy` of an SVG `<image>` and `<script>`.
+- A request a service worker's router rules were asked about tells in its timing what they made of it: `workerMatchedSourceType`,
+  `workerFinalSourceType`, `workerRouterEvaluationStart` and `workerCacheLookupStart`, and no `workerStart` where it ran no fetch event.
 
 ### Images
 
