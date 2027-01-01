@@ -25,10 +25,6 @@ IndexedDB/keypath.any.js:
 - 'Key path conversion: a self-referential array exhausts the stack'
 - "[dedicatedworker] Key path conversion: a self-referential array exhausts the stack"
 - "[serviceworker] Key path conversion: a self-referential array exhausts the stack"
-IndexedDB/sharedarraybuffer-key.https.html:
-- A SharedArrayBuffer can be used as an IndexedDB key
-- A SharedArrayBuffer in an array can be used as an IndexedDB key
-- A SharedArrayBuffer-backed view can be used as an IndexedDB key
 # IN SCOPE, against the test: `write()` of two items fails there, and one of an image that is none is a TypeError.
 # Current Clipboard APIs "write(data)": "If data's size is greater than 1, and the current operating system does not
 # support multiple native clipboard items on the system clipboard, then add data[0] to dataList"; and "If
@@ -408,14 +404,6 @@ content-security-policy/securitypolicyviolation/securitypolicyviolation-block-im
 - Non-redirected cross-origin URLs are not stripped.
 content-security-policy/securitypolicyviolation/securitypolicyviolation-block-image.sub.html:
 - Non-redirected same-origin URLs are not stripped.
-# IN SCOPE, against the test: CSP3 §5.4 "Strip URL for use in reports" has "If url's scheme is not an HTTP(S) scheme, then return
-# url's scheme", so `wss`, and takes off the fragment, the username and the password, not the query. The test wants a WebSocket
-# URL whole and no query, as Chrome 159 has them; Firefox 162 keeps a script file's query, and heeds no `sourceURL` in what a
-# violation says (2026-12-30).
-content-security-policy/securitypolicyviolation/source-file.html:
-- Basic WS URL
-- Basic WSS URL
-- Query
 content-security-policy/securitypolicyviolation/worklet-import-report-only.https.sub.html:
 - A CSP violation under report-only policy for a worklet's top-level module script
   dispatches one securitypolicyviolation event
@@ -529,12 +517,7 @@ css/css-anchor-position/anchor-scroll-012.html:
 - Switching position fallbacks after scrolling updates the scroller's scrollHeight
 css/css-anchor-position/anchor-scroll-014.html:
 - Changing the default anchor's display type keeps the remembered scroll offset
-css/css-anchor-position/anchor-scroll-single-axis-default-anchor.html:
-- 'inner scrollable in x only: #outer''s y scroll is still compensated'
-- 'inner scrollable in y only: #outer''s x scroll is still compensated'
 css/css-anchor-position/anchor-scroll-single-axis-mixed-anchor.html:
-- 'inner scrollable in x only: anchors have different nearest x scroll containers;
-  only y scroll is compensated'
 - 'inner scrollable in y only: anchors share outer for x; both axes are compensated'
 css/css-anchor-position/anchor-scroll-single-axis.html:
 - 'inner scrollable in x only: anchors share outer for y; y scroll is compensated'
@@ -1142,13 +1125,7 @@ css/css-conditional/container-queries/container-for-cue.html:
 - "== css/css-conditional/container-queries/container-for-cue-ref.html (both renderings
   blank)"
 css/css-conditional/container-queries/container-units-svglength.html:
-- 'CSS Container Queries Test: container-relative units in SVGLength'
 - Can modify value with container-relative units
-- calc() with container-relative units can be resolved
-- cqi,cqb can be resolved
-- cqmin,cqmax can be resolved
-- cqw,cqh can be resolved
-- unitType with container-relative units
 css/css-conditional/container-queries/custom-layout-container-001.https.html:
 - "== css/reference/ref-filled-green-100px-square-only.html"
 css/css-conditional/container-queries/display-none.html:
@@ -1214,11 +1191,6 @@ css/css-contain/content-visibility/content-visibility-containment-eligibility.ht
 - 'content-visibility: hidden tracks ::scroll-marker box eligibility on layout'
 css/css-contain/content-visibility/content-visibility-svg-gradient-unlock.html:
 - "== css/reference/ref-filled-green-100px-square-only.html"
-css/css-contain/content-visibility/content-visibility-svg-path.html:
-- checkEnclosure() should return true in a c-v:hidden subtree.
-- checkIntersection() should return true in a c-v:hidden subtree.
-- getEnclosureList() should return items in a c-v:hidden subtree.
-- getIntersectionList() should return items in a c-v:hidden subtree.
 css/css-flexbox/balance/balance-negative-margin-002.html:
 - "#flex > div 2"
 - "#flex > div 3"
@@ -1267,9 +1239,6 @@ css/css-flexbox/balance/flex-wrap-valid.html:
 - e.style['flex-wrap'] = "wrap-reverse balance" should set the property value
 css/css-flexbox/flex-item-compressible-002.html:
 - ".flexbox 12"
-css/css-flexbox/flex-minimum-size-single-axis-scroll-container.html:
-- ".item 2"
-- ".item 4"
 css/css-flexbox/getcomputedstyle/flexbox_computedstyle_align-content-flex-end.html:
 - 'flexbox | computed style | align-content: flex-end'
 css/css-flexbox/getcomputedstyle/flexbox_computedstyle_align-content-flex-start.html:
@@ -1350,9 +1319,6 @@ css/css-grid/alignment/self-baseline/grid-self-baseline-two-dimensional.html:
 - ".grid 7"
 - ".grid 8"
 - ".grid 9"
-css/css-grid/grid-items/grid-item-minimum-size-single-axis-scroll-container.html:
-- ".item 2"
-- ".item 4"
 css/css-grid/grid-model/grid-gutters-and-flex-content-001.html:
 - ".grid 7"
 - ".grid 8"
@@ -2147,8 +2113,6 @@ css/css-properties-values-api/initial-value-unit-arithmetic.html:
 - syntax:'<length>', initialValue:'calc(5px * 3px / 6px)' is valid
 css/css-pseudo/first-letter-001.html:
 - "== css/css-pseudo/first-letter-001-ref.html"
-css/css-pseudo/first-letter-allowed-properties.html:
-- textJustify should be applied to first-letter pseudo elements.
 css/css-pseudo/first-letter-and-sibling-display-change.html:
 - "== css/css-pseudo/first-letter-block-to-inline-ref.html"
 css/css-pseudo/first-letter-and-whitespace.html:
@@ -2156,10 +2120,6 @@ css/css-pseudo/first-letter-and-whitespace.html:
 css/css-pseudo/first-letter-animate.html:
 - "'color' + 'transform' animation"
 - "'color' animation"
-css/css-pseudo/first-line-allowed-properties.html:
-- textJustify should be applied to first-line pseudo elements (display:block)
-- textJustify should be applied to first-line pseudo elements (display:flex)
-- textJustify should be applied to first-line pseudo elements (display:inline)
 css/css-pseudo/first-line-font-relative-units-001.html:
 - "== css/css-pseudo/first-line-font-relative-units-001-ref.html"
 css/css-pseudo/first-line-with-inline-block-before.html:
@@ -2201,24 +2161,7 @@ css/css-shadow/part/part-details-content-before-invalidation.html:
 css/css-shadow/part/part-details-content-invalidation.html:
 - Mutating part attribute invalidates ::part()::details-content
 css/css-shadow/part/pseudo-classes-after-part.html:
-- '"::part(mypart):future" should be a valid selector'
-- '"::part(mypart):past" should be a valid selector'
 - '"::part(mypart):xr-overlay" should be a valid selector'
-css/css-shadow/part/pseudo-elements-after-part.html:
-- '"::part(mypart)::cue" should be a valid selector'
-- '"::part(mypart)::grammar-error" should be a valid selector'
-- '"::part(mypart)::search-text" should be a valid selector'
-- '"::part(mypart)::spelling-error" should be a valid selector'
-- '"::part(mypart)::target-text" should be a valid selector'
-- computed style for ::part()::grammar-error
-- computed style for ::part()::search-text
-- computed style for ::part()::spelling-error
-- computed style for ::part()::target-text
-css/css-shapes/parsing/shape-outside-computed.html:
-- Property shape-outside value 'path('M 10 10 h 80 v 80 h -80 Z')'
-- Property shape-outside value 'path('M10,10h80v80h-80z')'
-- Property shape-outside value 'path(evenodd, 'M10,10h80v80h-80zM25,25h50v50h-50z')'
-- Property shape-outside value 'path(nonzero, 'M10,10h80v80h-80z')'
 css/css-shapes/shape-outside/shape-box/shape-outside-border-box-oversized-float-direction.html:
 - The zero-width line is placed after an oversized right float in RTL
 css/css-shapes/shape-outside/shape-image/shape-image-024.html:
@@ -2348,14 +2291,6 @@ css/css-transitions/display-none-transition-finished.html:
 css/css-transitions/idlharness-2.html:
 - 'Partial dictionary TransitionEventInit: original dictionary defined'
 - 'Partial interface TransitionEvent: original interface defined'
-css/css-transitions/parsing/transition-timing-function-computed.html:
-- Property transition-timing-function value 'steps(calc(2 * sibling-index()), jump-none)'
-- Property transition-timing-function value 'steps(calc(2 * sign(1em - 1000px)), jump-none)'
-- Property transition-timing-function value 'steps(calc(2 * sign(1em - 1000px)), start)'
-- Property transition-timing-function value 'steps(sibling-index(), jump-none)'
-css/css-transitions/parsing/transition-timing-function-valid.html:
-- e.style['transition-timing-function'] = "steps(sibling-index(), jump-none)" should
-  set the property value
 css/css-transitions/properties-value-001.html:
 - text-decoration-inset percentage(%) / events
 - text-decoration-inset percentage(%) / values
@@ -2482,38 +2417,10 @@ css/css-typed-om/the-stylepropertymap/properties/list-style-type.html:
 - 'Can set ''list-style-type'' to the ''custom-ident'' keyword: custom-ident'
 - 'Can set ''list-style-type'' to the ''none'' keyword: none'
 css/css-typed-om/the-stylepropertymap/properties/logical.html:
-- 'Can set ''border-end-end-radius'' to a length: -3.14em'
-- 'Can set ''border-end-end-radius'' to a length: 0px'
-- 'Can set ''border-end-end-radius'' to a length: 3.14cm'
-- 'Can set ''border-end-end-radius'' to a length: calc(0px + 0em)'
 - 'Can set ''border-end-end-radius'' to a percent: -3.14%'
-- 'Can set ''border-end-end-radius'' to a percent: 0%'
-- 'Can set ''border-end-end-radius'' to a percent: 3.14%'
-- 'Can set ''border-end-end-radius'' to a percent: calc(0% + 0%)'
-- 'Can set ''border-end-start-radius'' to a length: -3.14em'
-- 'Can set ''border-end-start-radius'' to a length: 0px'
-- 'Can set ''border-end-start-radius'' to a length: 3.14cm'
-- 'Can set ''border-end-start-radius'' to a length: calc(0px + 0em)'
 - 'Can set ''border-end-start-radius'' to a percent: -3.14%'
-- 'Can set ''border-end-start-radius'' to a percent: 0%'
-- 'Can set ''border-end-start-radius'' to a percent: 3.14%'
-- 'Can set ''border-end-start-radius'' to a percent: calc(0% + 0%)'
-- 'Can set ''border-start-end-radius'' to a length: -3.14em'
-- 'Can set ''border-start-end-radius'' to a length: 0px'
-- 'Can set ''border-start-end-radius'' to a length: 3.14cm'
-- 'Can set ''border-start-end-radius'' to a length: calc(0px + 0em)'
 - 'Can set ''border-start-end-radius'' to a percent: -3.14%'
-- 'Can set ''border-start-end-radius'' to a percent: 0%'
-- 'Can set ''border-start-end-radius'' to a percent: 3.14%'
-- 'Can set ''border-start-end-radius'' to a percent: calc(0% + 0%)'
-- 'Can set ''border-start-start-radius'' to a length: -3.14em'
-- 'Can set ''border-start-start-radius'' to a length: 0px'
-- 'Can set ''border-start-start-radius'' to a length: 3.14cm'
-- 'Can set ''border-start-start-radius'' to a length: calc(0px + 0em)'
 - 'Can set ''border-start-start-radius'' to a percent: -3.14%'
-- 'Can set ''border-start-start-radius'' to a percent: 0%'
-- 'Can set ''border-start-start-radius'' to a percent: 3.14%'
-- 'Can set ''border-start-start-radius'' to a percent: calc(0% + 0%)'
 - 'Setting ''border-block'' to a length: 0px throws TypeError'
 - 'Setting ''border-block'' to a length: 3.14cm throws TypeError'
 - 'Setting ''border-block'' to a length: calc(0px + 0em) throws TypeError'
@@ -2708,35 +2615,9 @@ css/cssom/getComputedStyle-detached-subtree.html:
   none) from iframe''s window'
 css/cssom/getComputedStyle-pseudo-picker.html:
 - "::picker(select) on non-select element resolves the style"
-css/cssom/getComputedStyle-pseudo.html:
-- 'Unknown pseudo-element with a known identifier: grammar-error'
-- 'Unknown pseudo-element with a known identifier: spelling-error'
-css/cssom/getComputedStyle-realm.html:
-- getComputedStyle on a detached iframe Window preserves the receiver realm
-- getComputedStyle preserves pre-navigation realm when argument conversion navigates
-  receiver to about:blank
-- getComputedStyle preserves receiver realm when receiver iframe is detached during
-  argument conversion
-- getComputedStyle.call creates CSSStyleDeclaration in the receiver Window's realm
-css/cssom/getComputedStyle-resolved-min-size-auto.html:
-- Resolved value of min-width & min-height 'auto' keyword behaves as expected on element
-  with id="block-with-degenerate-aspect-ratio"
-- Resolved value of min-width & min-height 'auto' keyword behaves as expected on element
-  with id="block-with-two-part-degenerate-aspect-ratio"
-- Resolved value of min-width & min-height 'auto' keyword behaves as expected on element
-  with id="block-with-two-part-valid-aspect-ratio"
-- Resolved value of min-width & min-height 'auto' keyword behaves as expected on element
-  with id="block-with-valid-aspect-ratio"
-- Resolved value of min-width & min-height 'auto' keyword behaves as expected on element
-  with id="inline-with-degenerate-aspect-ratio"
-- Resolved value of min-width & min-height 'auto' keyword behaves as expected on element
-  with id="inline-with-valid-aspect-ratio"
 css/cssom/serialize-values.html:
 - 'font-family: ''Lucida Grande'''
 - 'outline-color: auto'
-css/cssom/shorthand-values.html:
-- 'The serialization of outline-width: 2px; outline-style: dotted; outline-color:
-  blue; should be canonical.'
 css/cssom/style-set-property.html:
 - set toString() returning whitespace for div.style.setProperty custom property
 css/cssom/stylesheet-load-error-origin-clean.html:
@@ -2870,20 +2751,6 @@ dom/events/scrolling/wheel-event-transactions-target-display-change.html:
 dom/events/scrolling/wheel-event-transactions-target-move.html:
 - Move the initial wheel event target.
 dom/idlharness.window.js:
-- NodeRange interface object length
-- NodeRange interface object name
-- 'NodeRange interface: attribute endContainer'
-- 'NodeRange interface: attribute startContainer'
-- 'NodeRange interface: existence and properties of interface object'
-- 'NodeRange interface: existence and properties of interface prototype object'
-- 'NodeRange interface: existence and properties of interface prototype object''s
-  "constructor" property'
-- 'NodeRange interface: existence and properties of interface prototype object''s
-  @@unscopables property'
-- 'Range interface: existence and properties of interface object'
-- 'Range interface: existence and properties of interface prototype object'
-- 'StaticRange interface: existence and properties of interface object'
-- 'StaticRange interface: existence and properties of interface prototype object'
 - Stringification of new XSLTProcessor()
 - XSLTProcessor interface object length
 - XSLTProcessor interface object name
@@ -2960,9 +2827,6 @@ dom/nodes/insertion-removing-steps/Node-appendChild-script-and-style.html:
   before its CSSStyleSheet is created
 - Earlier-inserted <script> (via a div) observes a later-inserted <link rel=stylesheet>
   before its CSSStyleSheet is created
-dom/nodes/moveBefore/moveBefore-image-map.html:
-- An image moved into a shadow root uses a map in the shadow root
-- An image stops using a map that is moved into a shadow root
 dom/nodes/moveBefore/role-updates-after-move.html:
 - header elements role should become sectionheader when moved into a section
 dom/nodes/moveBefore/selection-preserve.html:
@@ -2979,26 +2843,10 @@ dom/nodes/node-realm-mixed-across-adoption.html:
   container's creation realm
 - Text parsed into an adopted container takes the node-document realm, not the container's
   creation realm
-dom/xpath-evaluation-detached-nodes.html:
-- ORDERED_NODE_ITERATOR_TYPE with union of connected element and detached attribute
-- ORDERED_NODE_SNAPSHOT_TYPE does not crash with union containing disconnected element,
-  attribute, and child
-- ORDERED_NODE_SNAPSHOT_TYPE does not crash with union of connected and disconnected
-  nodes
-- ORDERED_NODE_SNAPSHOT_TYPE with union of connected element and detached attribute
-- ORDERED_NODE_SNAPSHOT_TYPE with union of connected element and disconnected element
-- TraversalSort with >10000 connected nodes and a detached attribute
-- TraversalSort with connected node and a disconnected subtree with >10000 nodes
-- UNORDERED_NODE_ITERATOR_TYPE with union of connected element and detached attribute
-- UNORDERED_NODE_SNAPSHOT_TYPE with union of connected element and detached attribute
 domparsing/DOMParser-parseFromString-xml-parsererror.html:
 - A lone surrogate is replaced with U+FFFD
 domparsing/XMLSerializer-serializeToString.html:
 - Drop inconsistent xmlns="..." by matching on local name
-domparsing/createContextualFragment-xhtml.xhtml:
-- A <body> element must be stripped, preserving its children
-- Stripping must recurse through nested <html> elements
-- The <head> and <body> nested inside a stray <html> element must be stripped too
 # Its iframe tests end in `promise_rejects_dom(t, "InvalidStateError", writer.close())` of a stream already errored, where the
 # Streams Standard's WritableStreamClose has 'If state is "closed" or "errored", return a promise rejected with a TypeError
 # exception' (as streams/writable-streams/close.any.js asks). Chrome 159 fails them too.
@@ -3313,21 +3161,10 @@ editing/run/formatblock.html:
 - '[["stylewithcss","true"],["defaultparagraphseparator","div"],["formatblock","<p>"]]
   "<div style=color:blue>[foo]</div>" queryCommandState("stylewithcss") before'
 editing/run/forwarddelete.html:
-- '[["defaultparagraphseparator","div"],["forwarddelete",""]] "<ol><li><p>foo[</ol><p>bar]<ol><li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["forwarddelete",""]] "<ol><li>foo[</ol><p>bar]<ol><li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["forwarddelete",""]] "<ol><li><p>foo[</ol><p>bar]<ol><li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["forwarddelete",""]] "<ol><li>foo[</ol><p>bar]<ol><li>baz</ol>"
-  compare innerHTML'
 - '[["forwarddelete",""]] "<b>foo[] </b> bar" compare innerHTML'
 - '[["forwarddelete",""]] "<div style=display:grid><span>{}<br></span></div><div>abc</div>"
   compare innerHTML'
 - '[["forwarddelete",""]] "<div style=display:inline-grid><span>{}<br></span></div><div>abc</div>"
-  compare innerHTML'
-- '[["forwarddelete",""]] "<ol><li>foo[</ol>bar]<ol><li>baz</ol>" compare innerHTML'
-- '[["forwarddelete",""]] "<ol><ol><li>foo[</ol><li>bar</ol>baz]<ol><li>quz</ol>"
   compare innerHTML'
 - '[["forwarddelete",""]] "<p>foo[]<br><table><tr><td>bar</table><p>baz" compare innerHTML'
 - '[["forwarddelete",""]] "foo[]<br><table><tr><td>bar</table>baz" compare innerHTML'
@@ -3455,50 +3292,6 @@ editing/run/insertlinebreak.html:
 - '[["stylewithcss","true"],["insertlinebreak",""]] "<p>[foo<span style=color:#aBcDeF>bar]</span>baz"
   queryCommandState("stylewithcss") before'
 editing/run/insertorderedlist.html:
-- '[["defaultparagraphseparator","div"],["insertorderedlist",""]] "<ol><li><div>[foo]</div>bar<li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertorderedlist",""]] "<ol><li>[foo<ol><li>bar</ol><li>baz]</ol><p>extra"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertorderedlist",""]] "<ol><li>[foo<ol><li>bar]</ol><li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertorderedlist",""]] "<ol><li>[foo<ol><li>bar]</ol>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertorderedlist",""]] "<ol><li>[foo]<br>bar<li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertorderedlist",""]] "<ol><li>[foo]<ol><li>bar</ol><li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertorderedlist",""]] "<ol><li>[foo]<ol><li>bar</ol>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertorderedlist",""]] "<ol><li>foo<br>[bar]<li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertorderedlist",""]] "<ol><li>foo<li>[bar]<ol><li>baz</ol><li>quz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertorderedlist",""]] "<ol><li>foo<ol><li>b[ar</ol><li>b]az</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertorderedlist",""]] "<ol><li>foo<ol><li>bar</ol>[baz]</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertorderedlist",""]] "<ol><li><div>[foo]</div>bar<li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertorderedlist",""]] "<ol><li>[foo<ol><li>bar</ol><li>baz]</ol><p>extra"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertorderedlist",""]] "<ol><li>[foo<ol><li>bar]</ol><li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertorderedlist",""]] "<ol><li>[foo<ol><li>bar]</ol>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertorderedlist",""]] "<ol><li>[foo]<br>bar<li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertorderedlist",""]] "<ol><li>[foo]<ol><li>bar</ol><li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertorderedlist",""]] "<ol><li>[foo]<ol><li>bar</ol>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertorderedlist",""]] "<ol><li>foo<br>[bar]<li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertorderedlist",""]] "<ol><li>foo<li>[bar]<ol><li>baz</ol><li>quz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertorderedlist",""]] "<ol><li>foo<ol><li>b[ar</ol><li>b]az</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertorderedlist",""]] "<ol><li>foo<ol><li>bar</ol>[baz]</ol>"
-  compare innerHTML'
 - '[["insertorderedlist",""]] "<div><ol style=''font-family: times; color: blue''><li>bar</li></ol><span
   style=''font-family: italic; color: green''>[baz]</span></div>" compare innerHTML'
 - '[["insertorderedlist",""]] "<div><span style=''font-family: times; color: blue''>[bar]</span></div>"
@@ -3558,10 +3351,6 @@ editing/run/insertparagraph.html:
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<span>foo[]</span>"
   compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<table><tr><td>[foo<td>bar]<tr><td>baz<td>quz</table>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<table><tr><td>[foo]</table>"
-  compare innerHTML'
 - '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<table><tr><td>fo[o</table>b]ar"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["insertparagraph",""]] "<blockquote>[]foo</blockquote>"
@@ -3587,10 +3376,6 @@ editing/run/insertparagraph.html:
 - '[["defaultparagraphseparator","p"],["insertparagraph",""]] "<script>foo[]bar</script>baz"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["insertparagraph",""]] "<span>foo[]</span>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertparagraph",""]] "<table><tr><td>[foo<td>bar]<tr><td>baz<td>quz</table>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertparagraph",""]] "<table><tr><td>[foo]</table>"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["insertparagraph",""]] "<table><tr><td>fo[o</table>b]ar"
   compare innerHTML'
@@ -3635,70 +3420,6 @@ editing/run/inserttext.html:
 - '[["stylewithcss","true"],["inserttext","a"]] "<p>[foo<span style=color:#aBcDeF>bar]</span>baz"
   queryCommandState("stylewithcss") before'
 editing/run/insertunorderedlist.html:
-- '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul id=abc><li>foo<li>[bar]<li>baz</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul style=color:blue><li>[foo]<li>bar<li>baz</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul style=color:blue><li>foo<li>bar<li>[baz]</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul style=text-indent:1em><li>[foo]<li>bar<li>baz</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul style=text-indent:1em><li>foo<li>bar<li>[baz]</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul><li><div>[foo]</div>bar<li>baz</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul><li>[foo<ul><li>bar</ul><li>baz]</ul><p>extra"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul><li>[foo<ul><li>bar]</ul><li>baz</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul><li>[foo<ul><li>bar]</ul>baz</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul><li>[foo]<br>bar<li>baz</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul><li>[foo]<ul><li>bar</ul><li>baz</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul><li>[foo]<ul><li>bar</ul>baz</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul><li>foo<br>[bar]<li>baz</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul><li>foo<li>[bar]<ul><li>baz</ul><li>quz</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul><li>foo<ul><li>b[ar</ul><li>b]az</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul><li>foo<ul><li>bar</ul>[baz]</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertunorderedlist",""]] "<ul id=abc><li>foo<li>[bar]<li>baz</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertunorderedlist",""]] "<ul style=color:blue><li>[foo]<li>bar<li>baz</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertunorderedlist",""]] "<ul style=color:blue><li>foo<li>bar<li>[baz]</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertunorderedlist",""]] "<ul style=text-indent:1em><li>[foo]<li>bar<li>baz</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertunorderedlist",""]] "<ul style=text-indent:1em><li>foo<li>bar<li>[baz]</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertunorderedlist",""]] "<ul><li><div>[foo]</div>bar<li>baz</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertunorderedlist",""]] "<ul><li>[foo<ul><li>bar</ul><li>baz]</ul><p>extra"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertunorderedlist",""]] "<ul><li>[foo<ul><li>bar]</ul><li>baz</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertunorderedlist",""]] "<ul><li>[foo<ul><li>bar]</ul>baz</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertunorderedlist",""]] "<ul><li>[foo]<br>bar<li>baz</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertunorderedlist",""]] "<ul><li>[foo]<ul><li>bar</ul><li>baz</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertunorderedlist",""]] "<ul><li>[foo]<ul><li>bar</ul>baz</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertunorderedlist",""]] "<ul><li>foo<br>[bar]<li>baz</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertunorderedlist",""]] "<ul><li>foo<li>[bar]<ul><li>baz</ul><li>quz</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertunorderedlist",""]] "<ul><li>foo<ul><li>b[ar</ul><li>b]az</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertunorderedlist",""]] "<ul><li>foo<ul><li>bar</ul>[baz]</ul>"
-  compare innerHTML'
 - '[["insertunorderedlist",""]] "<ol><li>[foo<ol><li>bar]</ol><li>baz</ol>" compare
   innerHTML'
 - '[["insertunorderedlist",""]] "<ol><li>[foo<ol><li>bar]</ol><li>baz</ol>" queryCommandState("insertunorderedlist")
@@ -3720,25 +3441,9 @@ editing/run/insertunorderedlist.html:
 - '[["insertunorderedlist",""]] "<ol><li>foo<ol><li>bar</ol>[baz]</ol>" compare innerHTML'
 - '[["insertunorderedlist",""]] "<ol><li>foo<ol><li>bar</ol>[baz]</ol>" queryCommandState("insertunorderedlist")
   after'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["insertunorderedlist",""]]
-  "<ul style=color:blue><li>foo<li>[bar]<li>baz</ul>" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["insertunorderedlist",""]]
-  "<ul style=text-indent:1em><li>foo<li>[bar]<li>baz</ul>" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["insertunorderedlist",""]]
-  "<ul style=color:blue><li>foo<li>[bar]<li>baz</ul>" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["insertunorderedlist",""]]
-  "<ul style=text-indent:1em><li>foo<li>[bar]<li>baz</ul>" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["insertunorderedlist",""]]
-  "<ul style=color:blue><li>foo<li>[bar]<li>baz</ul>" compare innerHTML'
 - '[["stylewithcss","true"],["defaultparagraphseparator","div"],["insertunorderedlist",""]]
   "<ul style=color:blue><li>foo<li>[bar]<li>baz</ul>" queryCommandState("stylewithcss")
   before'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["insertunorderedlist",""]]
-  "<ul style=text-indent:1em><li>foo<li>[bar]<li>baz</ul>" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["insertunorderedlist",""]]
-  "<ul style=color:blue><li>foo<li>[bar]<li>baz</ul>" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["insertunorderedlist",""]]
-  "<ul style=text-indent:1em><li>foo<li>[bar]<li>baz</ul>" compare innerHTML'
 editing/run/italic.html:
 - '[["italic",""]] "fo[o<span style=font-style:italic>b]ar</span>baz" compare innerHTML'
 - '[["stylewithcss","false"],["italic",""]] "<i><p>foo[<b>bar</b>}</p><p>baz</p></i>"
@@ -3751,8 +3456,6 @@ editing/run/italic.html:
   style=font-style:italic>b]ar</span>" compare innerHTML'
 - '[["stylewithcss","true"],["italic",""]] "<i><p>foo[<b>bar</b>}</p><p>baz</p></i>"
   compare innerHTML'
-- '[["stylewithcss","true"],["italic",""]] "<i>fo[o</i><address>b]ar</address>" compare
-  innerHTML'
 - '[["stylewithcss","true"],["italic",""]] "<i>{<p>foo</p><p>bar</p>}<p>baz</p></i>"
   compare innerHTML'
 - '[["stylewithcss","true"],["italic",""]] "<p>[foo</p> <p>bar]</p>" queryCommandState("stylewithcss")
@@ -3760,1021 +3463,50 @@ editing/run/italic.html:
 - '[["stylewithcss","true"],["italic",""]] "<p>[foo</p><p> <span>bar</span> </p><p>baz]</p>"
   compare innerHTML'
 editing/run/justifycenter.html:
-- '[["defaultparagraphseparator","div"],["justifycenter",""]] "<span style=text-align:center>[foo]</span><p>extra"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["justifycenter",""]] "<span style=text-align:center>f[o]o</span><p>extra"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["justifycenter",""]] "<span style=text-align:center>[foo]</span><p>extra"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["justifycenter",""]] "<span style=text-align:center>f[o]o</span><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<center><p>[foo<p>bar]</center><p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<div align=center>{<div align=left>foo</div><!-- bar -->}</div>" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<div align=center>{<div align=left>foo</div><img src=/img/lion.svg>}</div>" compare
-  innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<div align=center>{<div align=left>foo</div>bar}</div>" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<div align=center>{<div align=left>foo</div>}</div>" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<div align=left>{<div align=center>foo</div><!-- bar -->}</div>" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<div align=left>{<div align=center>foo</div><img src=/img/lion.svg>}</div>" compare
-  innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<div align=left>{<div align=center>foo</div>bar}</div>" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<div align=left>{<div align=center>foo</div>}</div>" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<div style=text-align:center>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<quasit align=right><p>[foo]</p></quasit><p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<table align=center><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<table align=center><tbody><tr data-start=0 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<table align=center><tbody><tr data-start=1 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<table><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<table><tbody><tr data-start=0 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<table><tbody><tr data-start=1 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "{<table align=center><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "{<table><tbody align=center><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare
-  innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "{<table><tr align=center><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "{<table><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<center><p>[foo<p>bar]</center><p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<div align=center>{<div align=left>foo</div><!-- bar -->}</div>" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<div align=center>{<div align=left>foo</div><img src=/img/lion.svg>}</div>" compare
-  innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<div align=center>{<div align=left>foo</div>bar}</div>" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<div align=center>{<div align=left>foo</div>}</div>" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<div align=left>{<div align=center>foo</div><!-- bar -->}</div>" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<div align=left>{<div align=center>foo</div><img src=/img/lion.svg>}</div>" compare
-  innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<div align=left>{<div align=center>foo</div>bar}</div>" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<div align=left>{<div align=center>foo</div>}</div>" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<div style=text-align:center>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<quasit align=right><p>[foo]</p></quasit><p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<table align=center><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<table align=center><tbody><tr data-start=0 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<table align=center><tbody><tr data-start=1 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<table><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<table><tbody><tr data-start=0 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<table><tbody><tr data-start=1 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "{<table align=center><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "{<table><tbody align=center><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare
-  innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "{<table><tr align=center><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "{<table><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<center><p>[foo<p>bar]</center><p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<div align=center>{<div align=left>foo</div><!-- bar -->}</div>" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<div align=center>{<div align=left>foo</div><img src=/img/lion.svg>}</div>" compare
-  innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<div align=center>{<div align=left>foo</div>bar}</div>" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<div align=center>{<div align=left>foo</div>}</div>" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<div align=left>{<div align=center>foo</div><!-- bar -->}</div>" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<div align=left>{<div align=center>foo</div><img src=/img/lion.svg>}</div>" compare
-  innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<div align=left>{<div align=center>foo</div>bar}</div>" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<div align=left>{<div align=center>foo</div>}</div>" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<div style=text-align:center>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<quasit align=right><p>[foo]</p></quasit><p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<table align=center data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<table align=center><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<table align=center><tbody><tr data-start=0 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<table align=center><tbody><tr data-start=1 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<table data-start=0 data-end=1><tbody align=center><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<table data-start=0 data-end=1><tbody><tr align=center><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<table data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<table><tbody align=center data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<table><tbody data-start=0 data-end=1><tr align=center><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<table><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<table><tbody><tr data-start=0 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<table><tbody><tr data-start=1 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
 - '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
   "foo[]bar<p>extra" queryCommandState("stylewithcss") before'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "{<table align=center><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "{<table><tbody align=center><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare
-  innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "{<table><tr align=center><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "{<table><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<center><p>[foo<p>bar]</center><p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<div align=center>{<div align=left>foo</div><!-- bar -->}</div>" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<div align=center>{<div align=left>foo</div><img src=/img/lion.svg>}</div>" compare
-  innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<div align=center>{<div align=left>foo</div>bar}</div>" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<div align=center>{<div align=left>foo</div>}</div>" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<div align=left>{<div align=center>foo</div><!-- bar -->}</div>" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<div align=left>{<div align=center>foo</div><img src=/img/lion.svg>}</div>" compare
-  innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<div align=left>{<div align=center>foo</div>bar}</div>" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<div align=left>{<div align=center>foo</div>}</div>" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<div style=text-align:center>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<quasit align=right><p>[foo]</p></quasit><p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<table align=center data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<table align=center><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<table align=center><tbody><tr data-start=0 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<table align=center><tbody><tr data-start=1 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<table data-start=0 data-end=1><tbody align=center><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<table data-start=0 data-end=1><tbody><tr align=center><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<table data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<table><tbody align=center data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<table><tbody data-start=0 data-end=1><tr align=center><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<table><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<table><tbody><tr data-start=0 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<table><tbody><tr data-start=1 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "{<table align=center><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "{<table><tbody align=center><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare
-  innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "{<table><tr align=center><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "{<table><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
 editing/run/justifyfull.html:
-- '[["defaultparagraphseparator","div"],["justifyfull",""]] "<span style=text-align:justify>[foo]</span><p>extra"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["justifyfull",""]] "<span style=text-align:justify>f[o]o</span><p>extra"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["justifyfull",""]] "<span style=text-align:justify>[foo]</span><p>extra"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["justifyfull",""]] "<span style=text-align:justify>f[o]o</span><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<center><p>[foo<p>bar]</center><p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<div style=text-align:justify>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<quasit align=center><p>[foo]</p></quasit><p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<table align=justify><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<table align=justify><tbody><tr data-start=0 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<table align=justify><tbody><tr data-start=1 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<table><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<table><tbody><tr data-start=0 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<table><tbody><tr data-start=1 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "{<table align=justify><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "{<table><tbody align=justify><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare
-  innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "{<table><tr align=justify><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "{<table><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<center><p>[foo<p>bar]</center><p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<div style=text-align:justify>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<quasit align=center><p>[foo]</p></quasit><p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<table align=justify><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<table align=justify><tbody><tr data-start=0 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<table align=justify><tbody><tr data-start=1 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<table><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<table><tbody><tr data-start=0 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<table><tbody><tr data-start=1 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "{<table align=justify><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "{<table><tbody align=justify><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare
-  innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "{<table><tr align=justify><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "{<table><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<center><p>[foo<p>bar]</center><p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<div style=text-align:justify>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<quasit align=center><p>[foo]</p></quasit><p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<table align=justify data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<table align=justify><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<table align=justify><tbody><tr data-start=0 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<table align=justify><tbody><tr data-start=1 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<table data-start=0 data-end=1><tbody align=justify><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<table data-start=0 data-end=1><tbody><tr align=justify><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<table data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<table><tbody align=justify data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<table><tbody data-start=0 data-end=1><tr align=justify><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<table><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<table><tbody><tr data-start=0 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<table><tbody><tr data-start=1 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
 - '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyfull",""]]
   "foo[]bar<p>extra" queryCommandState("stylewithcss") before'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "{<table align=justify><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "{<table><tbody align=justify><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare
-  innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "{<table><tr align=justify><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "{<table><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<center><p>[foo<p>bar]</center><p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<div style=text-align:justify>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<quasit align=center><p>[foo]</p></quasit><p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<table align=justify data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<table align=justify><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<table align=justify><tbody><tr data-start=0 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<table align=justify><tbody><tr data-start=1 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<table data-start=0 data-end=1><tbody align=justify><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<table data-start=0 data-end=1><tbody><tr align=justify><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<table data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<table><tbody align=justify data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<table><tbody data-start=0 data-end=1><tr align=justify><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<table><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<table><tbody><tr data-start=0 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<table><tbody><tr data-start=1 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "{<table align=justify><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "{<table><tbody align=justify><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare
-  innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "{<table><tr align=justify><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "{<table><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
 editing/run/justifyleft.html:
-- '[["defaultparagraphseparator","div"],["justifyleft",""]] "<div align=center><p>[foo<p>bar}</div><p>extra"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["justifyleft",""]] "<div align=justify><p>[foo<p>bar}</div><p>extra"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["justifyleft",""]] "<div align=left>[foo</div>bar]<p>extra"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["justifyleft",""]] "<div align=left>fo[o</div>b]ar<p>extra"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["justifyleft",""]] "<div align=nonsense><p>[foo]</div><p>extra"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["justifyleft",""]] "<div align=right><p>[foo<p>bar}</div><p>extra"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["justifyleft",""]] "<div dir=rtl style=text-align:end>[foo]</div><p>extra"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["justifyleft",""]] "<div align=center><p>[foo<p>bar}</div><p>extra"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["justifyleft",""]] "<div align=justify><p>[foo<p>bar}</div><p>extra"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["justifyleft",""]] "<div align=left>[foo</div>bar]<p>extra"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["justifyleft",""]] "<div align=left>fo[o</div>b]ar<p>extra"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["justifyleft",""]] "<div align=nonsense><p>[foo]</div><p>extra"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["justifyleft",""]] "<div align=right><p>[foo<p>bar}</div><p>extra"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["justifyleft",""]] "<div dir=rtl style=text-align:end>[foo]</div><p>extra"
-  compare innerHTML'
-- '[["justifyleft",""]] "<quasit align=center><p>[foo]</p></quasit><p>extra" compare
-  innerHTML'
-- '[["justifyleft",""]] "<table data-start=0 data-end=1><tbody align=left><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["justifyleft",""]] "<table data-start=0 data-end=1><tbody><tr align=left><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["justifyleft",""]] "<table><tbody align=left data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["justifyleft",""]] "<table><tbody data-start=0 data-end=1><tr align=left><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["justifyleft",""]] "{<table><tbody align=left><tr><td>foo<td>bar<td>baz</table>}<p>extra"
-  compare innerHTML'
-- '[["justifyleft",""]] "{<table><tr align=left><td>foo<td>bar<td>baz</table>}<p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyleft",""]]
-  "<div style=text-align:center><p>[foo<p>bar]</div><p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyleft",""]]
-  "<div style=text-align:inherit><p>[foo]</div><p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyleft",""]]
-  "<div style=text-align:justify><p>[foo<p>bar]</div><p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyleft",""]]
-  "<div style=text-align:left>[foo</div>bar]<p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyleft",""]]
-  "<div style=text-align:left>fo[o</div>b]ar<p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyleft",""]]
-  "<div style=text-align:right><p>[foo<p>bar]</div><p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyleft",""]]
-  "<div style=text-align:start>[foo]</div><p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyleft",""]]
-  "<div style=text-align:center><p>[foo<p>bar]</div><p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyleft",""]]
-  "<div style=text-align:inherit><p>[foo]</div><p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyleft",""]]
-  "<div style=text-align:justify><p>[foo<p>bar]</div><p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyleft",""]]
-  "<div style=text-align:left>[foo</div>bar]<p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyleft",""]]
-  "<div style=text-align:left>fo[o</div>b]ar<p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyleft",""]]
-  "<div style=text-align:right><p>[foo<p>bar]</div><p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyleft",""]]
-  "<div style=text-align:start>[foo]</div><p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["justifyleft",""]] "<span style=text-align:left>[foo]</span><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["justifyleft",""]] "<span style=text-align:left>f[o]o</span><p>extra"
-  compare innerHTML'
 - '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyleft",""]]
   "<center><p>[foo]<p>bar</center><p>extra" queryCommandState("stylewithcss") before'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyleft",""]]
-  "<div style=text-align:center><p>[foo<p>bar]</div><p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyleft",""]]
-  "<div style=text-align:inherit><p>[foo]</div><p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyleft",""]]
-  "<div style=text-align:justify><p>[foo<p>bar]</div><p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyleft",""]]
-  "<div style=text-align:left>[foo</div>bar]<p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyleft",""]]
-  "<div style=text-align:left>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyleft",""]]
-  "<div style=text-align:left>fo[o</div>b]ar<p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyleft",""]]
-  "<div style=text-align:right><p>[foo<p>bar]</div><p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyleft",""]]
-  "<div style=text-align:start>[foo]</div><p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyleft",""]]
-  "<div style=text-align:center><p>[foo<p>bar]</div><p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyleft",""]]
-  "<div style=text-align:inherit><p>[foo]</div><p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyleft",""]]
-  "<div style=text-align:justify><p>[foo<p>bar]</div><p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyleft",""]]
-  "<div style=text-align:left>[foo</div>bar]<p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyleft",""]]
-  "<div style=text-align:left>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyleft",""]]
-  "<div style=text-align:left>fo[o</div>b]ar<p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyleft",""]]
-  "<div style=text-align:right><p>[foo<p>bar]</div><p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyleft",""]]
-  "<div style=text-align:start>[foo]</div><p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["justifyleft",""]] "<span style=text-align:left>[foo]</span><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["justifyleft",""]] "<span style=text-align:left>f[o]o</span><p>extra"
-  compare innerHTML'
 editing/run/justifyright.html:
-- '[["defaultparagraphseparator","div"],["justifyright",""]] "<span style=text-align:right>[foo]</span><p>extra"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["justifyright",""]] "<span style=text-align:right>f[o]o</span><p>extra"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["justifyright",""]] "<span style=text-align:right>[foo]</span><p>extra"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["justifyright",""]] "<span style=text-align:right>f[o]o</span><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<center><p>[foo<p>bar]</center><p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<div style=text-align:right>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<quasit align=center><p>[foo]</p></quasit><p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<table align=right><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<table align=right><tbody><tr data-start=0 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<table align=right><tbody><tr data-start=1 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<table><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<table><tbody><tr data-start=0 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<table><tbody><tr data-start=1 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "{<table align=right><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "{<table><tbody align=right><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare
-  innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "{<table><tr align=right><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "{<table><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<center><p>[foo<p>bar]</center><p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<div style=text-align:right>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<quasit align=center><p>[foo]</p></quasit><p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<table align=right><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<table align=right><tbody><tr data-start=0 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<table align=right><tbody><tr data-start=1 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<table><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<table><tbody><tr data-start=0 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<table><tbody><tr data-start=1 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "{<table align=right><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "{<table><tbody align=right><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare
-  innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "{<table><tr align=right><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "{<table><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
 - '[["stylewithcss","false"],["justifyright",""]] "<div dir=rtl style=text-align:start>[foo]</div><p>extra"
   compare innerHTML'
 - '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<center><p>[foo<p>bar]</center><p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<div style=text-align:right>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<quasit align=center><p>[foo]</p></quasit><p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<table align=right data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<table align=right><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<table align=right><tbody><tr data-start=0 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<table align=right><tbody><tr data-start=1 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<table data-start=0 data-end=1><tbody align=right><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<table data-start=0 data-end=1><tbody><tr align=right><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<table data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<table><tbody align=right data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<table><tbody data-start=0 data-end=1><tr align=right><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<table><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<table><tbody><tr data-start=0 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<table><tbody><tr data-start=1 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyright",""]]
   "foo[]bar<p>extra" queryCommandState("stylewithcss") before'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "{<table align=right><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "{<table><tbody align=right><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare
-  innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "{<table><tr align=right><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "{<table><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<center><p>[foo<p>bar]</center><p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<div style=text-align:right>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<quasit align=center><p>[foo]</p></quasit><p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<table align=right data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<table align=right><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<table align=right><tbody><tr data-start=0 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<table align=right><tbody><tr data-start=1 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<table data-start=0 data-end=1><tbody align=right><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<table data-start=0 data-end=1><tbody><tr align=right><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<table data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<table><tbody align=right data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<table><tbody data-start=0 data-end=1><tr align=right><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<table><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<table><tbody><tr data-start=0 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<table><tbody><tr data-start=1 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "{<table align=right><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "{<table><tbody align=right><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare
-  innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "{<table><tr align=right><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "{<table><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
 - '[["stylewithcss","true"],["justifyright",""]] "<div dir=rtl style=text-align:start>[foo]</div><p>extra"
   compare innerHTML'
 editing/run/misc.html:
 - '[["stylewithcss","true"]] "foo[bar]baz" queryCommandState("stylewithcss") before'
 editing/run/multitest.html:
-- '[["backcolor","#00FFFF"],["indent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["backcolor","#00FFFF"],["indent",""]] "foo[]bar" compare innerHTML'
-- '[["backcolor","#00FFFF"],["insertparagraph",""],["inserttext","a"]] "foo[]bar"
-  compare innerHTML'
-- '[["backcolor","#00FFFF"],["insertparagraph",""]] "foo[]bar" compare innerHTML'
-- '[["bold",""],["delete",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["bold",""],["formatblock","<div>"],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["bold",""],["forwarddelete",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["bold",""],["indent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["bold",""],["indent",""]] "foo[]bar" compare innerHTML'
-- '[["bold",""],["inserthorizontalrule",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["bold",""],["insertimage","/img/lion.svg"],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["bold",""],["insertlinebreak",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["bold",""],["insertorderedlist",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["bold",""],["insertparagraph",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["bold",""],["insertparagraph",""]] "foo[]bar" compare innerHTML'
-- '[["bold",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["bold",""],["insertunorderedlist",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["bold",""],["justifycenter",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["bold",""],["justifyfull",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["bold",""],["justifyleft",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["bold",""],["justifyright",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["bold",""],["outdent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["createlink","http://www.google.com/"],["delete",""],["inserttext","a"]] "foo[]bar"
-  compare innerHTML'
-- '[["createlink","http://www.google.com/"],["forecolor","black"],["inserttext","a"]]
-  "foo[]bar" compare innerHTML'
-- '[["createlink","http://www.google.com/"],["forecolor","brown"],["inserttext","a"]]
-  "foo[]bar" compare innerHTML'
-- '[["createlink","http://www.google.com/"],["forwarddelete",""],["inserttext","a"]]
-  "foo[]bar" compare innerHTML'
-- '[["createlink","http://www.google.com/"],["indent",""],["inserttext","a"]] "foo[]bar"
-  compare innerHTML'
-- '[["createlink","http://www.google.com/"],["indent",""]] "foo[]bar" compare innerHTML'
-- '[["createlink","http://www.google.com/"],["insertparagraph",""],["inserttext","a"]]
-  "foo[]bar" compare innerHTML'
-- '[["createlink","http://www.google.com/"],["insertparagraph",""]] "foo[]bar" compare
-  innerHTML'
-- '[["delete",""],["inserttext","B"]] "<table><tr><th>a<th><b>[b</b><th><b>c</b><th><b>d]</b><th>e</table>"
-  compare innerHTML'
-- '[["delete",""],["inserttext","a"]] "<blockquote><font color=blue>[foo]</font></blockquote>"
-  compare innerHTML'
-- '[["delete",""],["inserttext","a"]] "foo<a href=http://www.google.com><font color=blue>[bar</font></a>baz]"
-  compare innerHTML'
-- '[["delete",""],["inserttext","a"]] "foo<a href=http://www.google.com><font color=blue>[bar]</font></a>baz"
-  compare innerHTML'
-- '[["delete",""],["inserttext","a"]] "foo<a href=http://www.google.com><font color=brown>[bar</font></a>baz]"
-  compare innerHTML'
-- '[["delete",""],["inserttext","a"]] "foo<a href=http://www.google.com><font color=brown>[bar]</font></a>baz"
-  compare innerHTML'
-- '[["delete",""],["inserttext","a"]] "foo<a href=http://www.google.com><u>[bar</u></a>baz]"
-  compare innerHTML'
-- '[["delete",""],["inserttext","a"]] "foo<a href=http://www.google.com><u>[bar]</u></a>baz"
-  compare innerHTML'
-- '[["delete",""],["inserttext","a"]] "foo<b>[bar</b>baz]" compare innerHTML'
-- '[["delete",""],["inserttext","a"]] "foo<b>[bar]</b>baz" compare innerHTML'
-- '[["delete",""],["inserttext","a"]] "foo<font color=#0000FF>[bar</font>baz]" compare
-  innerHTML'
-- '[["delete",""],["inserttext","a"]] "foo<font color=#0000FF>[bar]</font>baz" compare
-  innerHTML'
-- '[["delete",""],["inserttext","a"]] "foo<font color=blue><a href=http://www.google.com>[bar</a></font>baz]"
-  compare innerHTML'
-- '[["delete",""],["inserttext","a"]] "foo<font color=blue><a href=http://www.google.com>[bar]</a></font>baz"
-  compare innerHTML'
-- '[["delete",""],["inserttext","a"]] "foo<font color=brown><a href=http://www.google.com>[bar</a></font>baz]"
-  compare innerHTML'
-- '[["delete",""],["inserttext","a"]] "foo<font color=brown><a href=http://www.google.com>[bar]</a></font>baz"
-  compare innerHTML'
-- '[["delete",""],["inserttext","a"]] "foo<font face=sans-serif>[bar</font>baz]" compare
-  innerHTML'
-- '[["delete",""],["inserttext","a"]] "foo<font face=sans-serif>[bar]</font>baz" compare
-  innerHTML'
-- '[["delete",""],["inserttext","a"]] "foo<font size=2><sub>[bar</sub></font>baz]"
-  compare innerHTML'
-- '[["delete",""],["inserttext","a"]] "foo<font size=2><sub>[bar]</sub></font>baz"
-  compare innerHTML'
-- '[["delete",""],["inserttext","a"]] "foo<font size=4>[bar</font>baz]" compare innerHTML'
-- '[["delete",""],["inserttext","a"]] "foo<font size=4>[bar]</font>baz" compare innerHTML'
-- '[["delete",""],["inserttext","a"]] "foo<i>[bar</i>baz]" compare innerHTML'
-- '[["delete",""],["inserttext","a"]] "foo<i>[bar]</i>baz" compare innerHTML'
-- '[["delete",""],["inserttext","a"]] "foo<s>[bar</s>baz]" compare innerHTML'
-- '[["delete",""],["inserttext","a"]] "foo<s>[bar]</s>baz" compare innerHTML'
 - '[["delete",""],["inserttext","a"]] "foo<sub><font size=2>[bar</font></sub>baz]"
   compare innerHTML'
 - '[["delete",""],["inserttext","a"]] "foo<sub><font size=2>[bar]</font></sub>baz"
   compare innerHTML'
-- '[["delete",""],["inserttext","a"]] "foo<sub><font size=3>[bar</font></sub>baz]"
-  compare innerHTML'
-- '[["delete",""],["inserttext","a"]] "foo<sub><font size=3>[bar]</font></sub>baz"
-  compare innerHTML'
-- '[["delete",""],["inserttext","a"]] "foo<u><a href=http://www.google.com>[bar</a></u>baz]"
-  compare innerHTML'
-- '[["delete",""],["inserttext","a"]] "foo<u><a href=http://www.google.com>[bar]</a></u>baz"
-  compare innerHTML'
-- '[["delete",""],["inserttext","a"]] "foo<u>[bar</u>baz]" compare innerHTML'
-- '[["delete",""],["inserttext","a"]] "foo<u>[bar]</u>baz" compare innerHTML'
-- '[["fontname","sans-serif"],["delete",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["fontname","sans-serif"],["formatblock","<div>"],["inserttext","a"]] "foo[]bar"
-  compare innerHTML'
-- '[["fontname","sans-serif"],["forwarddelete",""],["inserttext","a"]] "foo[]bar"
-  compare innerHTML'
-- '[["fontname","sans-serif"],["indent",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["fontname","sans-serif"],["indent",""]] "foo[]bar" compare innerHTML'
-- '[["fontname","sans-serif"],["inserthorizontalrule",""],["inserttext","a"]] "foo[]bar"
-  compare innerHTML'
-- '[["fontname","sans-serif"],["insertimage","/img/lion.svg"],["inserttext","a"]]
-  "foo[]bar" compare innerHTML'
-- '[["fontname","sans-serif"],["insertlinebreak",""],["inserttext","a"]] "foo[]bar"
-  compare innerHTML'
-- '[["fontname","sans-serif"],["insertorderedlist",""],["inserttext","a"]] "foo[]bar"
-  compare innerHTML'
-- '[["fontname","sans-serif"],["insertparagraph",""],["inserttext","a"]] "foo[]bar"
-  compare innerHTML'
-- '[["fontname","sans-serif"],["insertparagraph",""]] "foo[]bar" compare innerHTML'
-- '[["fontname","sans-serif"],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["fontname","sans-serif"],["insertunorderedlist",""],["inserttext","a"]] "foo[]bar"
-  compare innerHTML'
-- '[["fontname","sans-serif"],["justifycenter",""],["inserttext","a"]] "foo[]bar"
-  compare innerHTML'
-- '[["fontname","sans-serif"],["justifyfull",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["fontname","sans-serif"],["justifyleft",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["fontname","sans-serif"],["justifyright",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["fontname","sans-serif"],["outdent",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
 - '[["fontsize","2"],["subscript",""],["inserttext","a"]] "foo[]bar" queryCommandValue("fontsize")
   after'
-- '[["fontsize","3"],["subscript",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
 - '[["fontsize","3"],["subscript",""],["inserttext","a"]] "foo[]bar" queryCommandValue("fontsize")
   after'
-- '[["fontsize","4"],["delete",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["fontsize","4"],["formatblock","<div>"],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["fontsize","4"],["forwarddelete",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["fontsize","4"],["indent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["fontsize","4"],["indent",""]] "foo[]bar" compare innerHTML'
-- '[["fontsize","4"],["inserthorizontalrule",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
 - '[["fontsize","4"],["inserthtml","ab<b>c</b>d"],["inserttext","a"]] "foo[]bar" queryCommandValue("fontsize")
   after'
 - '[["fontsize","4"],["inserthtml","ab<b>c</b>d"]] "foo[]bar" queryCommandValue("fontsize")
   after'
-- '[["fontsize","4"],["insertimage","/img/lion.svg"],["inserttext","a"]] "foo[]bar"
-  compare innerHTML'
-- '[["fontsize","4"],["insertlinebreak",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["fontsize","4"],["insertorderedlist",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["fontsize","4"],["insertparagraph",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["fontsize","4"],["insertparagraph",""]] "foo[]bar" compare innerHTML'
-- '[["fontsize","4"],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["fontsize","4"],["insertunorderedlist",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["fontsize","4"],["justifycenter",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["fontsize","4"],["justifyfull",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["fontsize","4"],["justifyleft",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["fontsize","4"],["justifyright",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["fontsize","4"],["outdent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
 - '[["forecolor","#0000FF"],["createlink","http://www.google.com/"],["inserttext","a"]]
-  "foo[]bar" compare innerHTML'
-- '[["forecolor","#0000FF"],["delete",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["forecolor","#0000FF"],["formatblock","<div>"],["inserttext","a"]] "foo[]bar"
-  compare innerHTML'
-- '[["forecolor","#0000FF"],["forwarddelete",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["forecolor","#0000FF"],["indent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["forecolor","#0000FF"],["indent",""]] "foo[]bar" compare innerHTML'
-- '[["forecolor","#0000FF"],["inserthorizontalrule",""],["inserttext","a"]] "foo[]bar"
-  compare innerHTML'
-- '[["forecolor","#0000FF"],["insertimage","/img/lion.svg"],["inserttext","a"]] "foo[]bar"
-  compare innerHTML'
-- '[["forecolor","#0000FF"],["insertlinebreak",""],["inserttext","a"]] "foo[]bar"
-  compare innerHTML'
-- '[["forecolor","#0000FF"],["insertorderedlist",""],["inserttext","a"]] "foo[]bar"
-  compare innerHTML'
-- '[["forecolor","#0000FF"],["insertparagraph",""],["inserttext","a"]] "foo[]bar"
-  compare innerHTML'
-- '[["forecolor","#0000FF"],["insertparagraph",""]] "foo[]bar" compare innerHTML'
-- '[["forecolor","#0000FF"],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["forecolor","#0000FF"],["insertunorderedlist",""],["inserttext","a"]] "foo[]bar"
-  compare innerHTML'
-- '[["forecolor","#0000FF"],["justifycenter",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["forecolor","#0000FF"],["justifyfull",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["forecolor","#0000FF"],["justifyleft",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["forecolor","#0000FF"],["justifyright",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["forecolor","#0000FF"],["outdent",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["forecolor","black"],["createlink","http://www.google.com/"],["inserttext","a"]]
   "foo[]bar" compare innerHTML'
 - '[["forecolor","black"],["createlink","http://www.google.com/"],["inserttext","a"]]
   "foo[]bar" queryCommandValue("forecolor") after'
 - '[["forecolor","blue"],["createlink","http://www.google.com/"],["inserttext","a"]]
   "foo[]bar" compare innerHTML'
 - '[["forecolor","brown"],["createlink","http://www.google.com/"],["inserttext","a"]]
-  "foo[]bar" compare innerHTML'
-- '[["forecolor","brown"],["createlink","http://www.google.com/"],["inserttext","a"]]
   "foo[]bar" queryCommandValue("forecolor") after'
 - '[["forwarddelete",""],["inserttext","B"]] "<table><tr><th>a<th><b>[b</b><th><b>c</b><th><b>d]</b><th>e</table>"
   compare innerHTML'
-- '[["hilitecolor","#00FFFF"],["indent",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["hilitecolor","#00FFFF"],["indent",""]] "foo[]bar" compare innerHTML'
 - '[["hilitecolor","#00FFFF"],["inserthtml","ab<b>c</b>d"],["inserttext","a"]] "foo[]bar"
   queryCommandValue("hilitecolor") after'
 - '[["hilitecolor","#00FFFF"],["inserthtml","ab<b>c</b>d"]] "foo[]bar" queryCommandValue("hilitecolor")
   after'
-- '[["hilitecolor","#00FFFF"],["insertparagraph",""],["inserttext","a"]] "foo[]bar"
-  compare innerHTML'
-- '[["hilitecolor","#00FFFF"],["insertparagraph",""]] "foo[]bar" compare innerHTML'
-- '[["italic",""],["delete",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["italic",""],["formatblock","<div>"],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["italic",""],["forwarddelete",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["italic",""],["indent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["italic",""],["indent",""]] "foo[]bar" compare innerHTML'
-- '[["italic",""],["inserthorizontalrule",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["italic",""],["insertimage","/img/lion.svg"],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["italic",""],["insertlinebreak",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["italic",""],["insertorderedlist",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["italic",""],["insertparagraph",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["italic",""],["insertparagraph",""]] "foo[]bar" compare innerHTML'
-- '[["italic",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["italic",""],["insertunorderedlist",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["italic",""],["justifycenter",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["italic",""],["justifyfull",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["italic",""],["justifyleft",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["italic",""],["justifyright",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["italic",""],["outdent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["strikethrough",""],["delete",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["strikethrough",""],["formatblock","<div>"],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["strikethrough",""],["forwarddelete",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["strikethrough",""],["indent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["strikethrough",""],["indent",""]] "foo[]bar" compare innerHTML'
-- '[["strikethrough",""],["inserthorizontalrule",""],["inserttext","a"]] "foo[]bar"
-  compare innerHTML'
-- '[["strikethrough",""],["insertimage","/img/lion.svg"],["inserttext","a"]] "foo[]bar"
-  compare innerHTML'
-- '[["strikethrough",""],["insertlinebreak",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["strikethrough",""],["insertorderedlist",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["strikethrough",""],["insertparagraph",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["strikethrough",""],["insertparagraph",""]] "foo[]bar" compare innerHTML'
-- '[["strikethrough",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["strikethrough",""],["insertunorderedlist",""],["inserttext","a"]] "foo[]bar"
-  compare innerHTML'
-- '[["strikethrough",""],["justifycenter",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["strikethrough",""],["justifyfull",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["strikethrough",""],["justifyleft",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["strikethrough",""],["justifyright",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["strikethrough",""],["outdent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
 - '[["styleWithCSS","false"],["bold",""],["inserttext","d"]] "<div><b><i>abc[]</i><br></b></div>"
   compare innerHTML'
 - '[["styleWithCSS","false"],["bold",""],["inserttext","d"]] "<div><b><i>abc[]<br></i></b></div>"
@@ -4787,177 +3519,23 @@ editing/run/multitest.html:
   compare innerHTML'
 - '[["styleWithCSS","false"],["insertparagraph",""],["inserttext","a"]] "<div><b>[abc]</b></div>"
   compare innerHTML'
-- '[["subscript",""],["delete",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["subscript",""],["fontsize","2"],["inserttext","a"]] "foo[]bar" compare innerHTML'
 - '[["subscript",""],["fontsize","2"],["inserttext","a"]] "foo[]bar" queryCommandValue("fontsize")
   after'
-- '[["subscript",""],["fontsize","3"],["inserttext","a"]] "foo[]bar" compare innerHTML'
 - '[["subscript",""],["fontsize","3"],["inserttext","a"]] "foo[]bar" queryCommandValue("fontsize")
   after'
-- '[["subscript",""],["forwarddelete",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["subscript",""],["indent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["subscript",""],["indent",""]] "foo[]bar" compare innerHTML'
-- '[["subscript",""],["insertparagraph",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["subscript",""],["insertparagraph",""]] "foo[]bar" compare innerHTML'
-- '[["superscript",""],["delete",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["superscript",""],["forwarddelete",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["superscript",""],["indent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["superscript",""],["indent",""]] "foo[]bar" compare innerHTML'
-- '[["superscript",""],["insertparagraph",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["superscript",""],["insertparagraph",""]] "foo[]bar" compare innerHTML'
-- '[["underline",""],["delete",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["underline",""],["formatblock","<div>"],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["underline",""],["forwarddelete",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["underline",""],["indent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["underline",""],["indent",""]] "foo[]bar" compare innerHTML'
-- '[["underline",""],["inserthorizontalrule",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["underline",""],["insertimage","/img/lion.svg"],["inserttext","a"]] "foo[]bar"
-  compare innerHTML'
-- '[["underline",""],["insertlinebreak",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["underline",""],["insertorderedlist",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["underline",""],["insertparagraph",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["underline",""],["insertparagraph",""]] "foo[]bar" compare innerHTML'
-- '[["underline",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["underline",""],["insertunorderedlist",""],["inserttext","a"]] "foo[]bar" compare
-  innerHTML'
-- '[["underline",""],["justifycenter",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["underline",""],["justifyfull",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["underline",""],["justifyleft",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["underline",""],["justifyright",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
-- '[["underline",""],["outdent",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
 editing/run/outdent.html:
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<blockquote id=abc><p>foo[bar]<p>baz</blockquote>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<blockquote style=\"color:
-  blue\"><p>foo[bar]<p>baz</blockquote>" compare innerHTML'
 - '[["defaultparagraphseparator","div"],["outdent",""]] "<blockquote><ol><li>foo<div><ol><li>[bar]</ol></div><li>baz</ol></blockquote>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<ol> <li>[foo]</li> </ol>"
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["outdent",""]] "<ol> <li>[foo]</li> <li>bar</li>
   <li>baz</li></ol>" compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<ol> <li>[foo]</li></ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li><div>[foo]</div>bar<li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>[]a<table><tr><td><br></table></ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>[foo<ol><li>bar</ol><li>baz]</ol><p>extra"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>[foo<ol><li>bar]</ol><li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>[foo<ol><li>bar]</ol>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>[foo]</li> </ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>[foo]<br>bar<li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>[foo]<ol><li>bar</ol><li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>[foo]<ol><li>bar</ol>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>foo<br>[bar]<li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>foo<li>[bar]<ol><li>baz</ol><li>quz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>foo<ol><li>b[ar</ol><li>b]az</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>foo<ol><li>bar</ol>[baz]</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<ul> <li>[foo]</li> </ul>"
-  compare innerHTML'
 - '[["defaultparagraphseparator","div"],["outdent",""]] "<ul> <li>[foo]</li> <li>bar</li>
   <li>baz</li></ul>" compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<ul> <li>[foo]</li></ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<ul><li>[foo]</li> </ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "foo<ol style=color:blue><li>[bar]</ol>baz"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["outdent",""]] "<blockquote id=abc><p>foo[bar]<p>baz</blockquote>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["outdent",""]] "<blockquote style=\"color:
-  blue\"><p>foo[bar]<p>baz</blockquote>" compare innerHTML'
 - '[["defaultparagraphseparator","p"],["outdent",""]] "<blockquote><ol><li>foo<div><ol><li>[bar]</ol></div><li>baz</ol></blockquote>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["outdent",""]] "<ol> <li>[foo]</li> </ol>"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["outdent",""]] "<ol> <li>[foo]</li> <li>bar</li>
   <li>baz</li></ol>" compare innerHTML'
-- '[["defaultparagraphseparator","p"],["outdent",""]] "<ol> <li>[foo]</li></ol>" compare
-  innerHTML'
-- '[["defaultparagraphseparator","p"],["outdent",""]] "<ol><li><div>[foo]</div>bar<li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["outdent",""]] "<ol><li>[]a<table><tr><td><br></table></ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["outdent",""]] "<ol><li>[foo<ol><li>bar</ol><li>baz]</ol><p>extra"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["outdent",""]] "<ol><li>[foo<ol><li>bar]</ol><li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["outdent",""]] "<ol><li>[foo<ol><li>bar]</ol>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["outdent",""]] "<ol><li>[foo]</li> </ol>" compare
-  innerHTML'
-- '[["defaultparagraphseparator","p"],["outdent",""]] "<ol><li>[foo]<br>bar<li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["outdent",""]] "<ol><li>[foo]<ol><li>bar</ol><li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["outdent",""]] "<ol><li>[foo]<ol><li>bar</ol>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["outdent",""]] "<ol><li>foo<br>[bar]<li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["outdent",""]] "<ol><li>foo<li>[bar]<ol><li>baz</ol><li>quz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["outdent",""]] "<ol><li>foo<ol><li>b[ar</ol><li>b]az</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["outdent",""]] "<ol><li>foo<ol><li>bar</ol>[baz]</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["outdent",""]] "<ul> <li>[foo]</li> </ul>"
-  compare innerHTML'
 - '[["defaultparagraphseparator","p"],["outdent",""]] "<ul> <li>[foo]</li> <li>bar</li>
   <li>baz</li></ul>" compare innerHTML'
-- '[["defaultparagraphseparator","p"],["outdent",""]] "<ul> <li>[foo]</li></ul>" compare
-  innerHTML'
-- '[["defaultparagraphseparator","p"],["outdent",""]] "<ul><li>[foo]</li> </ul>" compare
-  innerHTML'
-- '[["defaultparagraphseparator","p"],["outdent",""]] "foo<ol style=color:blue><li>[bar]</ol>baz"
-  compare innerHTML'
-- '[["outdent",""]] "<blockquote><blockquote data-abc=def><p>foo[bar]<p>baz</blockquote></blockquote>"
-  compare innerHTML'
-- '[["outdent",""]] "<blockquote><blockquote style=\"color: blue\"><p>foo[bar]</blockquote><p>baz</blockquote>"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["outdent",""]] "<blockquote
-  class=\"webkit-indent-blockquote\" style=\"margin: 0 0 0 40px; border: none; padding:
-  0px;\"><p>foo[bar</p><p>b]az</p></blockquote><p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["outdent",""]] "<blockquote
-  class=\"webkit-indent-blockquote\" style=\"margin: 0 0 0 40px; border: none; padding:
-  0px;\"><p>foo[bar]</p><p>baz</p></blockquote><p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["outdent",""]] "<blockquote
-  class=\"webkit-indent-blockquote\" style=\"margin: 0 0 0 40px; border: none; padding:
-  0px;\"><p>foo[bar</p><p>b]az</p></blockquote><p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["outdent",""]] "<blockquote
-  class=\"webkit-indent-blockquote\" style=\"margin: 0 0 0 40px; border: none; padding:
-  0px;\"><p>foo[bar]</p><p>baz</p></blockquote><p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["outdent",""]] "<blockquote
-  class=\"webkit-indent-blockquote\" style=\"margin: 0 0 0 40px; border: none; padding:
-  0px;\"><p>foo[bar</p><p>b]az</p></blockquote><p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["outdent",""]] "<blockquote
-  class=\"webkit-indent-blockquote\" style=\"margin: 0 0 0 40px; border: none; padding:
-  0px;\"><p>foo[bar]</p><p>baz</p></blockquote><p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["outdent",""]] "<blockquote
-  class=\"webkit-indent-blockquote\" style=\"margin: 0 0 0 40px; border: none; padding:
-  0px;\"><p>foo[bar</p><p>b]az</p></blockquote><p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["outdent",""]] "<blockquote
-  class=\"webkit-indent-blockquote\" style=\"margin: 0 0 0 40px; border: none; padding:
-  0px;\"><p>foo[bar]</p><p>baz</p></blockquote><p>extra" compare innerHTML'
 - '[["stylewithcss","true"],["outdent",""]] "<blockquote style=\"margin-right: 0px;\"
   dir=\"ltr\"><p>foo[bar]</p><p>baz</p></blockquote><p>extra" queryCommandState("stylewithcss")
   before'
@@ -4981,27 +3559,9 @@ editing/run/strikethrough.html:
 - '[["stylewithcss","false"],["strikethrough",""]] "foo<span style=\"text-decoration:
   underline\">[bar]</span>baz" compare innerHTML'
 - '[["stylewithcss","false"],["strikethrough",""]] "foo<u style=\"text-decoration:
-  line-through\">b[a]r</u>baz" compare innerHTML'
-- '[["stylewithcss","false"],["strikethrough",""]] "foo<u style=\"text-decoration:
   overline\">[bar]</u>baz" compare innerHTML'
 - '[["stylewithcss","true"],["strikethrough",""]] "<p>[foo</p> <p>bar]</p>" queryCommandState("stylewithcss")
   before'
-- '[["stylewithcss","true"],["strikethrough",""]] "<s>foo[b<i>ar]ba</i>z</s>" compare
-  innerHTML'
-- '[["stylewithcss","true"],["strikethrough",""]] "<s>foo[b<span style=\"color:blue\"
-  id=foo>ar]ba</span>z</s>" compare innerHTML'
-- '[["stylewithcss","true"],["strikethrough",""]] "<s>foo[b<span style=\"color:blue\">ar]ba</span>z</s>"
-  compare innerHTML'
-- '[["stylewithcss","true"],["strikethrough",""]] "<s>foo[b<span style=\"font-size:3em\">ar]ba</span>z</s>"
-  compare innerHTML'
-- '[["stylewithcss","true"],["strikethrough",""]] "<strike>foo[b<i>ar]ba</i>z</strike>"
-  compare innerHTML'
-- '[["stylewithcss","true"],["strikethrough",""]] "<strike>foo[b<span style=\"color:blue\"
-  id=foo>ar]ba</span>z</strike>" compare innerHTML'
-- '[["stylewithcss","true"],["strikethrough",""]] "<strike>foo[b<span style=\"color:blue\">ar]ba</span>z</strike>"
-  compare innerHTML'
-- '[["stylewithcss","true"],["strikethrough",""]] "<strike>foo[b<span style=\"font-size:3em\">ar]ba</span>z</strike>"
-  compare innerHTML'
 - '[["stylewithcss","true"],["strikethrough",""]] "abc<span style=\"text-decoration:blink
   line-through underline overline\">[def]</span>ghi" compare innerHTML'
 - '[["stylewithcss","true"],["strikethrough",""]] "abc<span style=\"text-decoration:blink
@@ -5018,8 +3578,6 @@ editing/run/strikethrough.html:
 - '[["stylewithcss","true"],["strikethrough",""]] "foo<s style=\"text-decoration:
   underline\">b[a]r</s>baz" compare innerHTML'
 - '[["stylewithcss","true"],["strikethrough",""]] "foo<u style=\"text-decoration:
-  line-through\">b[a]r</u>baz" compare innerHTML'
-- '[["stylewithcss","true"],["strikethrough",""]] "foo<u style=\"text-decoration:
   overline\">[bar]</u>baz" compare innerHTML'
 - '[["stylewithcss","true"],["strikethrough",""]] "foo<u>[bar]</u>baz" compare innerHTML'
 editing/run/subscript.html:
@@ -5035,8 +3593,6 @@ editing/run/superscript.html:
 editing/run/underline.html:
 - '[["stylewithcss","false"],["underline",""]] "foo<s style=\"text-decoration: overline\">[bar]</s>baz"
   compare innerHTML'
-- '[["stylewithcss","false"],["underline",""]] "foo<s style=\"text-decoration: underline\">b[a]r</s>baz"
-  compare innerHTML'
 - '[["stylewithcss","false"],["underline",""]] "foo<span style=\"text-decoration:
   line-through\">[bar]</span>baz" compare innerHTML'
 - '[["stylewithcss","false"],["underline",""]] "foo<span style=\"text-decoration:
@@ -5047,22 +3603,12 @@ editing/run/underline.html:
   compare innerHTML'
 - '[["stylewithcss","true"],["underline",""]] "<p>[foo</p> <p>bar]</p>" queryCommandState("stylewithcss")
   before'
-- '[["stylewithcss","true"],["underline",""]] "<u>foo[b<i>ar]ba</i>z</u>" compare
-  innerHTML'
-- '[["stylewithcss","true"],["underline",""]] "<u>foo[b<span style=\"color:blue\"
-  id=foo>ar]ba</span>z</u>" compare innerHTML'
-- '[["stylewithcss","true"],["underline",""]] "<u>foo[b<span style=\"color:blue\">ar]ba</span>z</u>"
-  compare innerHTML'
-- '[["stylewithcss","true"],["underline",""]] "<u>foo[b<span style=\"font-size:3em\">ar]ba</span>z</u>"
-  compare innerHTML'
 - '[["stylewithcss","true"],["underline",""]] "abc<span style=\"text-decoration:blink
   line-through overline\">[def]</span>ghi" compare innerHTML'
 - '[["stylewithcss","true"],["underline",""]] "abc<span style=\"text-decoration:blink
   line-through underline overline\">[def]</span>ghi" compare innerHTML'
 - '[["stylewithcss","true"],["underline",""]] "foo<del>[bar]</del>baz" compare innerHTML'
 - '[["stylewithcss","true"],["underline",""]] "foo<s style=\"text-decoration: overline\">[bar]</s>baz"
-  compare innerHTML'
-- '[["stylewithcss","true"],["underline",""]] "foo<s style=\"text-decoration: underline\">b[a]r</s>baz"
   compare innerHTML'
 - '[["stylewithcss","true"],["underline",""]] "foo<s>[bar]</s>baz" compare innerHTML'
 - '[["stylewithcss","true"],["underline",""]] "foo<strike>[bar]</strike>baz" compare
@@ -5157,12 +3703,6 @@ fetch/api/request/destination/fetch-destination.https.html:
 - AudioWorklet module fetches with a "audioworklet" Request.destination
 - HTMLLinkElement with rel=preload and as=track fetches with a "track" Request.destination
 - "[harness] TIMEOUT"
-fetch/api/request/request-disturbed.any.js:
-- Input request used for creating new request with a new body is not disturbed
-- "[dedicatedworker] Input request used for creating new request with a new body is
-  not disturbed"
-- "[serviceworker] Input request used for creating new request with a new body is
-  not disturbed"
 fetch/api/request/request-keepalive-quota.html:
 - A Keep-Alive fetch() should return only its allocated Quota upon promise resolution.
 fetch/http-cache/basic-auth-cache-test.html:
@@ -5598,10 +4138,6 @@ html/canvas/element/layers/2d.layer.shadow-from-outside-canvas.short-distance-wi
 - "== html/canvas/element/layers/2d.layer.shadow-from-outside-canvas.short-distance-with-clipping.ctx-filter-expected.html"
 html/canvas/element/layers/2d.layer.shadow-from-outside-canvas.short-distance.ctx-filter.html:
 - "== html/canvas/element/layers/2d.layer.shadow-from-outside-canvas.short-distance.ctx-filter-expected.html"
-html/canvas/element/manual/context-attributes/getContextAttributes.html:
-- 'Test context creation attributes toneMapping: {mode: ''standard''}'
-- 'Test context creation attributes toneMapping: {}'
-- Test default context creation attributes
 html/canvas/element/manual/draw-element-image/css-transform-on-siblings.html:
 - "== html/canvas/element/manual/draw-element-image/css-transform-on-siblings-ref.html"
 html/canvas/element/manual/drawing-images-to-the-canvas/desynchronized-crossorigin-snapshot-isolation.html:
@@ -5706,25 +4242,6 @@ html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-pattern-image.htm
 - Adobe-RGB-FF0000FF.png, Context display-p3, ImageData srgb
 - Adobe-RGB-FFFF00000000CCCC.png, Context display-p3, ImageData srgb
 - Adobe-RGB-FFFF00000000FFFF.png, Context display-p3, ImageData srgb
-html/canvas/element/manual/wide-gamut-canvas/encode-hdr.html:
-- convertToBlob HTMLImageElement image/jpeg toneMapping=standard
-- convertToBlob HTMLImageElement image/png toneMapping=standard
-- convertToBlob HTMLImageElement image/webp toneMapping=standard
-- convertToBlob createImageBitmap image/jpeg toneMapping=standard
-- convertToBlob createImageBitmap image/png toneMapping=standard
-- convertToBlob createImageBitmap image/webp toneMapping=standard
-- toBlob HTMLImageElement image/jpeg toneMapping=standard
-- toBlob HTMLImageElement image/png toneMapping=standard
-- toBlob HTMLImageElement image/webp toneMapping=standard
-- toBlob createImageBitmap image/jpeg toneMapping=standard
-- toBlob createImageBitmap image/png toneMapping=standard
-- toBlob createImageBitmap image/webp toneMapping=standard
-- toDataURL HTMLImageElement image/jpeg toneMapping=standard
-- toDataURL HTMLImageElement image/png toneMapping=standard
-- toDataURL HTMLImageElement image/webp toneMapping=standard
-- toDataURL createImageBitmap image/jpeg toneMapping=standard
-- toDataURL createImageBitmap image/png toneMapping=standard
-- toDataURL createImageBitmap image/webp toneMapping=standard
 html/canvas/element/path-objects/2d.path.arc.angle.8.html:
 - arc() draws a full circle when anticlockwise and start - end is very large
 html/canvas/element/pixel-manipulation/2d.imageData.createImageBitmap.p3.rgba.unorm8.html:
@@ -5803,33 +4320,6 @@ html/dom/idlharness.any.js:
   false'
 - 'DedicatedWorkerGlobalScope interface: internal [[SetPrototypeOf]] method of interface
   prototype object - setting to a new value via __proto__ should throw a TypeError'
-- Origin interface object length
-- Origin interface object name
-- 'Origin interface: attribute opaque'
-- 'Origin interface: calling from(any) on new Origin() with too few arguments must
-  throw TypeError'
-- 'Origin interface: calling isSameOrigin(Origin) on new Origin() with too few arguments
-  must throw TypeError'
-- 'Origin interface: calling isSameSite(Origin) on new Origin() with too few arguments
-  must throw TypeError'
-- 'Origin interface: existence and properties of interface object'
-- 'Origin interface: existence and properties of interface prototype object'
-- 'Origin interface: existence and properties of interface prototype object''s "constructor"
-  property'
-- 'Origin interface: existence and properties of interface prototype object''s @@unscopables
-  property'
-- 'Origin interface: new Origin() must inherit property "from(any)" with the proper
-  type'
-- 'Origin interface: new Origin() must inherit property "isSameOrigin(Origin)" with
-  the proper type'
-- 'Origin interface: new Origin() must inherit property "isSameSite(Origin)" with
-  the proper type'
-- 'Origin interface: new Origin() must inherit property "opaque" with the proper type'
-- 'Origin interface: operation from(any)'
-- 'Origin interface: operation isSameOrigin(Origin)'
-- 'Origin interface: operation isSameSite(Origin)'
-- Origin must be primary interface of new Origin()
-- Stringification of new Origin()
 html/dom/idlharness.https.html:
 - 'Document interface: calling parseHTML(DOMString, optional SetHTMLOptions) on iframe.contentDocument
   with too few arguments must throw TypeError'
@@ -5856,18 +4346,6 @@ html/dom/idlharness.https.html:
   type'
 - 'Navigator interface: window.navigator must inherit property "taintEnabled()" with
   the proper type'
-- Origin interface object length
-- Origin interface object name
-- 'Origin interface: attribute opaque'
-- 'Origin interface: existence and properties of interface object'
-- 'Origin interface: existence and properties of interface prototype object'
-- 'Origin interface: existence and properties of interface prototype object''s "constructor"
-  property'
-- 'Origin interface: existence and properties of interface prototype object''s @@unscopables
-  property'
-- 'Origin interface: operation from(any)'
-- 'Origin interface: operation isSameOrigin(Origin)'
-- 'Origin interface: operation isSameSite(Origin)'
 - 'SVGAElement interface: attribute hash'
 - 'SVGAElement interface: attribute host'
 - 'SVGAElement interface: attribute hostname'
@@ -5938,38 +4416,6 @@ html/editing/dnd/drop/002.xhtml:
 - |-
   Text input selection drag and drop: allowed effects
       'copy','move','link' 2
-html/editing/dnd/drop/030.html:
-- all / copy
-- all / dummy
-- all / link
-- all / move
-- copy / copy
-- copy / dummy
-- copyLink / copy
-- copyLink / dummy
-- copyLink / link
-- copyMove / copy
-- copyMove / dummy
-- copyMove / move
-- dummy / copy
-- dummy / dummy
-- dummy / link
-- dummy / move
-- link / dummy
-- link / link
-- linkMove / dummy
-- linkMove / link
-- linkMove / move
-- move / dummy
-- move / move
-- undefined / copy
-- undefined / dummy
-- undefined / link
-- undefined / move
-- uninitialized / copy
-- uninitialized / dummy
-- uninitialized / link
-- uninitialized / move
 html/editing/dnd/events/datatransfer-per-event-realm.html:
 - Drag source and same-document target events each get a distinct DataTransfer
 - Dragging from iframe back to outer document isolates DataTransfer realms
@@ -6034,19 +4480,6 @@ html/interaction/focus/focus-management/focus-event-view.html:
 - focus event fired at a Window has that Window as target and as view
 html/rendering/bindings/the-select-element-0/listbox-option-display-contents.html:
 - "== html/rendering/bindings/the-select-element-0/listbox-option-display-contents-ref.html"
-html/rendering/non-replaced-elements/form-controls/input-line-height-computed.html:
-- getComputedStyle(<input type=email>).lineHeight should return a used value that
-  is no smaller than 'normal' (but should not literally be 'normal')
-- getComputedStyle(<input type=password>).lineHeight should return a used value that
-  is no smaller than 'normal' (but should not literally be 'normal')
-- getComputedStyle(<input type=search>).lineHeight should return a used value that
-  is no smaller than 'normal' (but should not literally be 'normal')
-- getComputedStyle(<input type=tel>).lineHeight should return a used value that is
-  no smaller than 'normal' (but should not literally be 'normal')
-- getComputedStyle(<input type=text>).lineHeight should return a used value that is
-  no smaller than 'normal' (but should not literally be 'normal')
-- getComputedStyle(<input type=url>).lineHeight should return a used value that is
-  no smaller than 'normal' (but should not literally be 'normal')
 html/rendering/non-replaced-elements/form-controls/resets.html:
 - "<textarea> - overflow"
 html/rendering/non-replaced-elements/the-br-element/br-and-wbr-with-non-inline-display.html:
@@ -6060,23 +4493,6 @@ html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-p
 - "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-painting-order-ref.html"
 html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-display-rendering.html:
 - "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-display-rendering-ref.html"
-html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-display-ruby.html:
-- 'rendered legend with display: ruby-base'
-- 'rendered legend with display: ruby-base-container'
-- 'rendered legend with display: ruby-base-container; columns:1'
-- 'rendered legend with display: ruby-base-container; overflow:hidden'
-- 'rendered legend with display: ruby-base-container; overflow:hidden;columns:1'
-- 'rendered legend with display: ruby-base; columns:1'
-- 'rendered legend with display: ruby-base; overflow:hidden'
-- 'rendered legend with display: ruby-base; overflow:hidden;columns:1'
-- 'rendered legend with display: ruby-text'
-- 'rendered legend with display: ruby-text-container'
-- 'rendered legend with display: ruby-text-container; columns:1'
-- 'rendered legend with display: ruby-text-container; overflow:hidden'
-- 'rendered legend with display: ruby-text-container; overflow:hidden;columns:1'
-- 'rendered legend with display: ruby-text; columns:1'
-- 'rendered legend with display: ruby-text; overflow:hidden'
-- 'rendered legend with display: ruby-text; overflow:hidden;columns:1'
 html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-tall.html:
 - "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-tall-ref.html"
 html/rendering/non-replaced-elements/the-frameset-and-frame-elements/frameset-visibility-hidden.html:
@@ -6161,14 +4577,6 @@ html/semantics/forms/the-button-element/active-onblur.html:
 - Buttons should clear :active when the user tabs away from them while holding spacebar.
 html/semantics/forms/the-input-element/color.html:
 - 'Valid color: AccentColor'
-# IN SCOPE, against the test: it asserts that a color input's "#000000", never set, is "" as its type becomes text.
-# Current HTML "update an input element's type" changes the value only where the old state's or the new one's `value`
-# is in another mode than "value", and ends in "Invoke the value sanitization algorithm", which leaves "#000000" a
-# text input's value: the color state's own sanitization had set it. Chrome keeps it, Firefox does not (measured
-# 2026-12-24). Re-check when the test or the text changes.
-html/semantics/forms/the-input-element/input-type-change-value.html:
-- With focus
-- Without focus
 html/semantics/forms/the-input-element/number-renders-even-if-invalid-typed.html:
 - "!= html/semantics/forms/the-input-element/number-empty-ref.html"
 html/semantics/forms/the-input-element/radio-form-owner-reset.html:
@@ -6261,9 +4669,6 @@ html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo
 - "== html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-target-text-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-popover-exit-animation.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-popover-exit-animation-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-pseudo-open-size.html:
-- A select that becomes a list box because of multiple stops matching :open.
-- A select that becomes a list box because of size stops matching :open.
 html/semantics/forms/the-select-element/customizable-select/switch-picker-appearance.html:
 - Basic functionality of select picker with appearance:auto
 - Basic functionality of select picker with appearance:none
@@ -6318,11 +4723,6 @@ html/semantics/popovers/popover-focus-5.html:
   button adjacent to invoker, using popovertargetelement
 html/semantics/popovers/popover-focus-inert-invoker.html:
 - Popover focus navigation with an inert invoker
-html/semantics/popovers/popover-hide-inactive-document.html:
-- hidePopover() hides a showing popover=auto once its iframe is removed
-- hidePopover() hides a showing popover=auto once its iframe navigates away
-- hidePopover() hides a showing popover=manual once its iframe is removed
-- hidePopover() hides a showing popover=manual once its iframe navigates away
 html/semantics/popovers/popover-hint-loseinterest-show-child.html:
 - Showing a child hint popover in loseinterest should function
 # IN SCOPE, against the test: it asserts that a popover a `contextmenu` listener shows survives the `pointerup` of
@@ -6360,10 +4760,6 @@ html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compi
 - Evaled the script via eval, successful import
 html/semantics/scripting-1/the-script-element/module/error-type-1.html:
 - network error has higher priority than parse error
-html/semantics/scripting-1/the-script-element/module/type.html:
-- type=" module "
-- type=" module"
-- type="module "
 html/semantics/scripting-1/the-script-element/text-module/charset-2.html:
 - Text module should be loaded as utf-8 even though document's encoding is windows-1250
 html/semantics/scripting-1/the-template-element/template-for/template-for-cross-document-dynamic-markup-insertion.html:
@@ -6430,10 +4826,6 @@ html/webappapis/dynamic-markup-insertion/opening-the-input-stream/event-listener
 html/webappapis/dynamic-markup-insertion/opening-the-input-stream/ignore-opens-during-unload.window.js:
 - document.open should bail out when ignore-opens-during-unload is greater than 0
   during beforeunload event (open(parent) while unloading parent and child)
-import-maps/type-whitespace.html:
-- type=" importmap "
-- type=" importmap"
-- type="importmap "
 input-events/input-events-exec-command.html:
 - Set of execCommand("indent") and execCommand("outdent") should keep same DOM tree
 - execCommand("removeFormat") should remove the style of current block
@@ -6703,8 +5095,6 @@ scroll-animations/css/scroll-timeline-on-pseudo-like-part.html:
 scroll-animations/responsive/repaint-after-finished.html:
 - "== scroll-animations/responsive/repaint-after-finished-ref.html (never ready to
   capture)"
-scroll-animations/scroll-timelines/scroll-timeline-source-single-axis-inactive.html:
-- CSS anonymous ScrollTimeline falls back when no ancestor matches the axis
 scroll-animations/scroll-timelines/scroll-timeline-source-single-axis-outer.html:
 - ScrollTimeline skips non-matching ancestor scroll containers
 scroll-animations/scroll-timelines/scroll-timeline-source-single-axis-progress.html:
@@ -6822,8 +5212,6 @@ service-workers/service-worker/postmessage-to-client-message-queue.https.html:
 - "[harness] TIMEOUT"
 service-workers/service-worker/resource-timing-cross-origin-server-timing.https.html:
 - Timing allow check for subresource responses handled by Service Worker
-service-workers/service-worker/skip-waiting-installed.https.html:
-- Test skipWaiting when a installed worker is waiting
 service-workers/service-worker/static-router-mutiple-conditions.https.html:
 - Multiple conditions including requestDestination work with `and` operation
 - "[harness] TIMEOUT"
@@ -7000,33 +5388,6 @@ svg/animations/media-fragment-override-animation.html:
 # there, as in Firefox 162 (2027-01-01).
 svg/animations/svgboolean-animation-1.html:
 - Test 'to' animation of SVGBoolean.
-svg/idlharness.window.js:
-- 'SVGImageElement interface: attribute referrerPolicy'
-- 'SVGImageElement interface: objects.image must inherit property "referrerPolicy"
-  with the proper type'
-- 'SVGSVGElement interface: calling checkEnclosure(SVGElement, SVGRect) on objects.svg
-  with too few arguments must throw TypeError'
-- 'SVGSVGElement interface: calling checkIntersection(SVGElement, SVGRect) on objects.svg
-  with too few arguments must throw TypeError'
-- 'SVGSVGElement interface: calling getEnclosureList(SVGRect, SVGElement?) on objects.svg
-  with too few arguments must throw TypeError'
-- 'SVGSVGElement interface: calling getIntersectionList(SVGRect, SVGElement?) on objects.svg
-  with too few arguments must throw TypeError'
-- 'SVGSVGElement interface: objects.svg must inherit property "checkEnclosure(SVGElement,
-  SVGRect)" with the proper type'
-- 'SVGSVGElement interface: objects.svg must inherit property "checkIntersection(SVGElement,
-  SVGRect)" with the proper type'
-- 'SVGSVGElement interface: objects.svg must inherit property "getEnclosureList(SVGRect,
-  SVGElement?)" with the proper type'
-- 'SVGSVGElement interface: objects.svg must inherit property "getIntersectionList(SVGRect,
-  SVGElement?)" with the proper type'
-- 'SVGSVGElement interface: operation checkEnclosure(SVGElement, SVGRect)'
-- 'SVGSVGElement interface: operation checkIntersection(SVGElement, SVGRect)'
-- 'SVGSVGElement interface: operation getEnclosureList(SVGRect, SVGElement?)'
-- 'SVGSVGElement interface: operation getIntersectionList(SVGRect, SVGElement?)'
-- 'SVGScriptElement interface: attribute referrerPolicy'
-- 'SVGScriptElement interface: objects.script must inherit property "referrerPolicy"
-  with the proper type'
 svg/types/scripted/SVGGeometryElement.getTotalLength-01.svg:
 - SVGGeometryElement.prototype.getTotalLength(), getTotalLength - path modified with
   setPathData
@@ -7041,95 +5402,6 @@ svg/types/scripted/SVGGraphicsElement.getBBox-05.html:
 svg/types/scripted/SVGGraphicsElement.getBBox-06.html:
 - 'display:none <g>: the rect child reports the geometry it would have if rendered'
 - 'symbol: the non-rendered container reports zero'
-svg/types/scripted/SVGLength-invalid-value-initial-value.html:
-- 'circle r: newValueSpecifiedUnits(PX, -20) reads back like markup'
-- 'circle r: newValueSpecifiedUnits(PX, -20) reads back like markup through animVal'
-- 'circle r: value = -20 reads back like markup'
-- 'circle r: value = -20 reads back like markup through animVal'
-- 'circle r: valueAsString = "-20" reads back like markup'
-- 'circle r: valueAsString = "-20" reads back like markup through animVal'
-- 'circle r: valueInSpecifiedUnits = -20 reads back like markup'
-- 'circle r: valueInSpecifiedUnits = -20 reads back like markup through animVal'
-- 'ellipse rx: newValueSpecifiedUnits(PX, -20) reads back like markup'
-- 'ellipse rx: newValueSpecifiedUnits(PX, -20) reads back like markup through animVal'
-- 'ellipse rx: value = -20 reads back like markup'
-- 'ellipse rx: value = -20 reads back like markup through animVal'
-- 'ellipse rx: valueAsString = "-20" reads back like markup'
-- 'ellipse rx: valueAsString = "-20" reads back like markup through animVal'
-- 'ellipse rx: valueInSpecifiedUnits = -20 reads back like markup'
-- 'ellipse rx: valueInSpecifiedUnits = -20 reads back like markup through animVal'
-- 'ellipse ry: newValueSpecifiedUnits(PX, -20) reads back like markup'
-- 'ellipse ry: newValueSpecifiedUnits(PX, -20) reads back like markup through animVal'
-- 'ellipse ry: value = -20 reads back like markup'
-- 'ellipse ry: value = -20 reads back like markup through animVal'
-- 'ellipse ry: valueAsString = "-20" reads back like markup'
-- 'ellipse ry: valueAsString = "-20" reads back like markup through animVal'
-- 'ellipse ry: valueInSpecifiedUnits = -20 reads back like markup'
-- 'ellipse ry: valueInSpecifiedUnits = -20 reads back like markup through animVal'
-- 'image height: newValueSpecifiedUnits(PX, -20) reads back like markup'
-- 'image height: value = -20 reads back like markup'
-- 'image height: valueAsString = "-20" reads back like markup'
-- 'image height: valueInSpecifiedUnits = -20 reads back like markup'
-- 'image width: newValueSpecifiedUnits(PX, -20) reads back like markup'
-- 'image width: value = -20 reads back like markup'
-- 'image width: valueAsString = "-20" reads back like markup'
-- 'image width: valueInSpecifiedUnits = -20 reads back like markup'
-- 'outermost svg height: newValueSpecifiedUnits(PX, -20) reads back like markup'
-- 'outermost svg height: value = -20 reads back like markup'
-- 'outermost svg height: valueAsString = "-20" reads back like markup'
-- 'outermost svg height: valueInSpecifiedUnits = -20 reads back like markup'
-- 'outermost svg width: newValueSpecifiedUnits(PX, -20) reads back like markup'
-- 'outermost svg width: value = -20 reads back like markup'
-- 'outermost svg width: valueAsString = "-20" reads back like markup'
-- 'outermost svg width: valueInSpecifiedUnits = -20 reads back like markup'
-- 'pattern height: newValueSpecifiedUnits(PX, -20) reads back like markup'
-- 'pattern height: value = -20 reads back like markup'
-- 'pattern height: valueAsString = "-20" reads back like markup'
-- 'pattern height: valueInSpecifiedUnits = -20 reads back like markup'
-- 'pattern width: newValueSpecifiedUnits(PX, -20) reads back like markup'
-- 'pattern width: value = -20 reads back like markup'
-- 'pattern width: valueAsString = "-20" reads back like markup'
-- 'pattern width: valueInSpecifiedUnits = -20 reads back like markup'
-- 'rect height: newValueSpecifiedUnits(PX, -20) reads back like markup'
-- 'rect height: value = -20 reads back like markup'
-- 'rect height: valueAsString = "-20" reads back like markup'
-- 'rect height: valueInSpecifiedUnits = -20 reads back like markup'
-- 'rect rx: newValueSpecifiedUnits(PX, -20) reads back like markup'
-- 'rect rx: newValueSpecifiedUnits(PX, -20) reads back like markup through animVal'
-- 'rect rx: value = -20 reads back like markup'
-- 'rect rx: value = -20 reads back like markup through animVal'
-- 'rect rx: valueAsString = "-20" reads back like markup'
-- 'rect rx: valueAsString = "-20" reads back like markup through animVal'
-- 'rect rx: valueInSpecifiedUnits = -20 reads back like markup'
-- 'rect rx: valueInSpecifiedUnits = -20 reads back like markup through animVal'
-- 'rect ry: newValueSpecifiedUnits(PX, -20) reads back like markup'
-- 'rect ry: newValueSpecifiedUnits(PX, -20) reads back like markup through animVal'
-- 'rect ry: value = -20 reads back like markup'
-- 'rect ry: value = -20 reads back like markup through animVal'
-- 'rect ry: valueAsString = "-20" reads back like markup'
-- 'rect ry: valueAsString = "-20" reads back like markup through animVal'
-- 'rect ry: valueInSpecifiedUnits = -20 reads back like markup'
-- 'rect ry: valueInSpecifiedUnits = -20 reads back like markup through animVal'
-- 'rect width: newValueSpecifiedUnits(PX, -20) reads back like markup'
-- 'rect width: value = -20 reads back like markup'
-- 'rect width: valueAsString = "-20" reads back like markup'
-- 'rect width: valueInSpecifiedUnits = -20 reads back like markup'
-- 'svg height: newValueSpecifiedUnits(PX, -20) reads back like markup'
-- 'svg height: value = -20 reads back like markup'
-- 'svg height: valueAsString = "-20" reads back like markup'
-- 'svg height: valueInSpecifiedUnits = -20 reads back like markup'
-- 'svg width: newValueSpecifiedUnits(PX, -20) reads back like markup'
-- 'svg width: value = -20 reads back like markup'
-- 'svg width: valueAsString = "-20" reads back like markup'
-- 'svg width: valueInSpecifiedUnits = -20 reads back like markup'
-- 'use height: newValueSpecifiedUnits(PX, -20) reads back like markup'
-- 'use height: value = -20 reads back like markup'
-- 'use height: valueAsString = "-20" reads back like markup'
-- 'use height: valueInSpecifiedUnits = -20 reads back like markup'
-- 'use width: newValueSpecifiedUnits(PX, -20) reads back like markup'
-- 'use width: value = -20 reads back like markup'
-- 'use width: valueAsString = "-20" reads back like markup'
-- 'use width: valueInSpecifiedUnits = -20 reads back like markup'
 # IN SCOPE, against the test: it asserts the `value` of a detached SVGLength in %, em and ex, as SVG 2 has it (a
 # basis of 100, the initial font size). Chrome 159 and Firefox 162 both throw there, as the driver does; that one is
 # converted to such a unit first, Chrome refuses too and the driver, by the text, does not (measured 2026-12-25).
@@ -7242,28 +5514,6 @@ web-animations/interfaces/Animatable/getAnimations.html:
 - Returns animations on functional pseudo-element when it is specified
 web-animations/interfaces/Animation/style-change-events.html:
 - Animation.commitStyles produces expected style change events
-web-animations/interfaces/AnimationEffect/getComputedTiming.html:
-- getComputedTiming().startTime for a negative delay
-- getComputedTiming().startTime for a non-default iteration count and iterationStart
-- getComputedTiming().startTime for a non-zero duration and delay
-- getComputedTiming().startTime for an empty KeyframeEffectOptions object
-- getComputedTiming().startTime for an infinite duration
-- values of getComputedTiming() when a KeyframeEffect is constructed by +Infinity
-- values of getComputedTiming() when a KeyframeEffect is constructed by a double value
-- values of getComputedTiming() when a KeyframeEffect is constructed by a forwards
-  fill
-- values of getComputedTiming() when a KeyframeEffect is constructed by a normal KeyframeEffectOptions
-  object
-- values of getComputedTiming() when a KeyframeEffect is constructed by an Infinity
-  duration
-- values of getComputedTiming() when a KeyframeEffect is constructed by an Infinity
-  iterations
-- values of getComputedTiming() when a KeyframeEffect is constructed by an auto duration
-- values of getComputedTiming() when a KeyframeEffect is constructed by an auto fill
-- values of getComputedTiming() when a KeyframeEffect is constructed by an empty KeyframeEffectOptions
-  object
-- values of getComputedTiming() when a KeyframeEffect is constructed without any KeyframeEffectOptions
-  object
 web-animations/interfaces/KeyframeEffect/copy-constructor-revert-layer.html:
 - revert-layer in a keyframe follows the author value as it changes
 - revert-layer in a keyframe stays dynamic through the KeyframeEffect copy constructor
@@ -7354,27 +5604,9 @@ websockets/unload-a-document/002.html:
 websockets/unload-a-document/004.html:
 - 'WebSockets: navigating nested browsing context with closed websocket'
 webvtt/api/cue-pseudo-parsing.html:
-- '"::cue" should be a valid selector'
 - '"::cue(*)" should be a valid selector'
 - '"::cue(.loud)" should be a valid selector'
 - '"::cue(v)" should be a valid selector'
-- '"video::cue" should be a valid selector'
-xhr/cors-upload-listener-preflight.any.js:
-- Asynchronous GET with an ignored body and upload listeners does not force a CORS-preflight
-  request
-- Asynchronous GET with upload listeners does not force a CORS-preflight request
-- Asynchronous POST without a body and upload listeners does not force a CORS-preflight
-  request
-- Synchronous POST with a body and upload listeners does not force a CORS-preflight
-  request
-- "[dedicatedworker] Asynchronous GET with an ignored body and upload listeners does
-  not force a CORS-preflight request"
-- "[dedicatedworker] Asynchronous GET with upload listeners does not force a CORS-preflight
-  request"
-- "[dedicatedworker] Asynchronous POST without a body and upload listeners does not
-  force a CORS-preflight request"
-- "[dedicatedworker] Synchronous POST with a body and upload listeners does not force
-  a CORS-preflight request"
 xhr/open-url-multi-window-3.htm:
 - 'XMLHttpRequest: open() resolving URLs (multi-Window; 3; evil)'
 xhr/open-url-multi-window-4.htm:
