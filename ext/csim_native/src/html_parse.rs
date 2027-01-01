@@ -22,6 +22,7 @@ use html5ever::{Attribute, LocalName, Namespace, QualName, TokenizerResult};
 
 use crate::document_state::ALLOWS_DECLARATIVE;
 use crate::dom::register;
+use crate::insertion_location::{Location, Redirections};
 
 // The steps, as the page side reads them: an op code and its operands (handles, numbers, strings), flattened.
 // (…the XML parser's, xml_parse.rs, as the HTML parser's sink makes them, but for those that are its own)
@@ -555,6 +556,8 @@ struct Parse {
     // took out of the tree is the parser's still (an open element, the form element pointer).
     handles: Vec<Option<crate::dom::NodeId>>,
     held: Vec<v8::cppgc::Persistent<crate::node_handle::NodeHandle>>,
+    // …its insertion target redirection map
+    redirections: Redirections,
     // …and, where a build paused (`Pause`), the steps of its batch left and the status the parse stopped with
     // (`htmlRunBuilt`).
     pending: Option<(std::vec::IntoIter<Operand>, i32)>,
@@ -600,6 +603,7 @@ impl Parse {
             streaming: false,
             handles: Vec::new(),
             held: Vec::new(),
+            redirections: Redirections::default(),
             pending: None,
             sheet_owners: Vec::new(),
             before_body: false,
@@ -1003,7 +1007,7 @@ fn html_run_built(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
         if handles.is_empty() {
             handles = vec![Some(document), None, None];
         }
-        let standins = p.standins;
+        let (standins, redirections) = (p.standins, std::mem::take(&mut p.redirections));
         let live = Live {
             observed: flags & OBSERVED != 0,
             ce_defined: flags & CE_DEFINED != 0,
@@ -1013,12 +1017,14 @@ fn html_run_built(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
         };
         let mut build = Build::new(cid, doc, handles);
         build.standins = standins;
+        build.redirections = redirections;
         build.live = Some(live);
         let built = build.take(scope, ops);
         let live = build.live.take().unwrap_or_default();
         let (paused, failed) = (build.paused.take(), built.is_none());
         if let Some(p) = parses(scope).live.get_mut(&id) {
             p.handles = std::mem::take(&mut build.nodes);
+            p.redirections = std::mem::take(&mut build.redirections);
             p.held.append(&mut build.held);
             if let (Some(_), Some(rest)) = (&paused, built) {
                 p.pending = Some((rest, status));
@@ -1382,6 +1388,7 @@ pub(crate) struct Build<'s> {
     // (…its inert template document, once one of its templates asked: `template_document`)
     template_doc: Option<v8::Local<'s, v8::Object>>,
     nodes: Vec<Option<crate::dom::NodeId>>,
+    redirections: Redirections,
     held: Vec<v8::cppgc::Persistent<crate::node_handle::NodeHandle>>,
     in_contents: rustc_hash::FxHashSet<crate::dom::NodeId>,
     // …the template contents it made, roots of trees no later insertion runs steps over
@@ -1548,6 +1555,7 @@ impl<'s> Build<'s> {
             Some(_) => crate::dom::realm(scope, self.cid).parent_of(self.node(parent)?)?,
             None => self.node(parent)?,
         };
+        let parent = self.redirections.of(Location { parent, before: None }).map_or(parent, |to| to.parent);
         let parent = crate::dom::node_value(scope, Some(parent));
         let definition = crate::ce_reactions::definition_under(scope, self.cid, parent, local, is)?;
         let hook = crate::dom::host_step(scope, "constructParsedElement")?;
@@ -1667,6 +1675,26 @@ impl<'s> Build<'s> {
         }
         if !names.is_empty() {
             self.steps.push((id, names, 0));
+        }
+    }
+    // The adjusted insertion location (HTML) of what the tree builder puts into `parent` before `before` (none: last): there,
+    // or where the redirection map has it — none where the child that is to go before has left its parent since, and what
+    // would go there is dropped.
+    fn location(&self, scope: &mut v8::PinScope<'s, '_>, parent: crate::dom::NodeId, before: Option<crate::dom::NodeId>) -> Option<Location> {
+        let at = Location { parent, before };
+        let Some(to) = self.redirections.of(at) else { return Some(at) };
+        let arena = crate::dom::realm(scope, self.cid);
+        to.before.is_none_or(|b| arena.parent_of(b) == Some(to.parent)).then_some(to)
+    }
+    // …`child`, and a text, inserted at it.
+    fn insert_at(&mut self, scope: &mut v8::PinScope<'s, '_>, parent: crate::dom::NodeId, child: crate::dom::NodeId, before: Option<crate::dom::NodeId>) {
+        if let Some(at) = self.location(scope, parent, before) {
+            self.insert(scope, at.parent, child, at.before);
+        }
+    }
+    fn text_at(&mut self, scope: &mut v8::PinScope<'s, '_>, parent: crate::dom::NodeId, text: &str, before: Option<crate::dom::NodeId>) {
+        if let Some(at) = self.location(scope, parent, before) {
+            self.text(scope, at.parent, text, at.before);
         }
     }
     // `child` into `parent` before `before` (none: last) — its node document the inert one where `parent` is in template
@@ -1953,7 +1981,7 @@ impl<'s> Build<'s> {
                 }
                 OP_APPEND => {
                     let (parent, child) = (self.node(int(ops.next())?)?, self.node(int(ops.next())?)?);
-                    self.insert(scope, parent, child, None);
+                    self.insert_at(scope, parent, child, None);
                     // (…a CDATA section a script's text too)
                     let arena = crate::dom::realm(scope, self.cid);
                     if let Some(section) = arena.get(child).filter(|n| n.cdata).map(|n| n.data.clone()) {
@@ -1962,7 +1990,7 @@ impl<'s> Build<'s> {
                 }
                 OP_APPEND_TEXT => {
                     let (parent, text) = (self.node(int(ops.next())?)?, string(ops.next())?);
-                    self.text(scope, parent, &text, None);
+                    self.text_at(scope, parent, &text, None);
                 }
                 // (…the foster parent: before the table, where it has a parent, else into the element before it on the
                 // stack of open elements)
@@ -1975,10 +2003,10 @@ impl<'s> Build<'s> {
                     };
                     if op == OP_APPEND_BASED_TEXT {
                         let text = string(ops.next())?;
-                        self.text(scope, to, &text, before);
+                        self.text_at(scope, to, &text, before);
                     } else {
                         let child = self.node(int(ops.next())?)?;
-                        self.insert(scope, to, child, before);
+                        self.insert_at(scope, to, child, before);
                     }
                 }
                 OP_INSERT_BEFORE | OP_INSERT_TEXT_BEFORE => {
@@ -1987,12 +2015,12 @@ impl<'s> Build<'s> {
                     if op == OP_INSERT_TEXT_BEFORE {
                         let text = string(ops.next())?;
                         if let Some(p) = parent {
-                            self.text(scope, p, &text, Some(sibling));
+                            self.text_at(scope, p, &text, Some(sibling));
                         }
                     } else {
                         let child = self.node(int(ops.next())?)?;
                         if let Some(p) = parent {
-                            self.insert(scope, p, child, Some(sibling));
+                            self.insert_at(scope, p, child, Some(sibling));
                         }
                     }
                 }
@@ -2123,7 +2151,7 @@ impl<'s> Build<'s> {
                         }
                         None => {
                             let parent = self.node(parent)?;
-                            self.insert(scope, parent, template, None);
+                            self.insert_at(scope, parent, template, None);
                             crate::dom::realm(scope, self.cid).get(template).and_then(|n| n.template_content)?
                         }
                     };
@@ -2260,6 +2288,7 @@ impl<'s> Build<'s> {
             doc,
             template_doc: None,
             nodes,
+            redirections: Redirections::default(),
             held: Vec::new(),
             in_contents: rustc_hash::FxHashSet::default(),
             contents: Vec::new(),
