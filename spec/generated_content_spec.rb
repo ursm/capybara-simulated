@@ -227,6 +227,31 @@ RSpec.describe 'generated content', engine_global: true do
     expect(s.evaluate_script('getComputedStyle(t).width')).to eq('11px')
   end
 
+  # css-values-5 §7.7 has all that is in a cycle invalid, whatever fallbacks are in it: Firefox, Chrome replacing nothing in
+  # such an attribute.
+  it 'takes the fallback outside a cycle that the substituted name of an attr() makes, and none in it' do
+    {
+      %q(a="attr(b type(*),3px)" b="attr(a type(*),4px)" style="--a:a")     => 'attr(var(--a) type(*),7px)',
+      %q(a="attr(var(--a) type(*),5px)" style="--a:a")                       => 'attr(a type(*),7px)',
+      %q(a="var(--y)" style="--a:a;--y:attr(var(--a) type(*),4px)")          => 'var(--y,7px)',
+      %q(a="attr(b type(*),2px)" b="var(--y,7px)" style="--a:a;--y:attr(var(--a) type(*),4px)") => 'attr(b type(*),6px)'
+    }.each do |attributes, value|
+      _, _, s = measure("<div id=t #{attributes}></div>", "#t { width: #{value} }")
+      expect([attributes, s.evaluate_script('getComputedStyle(t).width')]).to eq([attributes, '7px'])
+    end
+  end
+
+  it 'replaces what is in an attribute once, however often others name it' do
+    _, _, s = measure('<div id=t style="--a: a0"></div>', '#t { width: attr(var(--a) type(*), 7px) }')
+    s.execute_script(<<~JS)
+      for (let i = 0; i < 60; i++) t.setAttribute(`a${i}`, `attr(a${i + 1} type(*), attr(a${i + 1} type(*)))`);
+      t.setAttribute('a60', 'var(--none)');
+    JS
+    expect(s.evaluate_script('getComputedStyle(t).width')).to eq('7px')
+    s.execute_script("t.setAttribute('a60', '5px')")
+    expect(s.evaluate_script('getComputedStyle(t).width')).to eq('5px')
+  end
+
   it 'follows an attr() it reads, and a custom property it substitutes' do
     _, w, s = measure('<div class=w><span id=h data-x="d" style="--c: \'ab\'"><span id=t>T</span></span></div>',
                       '#h::before { content: attr(data-x) } #h::after { content: var(--c) }')
