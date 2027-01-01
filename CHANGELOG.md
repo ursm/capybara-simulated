@@ -201,6 +201,8 @@
 - A `font` and a `letterSpacing` take the viewport's and a query container's units (`5vw`, `10cqw`).
 - `createImageBitmap()` resizes smoothly, as `resizeQuality` says: it took the nearest pixel, `pixelated` or not. It takes
   `imageOrientation: 'none'`, the old name of `from-image`.
+- A curve stroked with a line wider than it is round no longer has a hole or a spill at its center, and a path scaled past any number
+  (`Number.MAX_VALUE`) still has points in it.
 
 ### Input
 

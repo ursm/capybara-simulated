@@ -12,6 +12,13 @@ type Matrix = [f64; 6];
 fn apply(m: &Matrix, x: f64, y: f64) -> (f64, f64) {
     (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5])
 }
+// …on the canvas, however far from it: a scale past what a number holds leaves a point at the far end of a float's range, as
+// both engines' have it, and a shape one that still has insides.
+fn placed(m: &Matrix, x: f64, y: f64) -> (f64, f64) {
+    const FAR: f64 = f32::MAX as f64;
+    let (x, y) = apply(m, x, y);
+    (x.clamp(-FAR, FAR), y.clamp(-FAR, FAR))
+}
 pub(crate) fn invert(m: &Matrix) -> Option<Matrix> {
     let det = m[0] * m[3] - m[1] * m[2];
     if det == 0.0 || !det.is_finite() {
@@ -396,7 +403,7 @@ impl<'a> Builder<'a> {
 
     // Add a user-space point to the current subpath, in its stored form.
     fn store(&mut self, x: f64, y: f64) {
-        let (x, y) = self.ctm.map_or((x, y), |m| apply(&m, x, y));
+        let (x, y) = self.ctm.map_or((x, y), |m| placed(&m, x, y));
         self.tail.extend([x, y]);
         let c = self.cur.expect("a subpath to add to");
         *self.slot(c + 1) += 1.0;
@@ -696,7 +703,7 @@ impl Path {
         if self.baked {
             return subs.map(|(_, pts)| pts.clone()).collect();
         }
-        subs.map(|(_, pts)| pts.iter().map(|&(x, y)| apply(&self.ctm, x, y)).collect()).collect()
+        subs.map(|(_, pts)| pts.iter().map(|&(x, y)| placed(&self.ctm, x, y)).collect()).collect()
     }
 
     // The rings a stroke with `pen` covers, in device space, every one wound the same way so their nonzero fill is
@@ -737,7 +744,7 @@ impl Path {
     }
 
     pub(crate) fn singular(&self) -> bool {
-        invert(&self.ctm).is_none()
+        self.ctm[0] * self.ctm[3] == self.ctm[1] * self.ctm[2]
     }
 }
 
@@ -809,7 +816,20 @@ struct Seg {
     uy: f64,
     nx: f64,
     ny: f64,
+    len: f64,
 }
+
+impl Seg {
+    // Where its edge on `side` (1 or -1) is beside its point `p`.
+    fn beside(&self, p: (f64, f64), side: f64) -> (f64, f64) {
+        (p.0 + side * self.nx, p.1 + side * self.ny)
+    }
+}
+
+// A turn on a CURVE, whose segments are too short for the pen that draws them, which is a point of it rather than a corner: the
+// pen's normal there, and the side the turn is on, where the offset of a segment alone would reach past that of the next — an arc's
+// past its centre, its stroke wider than it is.
+type CurveTurn = ((f64, f64), f64);
 
 // Thickening polylines into rings: an offset quad per segment, a join at each inner (and a closed one's closing)
 // vertex, a cap at each end of an open one — offsets in user space, mapped to device by `m`.
@@ -848,20 +868,21 @@ impl Stroker<'_> {
             }
             let (ux, uy) = (dx / len, dy / len);
             let (nx, ny) = (-uy * self.half, ux * self.half);
-            rings.push(vec![
-                self.tx(p1.0 + nx, p1.1 + ny),
-                self.tx(p2.0 + nx, p2.1 + ny),
-                self.tx(p2.0 - nx, p2.1 - ny),
-                self.tx(p1.0 - nx, p1.1 - ny),
-            ]);
-            segs.push(Seg { p1, p2, ux, uy, nx, ny });
+            segs.push(Seg { p1, p2, ux, uy, nx, ny, len });
         }
         if segs.is_empty() {
             return;
         }
         let joins = if closed { segs.len() } else { segs.len() - 1 };
-        for i in 0..joins {
-            self.join(rings, &segs[i], &segs[(i + 1) % segs.len()]);
+        let after = |i: usize| (i < joins).then(|| self.curve_turn(&segs[i], &segs[(i + 1) % segs.len()])).flatten();
+        let mut before = if closed { after(joins - 1) } else { None };
+        for (i, seg) in segs.iter().enumerate() {
+            let turn = after(i);
+            self.thicken(rings, seg, [before, turn]);
+            if i < joins {
+                self.join(rings, seg, &segs[(i + 1) % segs.len()], turn.is_some());
+            }
+            before = turn;
         }
         if !closed {
             self.cap(rings, &segs[0], true);
@@ -869,10 +890,47 @@ impl Stroker<'_> {
         }
     }
 
-    // The wedge at the vertex between `a` and `b`, on the outer side of the turn.
-    fn join(&self, rings: &mut Vec<Ring>, a: &Seg, b: &Seg) {
+    fn curve_turn(&self, a: &Seg, b: &Seg) -> Option<CurveTurn> {
+        // (…no sharper than the chords of a coarse curve are)
+        const SHARPEST: f64 = 0.8;
+        let (cos, sin) = (a.ux * b.ux + a.uy * b.uy, a.ux * b.uy - a.uy * b.ux);
+        // (…its half-angle's tangent, by which the offset of a segment goes past that of the next)
+        let past = self.half * sin.abs() / (1.0 + cos);
+        let curves = cos > SHARPEST && 2.0 * past >= a.len.min(b.len);
+        curves.then(|| {
+            let (x, y) = (a.nx + b.nx, a.ny + b.ny);
+            let to_pen = self.half / x.hypot(y);
+            ((x * to_pen, y * to_pen), sin.signum())
+        })
+    }
+    // What the pen covers along `seg`, which starts and ends at a turn of a curve or at none.
+    fn thicken(&self, rings: &mut Vec<Ring>, seg: &Seg, curves: [Option<CurveTurn>; 2]) {
+        let ends = [seg.p1, seg.p2];
+        if curves == [None; 2] {
+            let [[a, d], [b, c]] = ends.map(|p| [1.0, -1.0].map(|side| seg.beside(p, side)));
+            rings.push([a, b, c, d].map(|(x, y)| self.tx(x, y)).to_vec());
+            return;
+        }
+        // (…each side its own ring, which the offset of a curve past its centre crosses over itself: two then)
+        for side in [1.0, -1.0] {
+            let [a, b] = [0, 1].map(|k| match curves[k] {
+                Some(((nx, ny), inner)) if inner == side => (ends[k].0 + side * nx, ends[k].1 + side * ny),
+                _ => seg.beside(ends[k], side),
+            });
+            let way = |from: (f64, f64), to: (f64, f64)| (to.0 - from.0, to.1 - from.1);
+            let along = way(a, b);
+            if along.0 * seg.ux + along.1 * seg.uy >= 0.0 {
+                rings.push([ends[0], a, b, ends[1]].map(|(x, y)| self.tx(x, y)).to_vec());
+            } else if let Some(at) = line_intersect(ends[0], way(ends[0], a), ends[1], way(ends[1], b)) {
+                rings.extend([[ends[0], at, ends[1]], [a, at, b]].map(|ring| ring.map(|(x, y)| self.tx(x, y)).to_vec()));
+            }
+        }
+    }
+
+    // The wedge at the vertex between `a` and `b`, on the outer side of the turn — one on a curve no join of the pen's.
+    fn join(&self, rings: &mut Vec<Ring>, a: &Seg, b: &Seg, on_curve: bool) {
         let v = a.p2;
-        if self.pen.join == Join::Round {
+        if self.pen.join == Join::Round && !on_curve {
             rings.push(self.disc(v.0, v.1));
             return;
         }

@@ -11,8 +11,8 @@ require_relative 'support/session_teardown'
 # rasterizer gave when it was ported to Rust, which matched the JS one it replaced to the byte — but the shadow, since
 # blurred by the σ the spec gives (half the blur, as Chrome's: each alpha within 6 of its) over a plane that does not
 # clamp at the canvas's edge, drawImage's nearest, since a pixel its rectangle's edge partly covers takes the image's
-# edge, its centre past it or not, `hue`, since blended (Chrome's within 1), and the clip, since anti-aliased (Chrome's
-# within 2).
+# edge, its centre past it or not, `hue`, since blended (Chrome's within 1), the clip, since anti-aliased (Chrome's
+# within 2), and a pixel of the dashed ellipse, since each side of a curve is joined on its own (by 1).
 RSpec.describe 'canvas rasterizer' do
   let(:app) { ->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><body>x</body>']] } }
   let(:fixtures) { File.join(__dir__, 'fixtures/canvas_raster') }
@@ -245,5 +245,36 @@ RSpec.describe 'canvas rasterizer' do
       })
     JS
     expect(got).to eq([[255, 0, 255, 255], [255, 0, 0, 255]])
+  end
+
+  # (…alpha at points of a 100x50 canvas: Chrome and Firefox)
+  it 'strokes a curve with a line wider than it is round on both its sides' do
+    s = simulated_session(app)
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      [[200, 100, 50, 25, true], [200, 0, 0, 25, true], [100, 0, 50, 50, false]].map(([width, x, y, r, back]) => {
+        const g = Object.assign(document.createElement('canvas'), {width: 100, height: 50}).getContext('2d');
+        g.lineWidth = width;
+        g.arc(x, y, r, 0, -Math.PI / 2, back);
+        g.stroke();
+        return [[1, 1], [50, 25], [98, 1], [1, 48], [98, 48]].map(([x, y]) => g.getImageData(x, y, 1, 1).data[3]);
+      })
+    JS
+    expect(got[0].first(2) + got[1].first(2)).to eq([0] * 4)
+    expect(got[2]).to eq([0] * 5)
+  end
+
+  it 'finds a point in a path scaled past any number, and none in one scaled to nothing' do
+    s = simulated_session(app)
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      [Number.MAX_VALUE, 1e-30, 0].map((scale) => {
+        const g = document.createElement('canvas').getContext('2d');
+        g.scale(scale, scale);
+        g.rect(-10, -10, 20, 20);
+        return [g.isPointInPath(0, 0), g.isPointInPath(0, 0, 'evenodd')];
+      })
+    JS
+    expect(got).to eq([[true, true], [true, true], [false, false]])
   end
 end
