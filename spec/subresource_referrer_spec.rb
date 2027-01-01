@@ -40,6 +40,7 @@ RSpec.describe 'a subresource request', :app_answers_every_host do
              when '/outer' then %(<iframe srcdoc="<script>const x = new XMLHttpRequest; x.open('GET', '/sdx.js', false); x.send(); ) +
                                %(onpagehide = () => fetch('/gone.js', {keepalive: true})</script>"></iframe>)
              when '/e' then '<link rel=stylesheet referrerpolicy=no-referrer href=/e.css><script referrerpolicy=origin src=/e.js></script>'
+             when '/se' then '<svg><image referrerpolicy=no-referrer href=/se1.png /><image href=/se2.png /><script referrerpolicy=origin href=/se.js></script></svg>'
              when '/im' then '<img src=/i1.png><meta name=referrer content=no-referrer><img src=/i2.png><script>document.images[0].src = "/i3.png"</script>'
              when '/lz' then '<div style="height: 30000px"></div><img loading=lazy width=10 height=10 src=/i4.png><meta name=referrer content=no-referrer>'
              end
@@ -414,5 +415,20 @@ RSpec.describe 'a subresource request', :app_answers_every_host do
     session.visit '/'
     session.evaluate_script('1')
     expect(referers['/b.css']).to eq('http://other.example/')
+  end
+
+  it 'is referred under the policy of an SVG image or script, which their `referrerPolicy` reflects' do
+    session.visit '/se'
+    session.evaluate_script('1')
+    expect(referers.slice('/se1.png', '/se2.png', '/se.js')).to eq('/se1.png' => nil, '/se2.png' => 'http://www.example.com/se', '/se.js' => 'http://www.example.com/')
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const image = document.querySelector('image');
+        const was = [image.referrerPolicy, document.querySelector('script').referrerPolicy];
+        image.referrerPolicy = 'Bogus';
+        return [...was, image.getAttribute('referrerpolicy'), image.referrerPolicy];
+      })()
+    JS
+    expect(got).to eq(['no-referrer', 'origin', 'Bogus', ''])
   end
 end

@@ -286,15 +286,7 @@ const INTERFACES = [
   ['SVG', 'SVGElement', { install: true, omit: NO_TOUCH }],
   ['SVG', 'SVGGraphicsElement', { install: true }],
   ['SVG', 'SVGGeometryElement', { install: true }],
-  ['SVG', 'SVGSVGElement', {
-    install: true,
-    omitMembers: {
-      getIntersectionList: 'the hit test of a rectangle is not implemented',
-      getEnclosureList: 'the hit test of a rectangle is not implemented',
-      checkIntersection: 'the hit test of a rectangle is not implemented',
-      checkEnclosure: 'the hit test of a rectangle is not implemented'
-    }
-  }],
+  ['SVG', 'SVGSVGElement', { install: true }],
   ['SVG', 'SVGGElement', { install: true }],
   ['SVG', 'SVGDefsElement', { install: true }],
   ['SVG', 'SVGDescElement', { install: true }],
@@ -1071,7 +1063,12 @@ const EDITORS_DRAFT_ADDITIONS = {
     partial interface HTMLScriptElement {
       [CEReactions] attribute (TrustedScript or [LegacyNullToEmptyString] DOMString) innerText;
       [CEReactions] attribute (TrustedScript or DOMString)? textContent;
-    };`
+    };`,
+  // https://svgwg.org/svg2-draft/embedded.html#InterfaceSVGImageElement and
+  // https://svgwg.org/svg2-draft/interact.html#InterfaceSVGScriptElement
+  'svg-referrer-policy-ed': `
+    partial interface SVGImageElement { attribute DOMString referrerPolicy; };
+    partial interface SVGScriptElement { attribute DOMString referrerPolicy; };`
 };
 for (const [spec, text] of Object.entries(EDITORS_DRAFT_ADDITIONS)) all[spec] = parseIdl(text);
 // …and the members no spec has that Chrome and pages built on it call (Blink's IDL; Firefox has
@@ -1352,7 +1349,9 @@ const REFLECT_ENUMS = {
   'HTMLImageElement.referrerPolicy': { keywords: REFERRER_POLICIES },
   'HTMLImageElement.crossOrigin': CORS_SETTINGS,
   'HTMLMediaElement.crossOrigin': CORS_SETTINGS,
+  'SVGImageElement.referrerPolicy': { keywords: REFERRER_POLICIES },
   'SVGImageElement.crossOrigin': CORS_SETTINGS,
+  'SVGScriptElement.referrerPolicy': { keywords: REFERRER_POLICIES },
   'SVGScriptElement.crossOrigin': CORS_SETTINGS,
   'SVGFEImageElement.crossOrigin': CORS_SETTINGS,
   // (…a media element's preload: its missing and invalid value default the UA's, Metadata the one the spec suggests)

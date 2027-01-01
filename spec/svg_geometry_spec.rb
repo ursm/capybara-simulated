@@ -1011,4 +1011,39 @@ RSpec.describe 'SVG geometry' do
     HTML
     expect(boxes).to eq([[29, 27], [29, 27], [29, 27], [28.5, 27.5]])
   end
+
+  # SVG 2 §5.8's `getIntersectionList()` and its like: the graphics elements whose rendered content meets a rectangle of the
+  # `<svg>`'s coordinates, or is all in it. (…Chrome's figures, 2027-01-01, but for its enclosures, which have those that are
+  # drawn nowhere too; Firefox has none of the four.)
+  # SVG 2 §5.13.3, and Chrome 159 but for what is hidden or in a <defs>, which its getEnclosureList() has: an
+  # element is there by "the shape in child's coordinate system that is sensitive to hit detection". (Firefox 162 has neither.)
+  it 'lists the graphics elements that meet a rectangle, or are in it' do
+    got = on_page(<<~HTML, <<~JS)
+      <svg id=s width=200 height=200 viewBox="0 0 200 200"><rect id=a x=10 y=10 width=10 height=10 /><line id=l x1=0 y1=0 x2=100 y2=100 stroke=red />
+      <circle id=c cx=50 cy=50 r=20 /><path id=h d="M60 0H100V40" fill=none stroke=blue /><g id=g transform="translate(70 70) rotate(45)"><rect id=r width=10 height=10 /></g>
+      <rect id=n x=10 y=10 width=10 height=10 pointer-events=none /><defs><rect id=d width=50 height=50 /></defs><rect id=v x=10 y=10 width=10 height=10 visibility=hidden />
+      <svg id=i x=80 width=20 height=20><rect id=j width=5 height=5 /></svg></svg>
+    HTML
+      (() => {
+        const rect = (x, y, width, height) => Object.assign(s.createSVGRect(), { x, y, width, height });
+        const ids = (list) => [...list].map((e) => e.id).join(' ');
+        const all = rect(-9, -9, 400, 400);
+        const list = s.getIntersectionList(rect(11, 11, 2, 2), null);
+        const before = list.length;
+        l.remove();
+        return [
+          [[11, 11, 2, 2], [32, 32, 1, 1], [75, 20, 2, 2], [65, 70, 12, 16], [62, 69, 1, 1], [80, 0, 6, 6], [0, 0, 200, 200]].map((r) => ids(s.getIntersectionList(rect(...r), null))),
+          [[9, 9, 12, 12], [0, 0, 200, 200]].map((r) => ids(s.getEnclosureList(rect(...r), null))),
+          ids(s.getIntersectionList(all, g)),
+          [a, g, i, n].map((e) => s.checkIntersection(e, all)),
+          [a, r].map((e) => s.checkEnclosure(e, rect(0, 0, 79, 79))),
+          [String(list), before, list.length],
+          (() => { try { s.getIntersectionList({x: 0, y: 0, width: 1, height: 1}, null) } catch (e) { return e.name } })()
+        ];
+      })()
+    JS
+    expect(got).to eq(
+      [['a', '', '', 'r', '', 'h j', 'a c h r j'], ['a', 'a c r j'], 'r', [true, true, true, false], [true, false], ['[object NodeList]', 2, 2], 'TypeError']
+    )
+  end
 end

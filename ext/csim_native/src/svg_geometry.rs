@@ -2892,6 +2892,105 @@ fn nearest_viewport_map(arena: &RealmArena, id: NodeId, outer: NodeId) -> Option
     map_from(arena, id, viewport, start, Zoom::Dom, |_| true).map(|(m, _)| m)
 }
 
+// SVGSVGElement `getIntersectionList()` / `getEnclosureList()` (SVG 2 §5.13.3): the graphics elements in the `<svg>` `svg` that are
+// partly, or `enclosed` wholly, in the rectangle `[x0, y0, x1, y1]` of the space `getCTM()` maps its children to (Chrome), in tree
+// order, by the area each takes a pointer in — a `<use>`, a `<text>` and an image by their boxes. Those in an `<a>` and a
+// `<switch>` too (Chrome), where the text has an `<svg>`'s and a `<g>`'s alone.
+pub(crate) fn graphics_within(arena: &RealmArena, svg: NodeId, rect: [f64; 4], enclosed: bool) -> Vec<NodeId> {
+    let mut found = Vec::new();
+    let Some((start, outer)) = own_content(arena, svg) else { return found };
+    if undisplayed_in(arena, svg, outer) || style(arena, svg).is_none_or(|s| s.get_box().clone_display().is_none()) {
+        return found;
+    }
+    let mut stack = arena.get(svg).map_or_else(Vec::new, |n| on_top(n, start));
+    while let Some((id, (map, vp))) = stack.pop() {
+        let Some(n) = arena.get(id).filter(|n| is_svg(n) && !NOT_RENDERED.contains(&&*n.local_name)) else { continue };
+        let Some(s) = style(arena, id).filter(|s| !undisplayed(arena, id, n, Some(s))) else { continue };
+        let (own, vp) = Zoom::Dom.into(arena, id, n, Some(&s), vp);
+        let m = then(&map, &own);
+        if renders_children(n) {
+            stack.extend(on_top(n, content_space(arena, n, Some(&s), (m, vp))));
+        } else if is_within(arena, id, n, &s, (&m, vp), rect, enclosed) {
+            found.push(id);
+        }
+    }
+    found
+}
+// The space of the content of the `<svg>` `id` as the CTMs of its children have it, and the outer `<svg>` it is in, or is.
+fn own_content(arena: &RealmArena, id: NodeId) -> Option<(Space, NodeId)> {
+    let (m, outer, vp) = located(arena, id, false)?;
+    if outer == id {
+        return Some(((then(&scaling(1.0 / zoom_of(style(arena, outer).as_deref())), &m), vp), outer));
+    }
+    let n = arena.get(id)?;
+    let (_, _, vp) = located(arena, n.parent?, false)?;
+    Some((content_space(arena, n, style(arena, id).as_deref(), (IDENTITY, vp)), outer))
+}
+// Whether the graphics element `id`, whose user space `m` maps to the one `rect` is in, is partly or wholly in that.
+fn is_within(arena: &RealmArena, id: NodeId, n: &NodeData, s: &Arc<ComputedValues>, (m, vp): (&Affine, [f64; 2]), rect: [f64; 4], enclosed: bool) -> bool {
+    let (fill, stroke) = areas_taking(s);
+    if !fill && !stroke {
+        return false;
+    }
+    let boxed = matches!(&*n.local_name, "use" | "text") || is_foreign_object(n);
+    let sh = if boxed { None } else { shape(arena, n, Some(s), vp).filter(|sh| !empty(sh)) };
+    let half = if stroke && !boxed { half_stroke(s, vp).max(0.0) } else { 0.0 };
+    let bounds = match &sh {
+        Some(sh) => stroke_bbox(sh, s, vp).filter(|_| stroke).or_else(|| shape_bbox(sh).map(|b| grown(b, half))),
+        None => bbox_in(arena, id, vp, Extent { zoom: Zoom::Dom, ..Extent::STROKED }).filter(|_| boxed),
+    };
+    let corners = |[x0, y0, x1, y1]: [f64; 4]| [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    let Some(area) = bounds.and_then(|b| union_points(corners(b).map(|[x, y]| apply(m, x, y)).into_iter())) else { return false };
+    let holds = |p: [f64; 2]| !outside(rect, p);
+    let Some(sh) = sh else { return if enclosed { [[area[0], area[1]], [area[2], area[3]]].into_iter().all(holds) } else { meet(area, rect) } };
+    let rings = || sh.rings().into_iter().map(|ring| ring.into_iter().map(|(x, y)| apply(m, x, y)).collect::<Vec<_>>());
+    if enclosed {
+        return if half > 0.0 { [[area[0], area[1]], [area[2], area[3]]].into_iter().all(holds) } else { rings().flatten().all(holds) };
+    }
+    // (…its edges in it, its stroke as wide as the map makes it, or it in the shape)
+    let reach = half * m[0].hypot(m[1]).max(m[2].hypot(m[3]));
+    let edge = |ring: &[[f64; 2]], open: bool| (0..ring.len() - usize::from(open)).any(|i| crosses([ring[i], ring[(i + 1) % ring.len()]], grown(rect, reach)));
+    let open = |i: usize| !fill && matches!(&sh, Shape::Path(path) if !path.subpaths[i].closed);
+    let nonzero = !matches!(s.get_inherited_svg().fill_rule, style::values::generics::basic_shape::FillRule::Evenodd);
+    let covered = || invert(m).is_some_and(|inv| { let [x, y] = apply(&inv, rect[0], rect[1]); in_fill(&sh, x, y, nonzero) });
+    meet(area, rect) && (rings().enumerate().any(|(i, ring)| !ring.is_empty() && edge(&ring, open(i))) || fill && covered())
+}
+fn meet(a: [f64; 4], b: [f64; 4]) -> bool {
+    a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
+}
+// Whether any of the segment from `a` to `b` is in the box (Liang and Barsky's clipping).
+fn crosses([a, b]: [[f64; 2]; 2], [x0, y0, x1, y1]: [f64; 4]) -> bool {
+    let (mut from, mut to) = (0.0f64, 1.0f64);
+    for (at, along, least, most) in [(a[0], b[0] - a[0], x0, x1), (a[1], b[1] - a[1], y0, y1)] {
+        if along == 0.0 {
+            if at < least || at > most {
+                return false;
+            }
+            continue;
+        }
+        let (enter, leave) = ((least - at) / along, (most - at) / along);
+        from = from.max(enter.min(leave));
+        to = to.min(enter.max(leave));
+    }
+    from <= to
+}
+// …`checkIntersection()` / `checkEnclosure()`: whether `el` has graphics elements in it, or is one, and all are among those.
+pub(crate) fn all_within(arena: &RealmArena, svg: NodeId, el: NodeId, rect: [f64; 4], enclosed: bool) -> bool {
+    const GRAPHICS: [&str; 11] = ["circle", "ellipse", "foreignObject", "image", "line", "path", "polygon", "polyline", "rect", "text", "use"];
+    let mut asked = Vec::new();
+    let mut stack = vec![el];
+    while let Some(id) = stack.pop() {
+        let Some(n) = arena.get(id).filter(|n| is_svg(n)) else { continue };
+        if matches!(&*n.local_name, "svg" | "g") {
+            stack.extend(&n.children);
+        } else if GRAPHICS.contains(&&*n.local_name) {
+            asked.push(id);
+        }
+    }
+    let within = graphics_within(arena, svg, rect, enclosed);
+    !asked.is_empty() && asked.iter().all(|id| within.contains(id))
+}
+
 // SVGGeometryElement `isPointInFill(point)` / `isPointInStroke(point)`: whether (x, y) of `id`'s user space is in its
 // fill area (by its `fill-rule`) or its stroke area (by its `stroke-width`, painted or not), whatever its
 // `pointer-events` and visibility, rendered or not; false for an element of no geometry, or that its geometry disables, and in
@@ -3159,6 +3258,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "svgSetView", set_view_op);
     crate::dom::register(scope, ns, "svgBBox", bbox_op);
     crate::dom::register(scope, ns, "svgCTM", ctm_op);
+    crate::dom::register(scope, ns, "svgGraphicsWithin", graphics_within_op);
+    crate::dom::register(scope, ns, "svgAllWithin", all_within_op);
     crate::dom::register(scope, ns, "svgPointIn", point_in_op);
     crate::dom::register(scope, ns, "svgTotalLength", total_length_op);
     crate::dom::register(scope, ns, "svgPointAtLength", point_at_length_op);
@@ -3217,6 +3318,31 @@ fn ctm_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
     let m = measured(scope, |arena| ctm(arena, id, screen));
     let value = numbers_value(scope, &m);
     rv.set(value);
+}
+// __dom.svgGraphicsWithin(svg, x, y, width, height, enclosed, ancestor) -> `graphics_within`'s elements, those under `ancestor`
+// alone where one is given.
+fn graphics_within_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(svg) = crate::node_handle::node_arg(scope, args.get(0)) else { return };
+    let (rect, enclosed) = (rect_args(scope, &args), args.get(5).is_true());
+    let under = crate::node_handle::node_arg(scope, args.get(6));
+    let found = measured(scope, |arena| {
+        let mut found = graphics_within(arena, svg, rect, enclosed);
+        found.retain(|&id| under.is_none_or(|under| id != under && arena.is_inclusive_ancestor(under, id)));
+        found
+    });
+    let cid = crate::dom::realm_id(scope);
+    let value = crate::dom::nodes_value(scope, cid, &found);
+    rv.set(value);
+}
+// __dom.svgAllWithin(svg, x, y, width, height, enclosed, element) -> `all_within`.
+fn all_within_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let [Some(svg), Some(el)] = [0, 6].map(|k| crate::node_handle::node_arg(scope, args.get(k))) else { return rv.set_bool(false) };
+    let (rect, enclosed) = (rect_args(scope, &args), args.get(5).is_true());
+    rv.set_bool(measured(scope, |arena| all_within(arena, svg, el, rect, enclosed)));
+}
+fn rect_args(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> [f64; 4] {
+    let [x, y, w, h] = [1, 2, 3, 4].map(|k| args.get(k).number_value(scope).unwrap_or(0.0));
+    [x, y, x + w, y + h]
 }
 // __dom.svgPointIn(element, x, y, stroke) -> `point_in`.
 fn point_in_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
