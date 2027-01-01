@@ -52,7 +52,7 @@ RSpec.describe 'Web Animations bindings' do
   # An animation runs on its own timeline's time — a DocumentTimeline's the document's less its origin time; a CSS
   # animation's `finished` is read without applying style (Chrome and Firefox), where `ready` applies it (Gecko); the
   # timing reports its members in the dictionaries' order; web-animations-2's effect `playbackRate`, which no engine
-  # ships, is no member read. Chrome's figures.
+  # ships, is no member read. Chrome's figures, but for the computed timing's `startTime`, web-animations-2's (Firefox).
   it 'runs on its timeline' do
     got = session.evaluate_script(<<~JS)
       (() => {
@@ -77,7 +77,7 @@ RSpec.describe 'Web Animations bindings' do
     JS
     expect(got).to eq([
       0, true, false, %w[delay direction duration easing endDelay fill iterationStart iterations],
-      %w[activeDuration currentIteration endTime localTime progress]
+      %w[activeDuration currentIteration endTime localTime progress startTime]
     ])
   end
 

@@ -68,4 +68,28 @@ RSpec.describe 'the Origin interface' do
       })()
     JS
   end
+
+  it 'is the sender\'s of a message of a channel, an opaque one\'s too' do
+    frame = <<~HTML
+      <!DOCTYPE html><script>
+        const [from, to] = [new BroadcastChannel('c'), new BroadcastChannel('c')], sent = [];
+        to.onmessage = (e) => {
+          if (sent.push(Origin.from(e)) < 2) return;
+          const [one, two] = sent;
+          parent.postMessage([e.origin, one.opaque, one.isSameOrigin(two), one.isSameOrigin(Origin.from(window))], '*');
+        };
+        from.postMessage(1); from.postMessage(2);
+      </script>
+    HTML
+    session.execute_script(<<~JS, frame)
+      sent.length = 0;
+      const frame = document.createElement('iframe');
+      frame.sandbox = 'allow-scripts';
+      frame.srcdoc = arguments[0];
+      document.body.append(frame);
+    JS
+    expect(session).to have_css('iframe', count: 2)
+    expect(session.evaluate_async_script('const done = arguments[0]; (function look() { sent.length ? done(sent[0].data) : setTimeout(look, 10); })()'))
+      .to eq(['null', true, true, true])
+  end
 end

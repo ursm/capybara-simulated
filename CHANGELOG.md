@@ -123,6 +123,9 @@
 - A link around a block, in vertical writing, has the rectangles the browsers give it.
 - An `IntersectionObserver` in a frame of another site sees only what the page shows of the frame: nothing of one turned on its edge.
 - A float taller than its column, before a box that breaks the column, goes on in the next column beside what follows the break.
+- A `position: sticky` box sticks along each axis to the nearest box that scrolls in it: one that scrolls across alone does not hold
+  it down the page.
+- A `<fieldset>` of `display: inline` has the width and height it declares.
 
 ### Styles
 
@@ -198,10 +201,8 @@
 - `overflow-clip-margin` on an `<svg>` is heeded.
 - An animation run in reverse holds a `steps()` keyframe on the side of the jump a browser does.
 - A pressed link is `rgb(238, 0, 0)`, as in Chrome and Firefox, and a `<body>`'s `link` and `alink` colour its links.
-- In the CSS Typed OM, `border-image-repeat` and the computed values of the logical corner radii (`border-start-start-radius`) are
-  objects of their interfaces.
+- In the CSS Typed OM, the computed value of a logical corner radius (`border-start-start-radius`) is a `CSSUnitValue`.
 - An animation's `getComputedTiming()` has a `startTime`.
-- An `SVGLength` of a property that takes no negative value reads a negative one as its initial value.
 - `min-width: auto` and `min-height: auto` are `auto` to `getComputedStyle` for a flex or grid item and a box with an `aspect-ratio`,
   and a text field's `line-height` is no less than its normal one.
 - **`overflow: clip` stays beside an axis that scrolls** (`overflow: auto clip`), where it became `hidden` and scrolled.
@@ -317,8 +318,8 @@
   as that summary.
 - The wheel over a `::before` or `::after` that scrolls scrolls it, and its element hears the `scroll`.
 - The line feed that ends a text in an editing host stays as the text before it is typed over.
-- `execCommand('outdent')` leaves the part of a `<blockquote>` that stays its attributes and the elements its lines are in, and an
-  alignment leaves a `<center>` in place.
+- `execCommand('outdent')` leaves the part of a `<blockquote>` that stays its attributes and the elements its lines are in, and takes
+  the `<br>` that ends a line out with it; an alignment leaves a `<center>` in place.
 
 ### Navigation
 

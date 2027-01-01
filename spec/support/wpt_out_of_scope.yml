@@ -219027,6 +219027,802 @@ svg/idlharness.window.js:
     is in neither Chrome 159 nor Firefox 162 (both lack the interface; measured 2026-12-31).
     Ruled out of scope by the user 2026-12-31 (CLAUDE.md rule 1) until Chrome or Firefox
     ships it.'
+svg/types/scripted/SVGLength-invalid-value-initial-value.html:
+- name: 'circle r: newValueSpecifiedUnits(PX, -20) reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'circle r: newValueSpecifiedUnits(PX, -20) reads back like markup through
+    animVal'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'circle r: value = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'circle r: value = -20 reads back like markup through animVal'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'circle r: valueAsString = "-20" reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'circle r: valueAsString = "-20" reads back like markup through animVal'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'circle r: valueInSpecifiedUnits = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'circle r: valueInSpecifiedUnits = -20 reads back like markup through animVal'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'ellipse rx: newValueSpecifiedUnits(PX, -20) reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'ellipse rx: newValueSpecifiedUnits(PX, -20) reads back like markup through
+    animVal'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'ellipse rx: value = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'ellipse rx: value = -20 reads back like markup through animVal'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'ellipse rx: valueAsString = "-20" reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'ellipse rx: valueAsString = "-20" reads back like markup through animVal'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'ellipse rx: valueInSpecifiedUnits = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'ellipse rx: valueInSpecifiedUnits = -20 reads back like markup through animVal'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'ellipse ry: newValueSpecifiedUnits(PX, -20) reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'ellipse ry: newValueSpecifiedUnits(PX, -20) reads back like markup through
+    animVal'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'ellipse ry: value = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'ellipse ry: value = -20 reads back like markup through animVal'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'ellipse ry: valueAsString = "-20" reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'ellipse ry: valueAsString = "-20" reads back like markup through animVal'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'ellipse ry: valueInSpecifiedUnits = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'ellipse ry: valueInSpecifiedUnits = -20 reads back like markup through animVal'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'image height: newValueSpecifiedUnits(PX, -20) reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'image height: value = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'image height: valueAsString = "-20" reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'image height: valueInSpecifiedUnits = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'image width: newValueSpecifiedUnits(PX, -20) reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'image width: value = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'image width: valueAsString = "-20" reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'image width: valueInSpecifiedUnits = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'outermost svg height: newValueSpecifiedUnits(PX, -20) reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'outermost svg height: value = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'outermost svg height: valueAsString = "-20" reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'outermost svg height: valueInSpecifiedUnits = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'outermost svg width: newValueSpecifiedUnits(PX, -20) reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'outermost svg width: value = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'outermost svg width: valueAsString = "-20" reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'outermost svg width: valueInSpecifiedUnits = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'pattern height: newValueSpecifiedUnits(PX, -20) reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'pattern height: value = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'pattern height: valueAsString = "-20" reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'pattern height: valueInSpecifiedUnits = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'pattern width: newValueSpecifiedUnits(PX, -20) reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'pattern width: value = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'pattern width: valueAsString = "-20" reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'pattern width: valueInSpecifiedUnits = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'rect height: newValueSpecifiedUnits(PX, -20) reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'rect height: value = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'rect height: valueAsString = "-20" reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'rect height: valueInSpecifiedUnits = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'rect rx: newValueSpecifiedUnits(PX, -20) reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'rect rx: newValueSpecifiedUnits(PX, -20) reads back like markup through animVal'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'rect rx: value = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'rect rx: value = -20 reads back like markup through animVal'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'rect rx: valueAsString = "-20" reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'rect rx: valueAsString = "-20" reads back like markup through animVal'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'rect rx: valueInSpecifiedUnits = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'rect rx: valueInSpecifiedUnits = -20 reads back like markup through animVal'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'rect ry: newValueSpecifiedUnits(PX, -20) reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'rect ry: newValueSpecifiedUnits(PX, -20) reads back like markup through animVal'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'rect ry: value = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'rect ry: value = -20 reads back like markup through animVal'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'rect ry: valueAsString = "-20" reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'rect ry: valueAsString = "-20" reads back like markup through animVal'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'rect ry: valueInSpecifiedUnits = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'rect ry: valueInSpecifiedUnits = -20 reads back like markup through animVal'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'rect width: newValueSpecifiedUnits(PX, -20) reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'rect width: value = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'rect width: valueAsString = "-20" reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'rect width: valueInSpecifiedUnits = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'svg height: newValueSpecifiedUnits(PX, -20) reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'svg height: value = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'svg height: valueAsString = "-20" reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'svg height: valueInSpecifiedUnits = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'svg width: newValueSpecifiedUnits(PX, -20) reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'svg width: value = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'svg width: valueAsString = "-20" reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'svg width: valueInSpecifiedUnits = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'use height: newValueSpecifiedUnits(PX, -20) reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'use height: value = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'use height: valueAsString = "-20" reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'use height: valueInSpecifiedUnits = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'use width: newValueSpecifiedUnits(PX, -20) reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'use width: value = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'use width: valueAsString = "-20" reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
+- name: 'use width: valueInSpecifiedUnits = -20 reads back like markup'
+  reason: 'A negative length a script sets is read back as it was set, in Chrome 159
+    and Firefox 162 alike (measured 2027-01-01), where SVG 2 §4.3.7 has an invalid
+    value "treated as having its initial value […], and the reflecting object is synchronized
+    accordingly" (w3c/svgwg#1210, neither engine having taken it up). The subtest
+    compares it with the same value in markup: Chrome passes where it does by reading
+    that back as -20 too, where Firefox and the driver have the initial value, as
+    that text has it. CLAUDE.md rule 1, "When the spec and the engines disagree",
+    and case 4.'
 trusted-types/trusted-types-from-literal.tentative.html:
 - name: TrustedHTML.fromLiteral is supported
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux

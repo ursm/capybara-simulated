@@ -75,19 +75,17 @@ RSpec.describe 'SVG DOM values' do
       JS
     end
 
-    # (…SVG 2 §4.3.7, "it is treated as having its initial value […], and the reflecting object is synchronized accordingly":
-    # Chrome 159's, where Firefox 162 keeps the number a script set)
-    it 'is the initial value for an attribute that is not of its grammar, and for a negative size, a script\'s too' do
-      expect(js(<<~JS)).to eq([['0', '0', '0', '0', '0', '0'], ['0', '-5'], ['-5', 0, '0'], ['-20px', '0', '100%'], ['-5', -5]])
+    # (…Firefox's and the spec's: Chrome keeps a negative one. One a script sets both keep, where SVG 2 §4.3.7 has "the
+    # reflecting object is synchronized accordingly", to the initial value)
+    it 'takes no attribute that is not of its grammar, nor a negative size, but the number it is set to' do
+      expect(js(<<~JS)).to eq([['0', '0', '0', '0', '0', '0'], ['0', '-5'], ['-5', -5, '-5'], ['-20px', '-20px']])
         const texts = ['5,', '5;6', '5.', '5 px', '1e39', 'auto'].map((width) => make('rect', {width}).width.baseVal.valueAsString);
-        const negative = make('rect', {x: '-5', width: '-5'}), set = make('rect', {width: '20'}), unit = make('circle', {r: '20'}), svg = make('svg', {width: '20'});
-        set.width.baseVal.value = set.x.baseVal.value = -5;
+        const negative = make('rect', {x: '-5', width: '-5'}), set = make('rect', {width: '20'}), unit = make('circle', {r: '20'});
+        set.width.baseVal.value = -5;
         unit.r.baseVal.newValueSpecifiedUnits(SVGLength.SVG_LENGTHTYPE_PX, -20);
-        svg.width.baseVal.valueAsString = '-3';
         return [texts, [negative.width.baseVal.valueAsString, negative.x.baseVal.valueAsString],
                 [set.getAttribute('width'), set.width.baseVal.value, set.width.animVal.valueAsString],
-                [unit.getAttribute('r'), unit.r.baseVal.valueAsString, svg.width.baseVal.valueAsString],
-                [set.getAttribute('x'), set.x.baseVal.value]];
+                [unit.getAttribute('r'), unit.r.baseVal.valueAsString]];
       JS
     end
 
