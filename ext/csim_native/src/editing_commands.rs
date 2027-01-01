@@ -1081,7 +1081,8 @@ fn edit_of_command(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallback
             let selection_only = matches!(action, Action::Text | Action::Html | Action::Cut | Action::DragOut);
             if !(selection_only && a == f) {
                 if let Some(made) = crate::editing_delete::deletion(scope, steps, a, f, action == Action::ForwardDelete, false) {
-                    fire = true;
+                    // (…none for a selection that held nothing, collapsed alone: Firefox)
+                    fire = realm(scope, cid).histories.has_recorded();
                     caret = made.place();
                     (written, changes, copies, held) = (made.written, made.changes, made.copies, made.held);
                 }

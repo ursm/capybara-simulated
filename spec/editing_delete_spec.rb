@@ -135,6 +135,53 @@ RSpec.describe 'deleting in an editing host' do
     expect(html.call('<p contenteditable="false">ab</p>', 'p', 'p')).to all(end_with('</p> false'))
   end
 
+  # …with no `input`, and nothing for `undo` to take back or for `redo` to lose (Firefox; Chrome's `forwardDelete` too).
+  it 'records nothing of a deletion of nothing' do
+    expect(session.evaluate_script(<<~JS)).to eq([[], false, 'ab', ['historyRedo'], 'abQ'])
+      (() => {
+        const e = document.getElementById('e');
+        const heard = [];
+        const deleteNothing = () => {
+          getSelection().setBaseAndExtent(e.firstChild.firstChild, 2, e.firstChild, 1);
+          document.execCommand('forwardDelete');
+        };
+        e.addEventListener('input', (ev) => heard.push(ev.inputType));
+        e.innerHTML = '<p>ab</p>';
+        e.focus();
+        deleteNothing();
+        const first = [[...heard], document.execCommand('undo')];
+        getSelection().collapse(e.firstChild.firstChild, 2);
+        document.execCommand('insertText', false, 'Q');
+        document.execCommand('undo');
+        const undone = e.textContent;
+        heard.length = 0;
+        deleteNothing();
+        document.execCommand('redo');
+        return [...first, undone, heard, e.textContent];
+      })()
+    JS
+  end
+
+  # …and one that starts between children stays as it is: what is typed over it goes in the element it ends in (Chrome,
+  # Firefox), or on the line whose `<br>` it starts after.
+  it 'leaves a selection of nothing from between children' do
+    typed = lambda {|markup, from, offset, to, end_offset|
+      session.evaluate_script(<<~JS)
+        (() => {
+          const e = document.getElementById('e');
+          e.innerHTML = #{markup.to_json};
+          e.focus();
+          getSelection().setBaseAndExtent(e.querySelector(#{from.to_json}), #{offset}, #{to}, #{end_offset});
+          document.execCommand('delete');
+          document.execCommand('insertText', false, 'Q');
+          return e.innerHTML;
+        })()
+      JS
+    }
+    expect(typed.call('<p><b>ab</b></p>', 'p', 0, "e.querySelector('b').firstChild", 0)).to eq('<p><b>Qab</b></p>')
+    expect(typed.call('<p>ab<br></p><p>cd</p>', 'p', 2, 'e', 1)).to eq('<p>abQ</p><p>cd</p>')
+  end
+
   # …the innerHTML a deletion leaves, the caret at the node `at` (a script expression over `e`, the host) and `offset`.
   def deleted(html, at, offset, key, to = nil)
     session.execute_script(<<~JS)

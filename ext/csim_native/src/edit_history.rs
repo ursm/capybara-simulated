@@ -207,6 +207,10 @@ impl Histories {
     pub(crate) fn is_recording(&self) -> bool {
         self.recording.is_some()
     }
+    // …and whether that edit has changed anything yet.
+    pub(crate) fn has_recorded(&self) -> bool {
+        self.recording.as_ref().is_some_and(|r| !r.changes.is_empty())
+    }
     pub(crate) fn note_attribute(&mut self, element: NodeId, key: &str, old: Option<&[u16]>, new: Option<&[u16]>) {
         if let Some(recording) = self.recording.as_mut().filter(|_| old != new) {
             recording.changes.push(Change::Attribute(element, key.to_owned(), [old, new].map(|v| v.map(<[u16]>::to_vec))));
