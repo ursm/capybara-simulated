@@ -883,6 +883,8 @@ Firefox 162, but for those that give a date:
   container of an `auto` height, to the initial containing block; and a table with no row or row group has no height of its own whatever
   it declares, with a caption or a column too, and keeps its borders, where §3.10 has "border-style property of none", and leaves a table
   with one of those two as it is.
+- A clock value of an SVG animation may start with its point (`.5s`), where SMIL's grammar has "Timecount ::= DIGIT+" before it
+  (`svg_animation_timing_spec.rb`; 2027-01-01).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.
