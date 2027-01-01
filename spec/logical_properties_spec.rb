@@ -176,6 +176,19 @@ RSpec.describe 'logical properties' do
     expect(s.evaluate_script("getComputedStyle(document.getElementById('t')).width")).to eq('50px')
   end
 
+  # …of a pseudo-element, whether IT is an item, or has a box and a ratio (CSSOM's "resolved value special case property like
+  # min-width"; Firefox 162, and Chrome 159 but for the ratio).
+  it 'leaves the min-size of a pseudo-element at auto where it is an item, or has a box with a ratio' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!DOCTYPE html><style>.ratio::before { aspect-ratio: 1 } .text::before { content: 'x' } #gone::before { display: none } .flex { display: flex }</style>
+      <div class="ratio"></div><div class="ratio text"></div><div class="ratio text" id="gone"></div><div style="display: none"><div class="ratio text"></div></div>
+      <div class="flex"><div class="text"></div></div><div class="flex text"></div><div class="flex"><div class="text" style="display: contents"></div></div>
+    HTML
+    s.visit '/'
+    expect(s.evaluate_script("[...document.querySelectorAll('.ratio, .text')].map((e) => getComputedStyle(e, '::before').minWidth)"))
+      .to eq(%w[0px auto 0px 0px 0px auto auto])
+  end
+
   it 'leaves a flex item min-size at auto' do
     expect(computed('#f { display: flex }', '<div id="f"><div id="t"></div></div>', %w[minWidth]))
       .to eq(['auto'])

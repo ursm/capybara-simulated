@@ -502,7 +502,7 @@ pub(crate) fn worker_live_for_ruby(partition: u64, handle: u32) -> bool {
 // activate — or, of `skipWaiting()`, whether it is a waiting worker, for which the host is about to take Try Activate.
 pub(crate) fn hold_for_ruby(partition: u64, handle: u32, what: String, on: bool) -> bool {
     let mut reg = lock();
-    let Some(w) = reg.existing(partition).and_then(|p| p.workers.get_mut(&handle)) else { return true };
+    let Some(w) = reg.existing(partition).and_then(|p| p.workers.get_mut(&handle)) else { return what != "skip_waiting" };
     match what.as_str() {
         "skip_waiting" => {
             w.skip_waiting = on;

@@ -83,4 +83,25 @@ RSpec.describe 'the rendered legend' do
     JS
     expect(got).to eq([[true, true]] * 4)
   end
+
+  # (…and a fieldset the inline-block one of an inline-level display is, its computed one kept: Firefox 162, WPT
+  # fieldset-display-ruby)
+  it 'reports the width of a fieldset of a ruby display' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!doctype html><fieldset id=ref style="display: inline-block">x</fieldset><fieldset id=test>x</fieldset>']] })
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      ['ruby', 'ruby-base', 'ruby-text', 'ruby-base-container', 'ruby-text-container'].map((display) => {
+        test.style.display = display;
+        return [getComputedStyle(test).display === display, getComputedStyle(test).width === getComputedStyle(ref).width];
+      })
+    JS
+    expect(got).to eq([[true, true]] * 5)
+  end
+
+  # (…as an inline one: HTML §15.3.12, "behave as 'inline-block'". Chrome 159 and Firefox 162)
+  it 'takes the width an inline fieldset declares' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!doctype html><fieldset id=test style="display: inline; width: 200px">x</fieldset>']] })
+    s.visit '/'
+    expect(s.evaluate_script('test.offsetWidth')).to eq(228)
+  end
 end

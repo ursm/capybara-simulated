@@ -54,8 +54,8 @@ use style::values::specified::text::LineBreak;
 // a display came from is no computed value.)
 // …except on a `<button>`, laid out by HTML's button layout: an inline-level display is an inline-block there and any
 // other a flow-root, and an internal ruby display is no inline-level one — a flow-root block, as Chrome lays it out
-// (`button-layout/display-other`) — or on a `<fieldset>`, laid out so too (HTML §15.3.12; Chrome, where Firefox has those
-// inline). `tag` is the element's `rendering_tag`.
+// (`button-layout/display-other`) — or on a `<fieldset>`, where that one is an inline-block too (HTML §15.3.12, "behave as
+// 'inline-block'"; Firefox and WPT, Chrome's a block). `tag` is the element's `rendering_tag`.
 pub(crate) trait WalkDisplay {
     fn walk_display(&self, tag: &str) -> Display;
 }
@@ -72,17 +72,14 @@ impl WalkDisplay for style::properties::style_structs::Box {
             | DisplayInside::RubyTextContainer => {
                 let internal = is_ruby_internal(d.inside());
                 match d.inside() {
-                    _ if matches!(d.outside(), DisplayOutside::Block) || (internal && matches!(tag, "button" | "fieldset")) => Display::Block,
-                    DisplayInside::Ruby | DisplayInside::RubyBaseContainer => Display::Inline,
+                    _ if matches!(d.outside(), DisplayOutside::Block) || (internal && tag == "button") => Display::Block,
+                    DisplayInside::Ruby | DisplayInside::RubyBaseContainer if !matches!(tag, "button" | "fieldset") => Display::Inline,
                     _ => Display::InlineBlock,
                 }
             }
-            DisplayInside::Flow if tag == "button" && matches!(d.outside(), DisplayOutside::Inline) => Display::InlineBlock,
-            // (…and a `<fieldset>` a list item behaves as an inline-block or a flow-root, as its outer type says, and so no
-            // list item: HTML §15.3.12)
-            DisplayInside::Flow if tag == "fieldset" && d.is_list_item() => {
-                if matches!(d.outside(), DisplayOutside::Inline) { Display::InlineBlock } else { Display::FlowRoot }
-            }
+            DisplayInside::Flow if matches!(tag, "button" | "fieldset") && matches!(d.outside(), DisplayOutside::Inline) => Display::InlineBlock,
+            // (…and a `<fieldset>` a list item a flow-root, and so no list item: HTML §15.3.12)
+            DisplayInside::Flow if tag == "fieldset" && d.is_list_item() => Display::FlowRoot,
             _ => d,
         }
     }
@@ -8211,7 +8208,7 @@ pub(crate) fn used_overflow(node: &crate::dom::NodeData, style: &ComputedValues)
     match [b.overflow_x, b.overflow_y] {
         computed if node.rendering_tag() == "textarea" => computed.map(|o| if o == Overflow::Visible { Overflow::Auto } else { o }),
         computed if b.clone_display().inside() != DisplayInside::Table => computed,
-        [Overflow::Hidden, Overflow::Hidden] => [Overflow::Clip; 2],
+        [Overflow::Hidden, Overflow::Hidden | Overflow::Clip] | [Overflow::Clip, Overflow::Hidden] => [Overflow::Clip; 2],
         computed if computed.into_iter().any(scrolls) => [Overflow::Visible; 2],
         computed => computed,
     }

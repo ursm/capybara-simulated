@@ -2469,10 +2469,13 @@ impl StyleEngine {
 
     // Whether `id` has a box: neither it nor an ancestor is `display: none`, nor is it `contents`.
     fn generates_box(&self, arena: &RealmArena, id: NodeId) -> bool {
+        primary_style(arena, id).is_some_and(|style| !style.get_box().clone_display().is_contents()) && self.displayed(arena, id)
+    }
+    // …and whether neither it nor anything it is in is `display: none`.
+    fn displayed(&self, arena: &RealmArena, id: NodeId) -> bool {
         in_arena(arena, self, || {
             let mut chain = std::iter::successors(Some(StyleNode::new(arena, id)), TElement::traversal_parent);
-            let shown = |el: StyleNode| primary_style(arena, el.id).is_some_and(|style| !style.get_box().clone_display().is_none());
-            primary_style(arena, id).is_some_and(|style| !style.get_box().clone_display().is_contents()) && chain.all(shown)
+            chain.all(|el| primary_style(arena, el.id).is_some_and(|style| !style.get_box().clone_display().is_none()))
         })
     }
 
@@ -4528,8 +4531,16 @@ impl StyleEngine {
             PropertyDeclarationId::Longhand(
                 LonghandId::MinWidth | LonghandId::MinHeight | LonghandId::MinInlineSize | LonghandId::MinBlockSize,
             ) if value == "auto" => {
-                let item = is_flex_or_grid_item(style, self.box_parent_style(arena, id));
-                if (item || has_aspect_ratio(style)) && self.generates_box(arena, id) {
+                let pseudo = style.pseudo();
+                let host = || primary_style(arena, id).filter(|_| pseudo.is_some()).filter(|s| !s.get_box().clone_display().is_contents());
+                let item = is_flex_or_grid_item(style, host().or_else(|| self.box_parent_style(arena, id)));
+                let boxed = match pseudo {
+                    None => self.generates_box(arena, id),
+                    Some(PseudoElement::Before) => crate::walk::generates(arena, id, 0) && self.displayed(arena, id),
+                    Some(PseudoElement::After) => crate::walk::generates(arena, id, 1) && self.displayed(arena, id),
+                    Some(_) => false,
+                };
+                if (item || has_aspect_ratio(style)) && boxed {
                     value
                 } else {
                     "0px".to_owned()
