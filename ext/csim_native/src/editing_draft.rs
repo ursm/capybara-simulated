@@ -33,6 +33,8 @@ pub(crate) struct Draft<'s, 'a> {
     pub(crate) separator: &'static str,
     overrides: Overrides,
     kept: Kept,
+    // The elements the command has made, which it goes on putting nodes in whatever comment is between (`wrap_nodes`).
+    made: Vec<NodeId>,
     // Whether a question was asked: the styles' states are looked at for the first (style.rs `states_held`).
     asked: bool,
 }
@@ -50,6 +52,7 @@ impl<'s, 'a> Draft<'s, 'a> {
             separator: settings.separator(),
             overrides: settings.overrides.clone(),
             kept: Kept::default(),
+            made: Vec::new(),
             asked: false,
         }
     }
@@ -116,7 +119,9 @@ impl<'s, 'a> Draft<'s, 'a> {
 
     pub(crate) fn element(&mut self, scope: &mut Scope<'_, '_>, name: &str) -> NodeId {
         let host = self.edit.host;
-        self.edit.element(scope, host, name)
+        let element = self.edit.element(scope, host, name);
+        self.made.push(element);
+        element
     }
     // `node`, in no tree, put in `parent` at `index` (past its last child: at its end).
     pub(crate) fn insert(&mut self, scope: &mut Scope<'_, '_>, parent: NodeId, node: NodeId, index: u32) -> Option<()> {
@@ -319,20 +324,16 @@ impl<'s, 'a> Draft<'s, 'a> {
     ) -> Option<Option<NodeId>> {
         // (…without those a step before it took away, a line break it made one of no effect)
         let nodes: Vec<NodeId> = nodes.iter().copied().filter(|&n| self.parent(scope, n).is_some()).collect();
+        // (…a comment between keeping it from any but one the command made: Chrome of an inline element, Firefox of a list)
+        let made = self.made.clone();
+        let joins = |t: &mut Terms<'_>, sibling: NodeId, between: &[NodeId]| {
+            t.is_editable(sibling) && criteria(t, sibling) && (made.contains(&sibling) || !between.iter().any(|&n| t.is_comment(n)))
+        };
         let (nodes, beside, spaced) = self.ask(scope, |t| {
             // "If every member of node list is invisible, and none is a br, return null and abort these steps."
             let mut nodes = std::collections::VecDeque::from(nodes.clone());
             if nodes.iter().all(|&n| !t.is_visible(n) && !t.is_html(n, &["br"])) {
                 return (Vec::new(), None, false);
-            }
-            // (…without the comments at either end but in a list, which stay where they are: Chrome, Firefox)
-            if !t.parent_is_html(nodes[0], &crate::editing_blocks::LISTS) {
-                while t.is_comment(nodes[0]) {
-                    nodes.pop_front();
-                }
-                while t.is_comment(nodes[nodes.len() - 1]) {
-                    nodes.pop_back();
-                }
             }
             let last = nodes[nodes.len() - 1];
             if let Some(br) = t.arena.sibling(last, 1).filter(|&n| t.is_html(n, &["br"])) {
@@ -352,8 +353,8 @@ impl<'s, 'a> Draft<'s, 'a> {
             let ends = [(nodes[0], -1), (nodes[nodes.len() - 1], 1)];
             let mut beside = None;
             for (end, step) in ends {
-                let past = if listed || !left { t.past_blanks(end, step) } else { t.arena.sibling(end, step).into_iter().collect() };
-                beside = past.last().copied().filter(|&s| t.is_editable(s) && criteria(t, s));
+                let past = if listed || !left { t.past_hidden(end, step) } else { t.arena.sibling(end, step).into_iter().collect() };
+                beside = past.split_last().filter(|&(&sibling, between)| joins(t, sibling, between)).map(|(&sibling, _)| sibling);
                 if beside.is_some() {
                     // (…what is between goes with them, but in a list, or into a block that would show it)
                     let stays = listed || !beside.is_some_and(|n| t.hides_blanks(n));
@@ -418,8 +419,8 @@ impl<'s, 'a> Draft<'s, 'a> {
         }
         // (…and the sibling after it that `criteria` takes too joined to it, with the white space between)
         let after = self.ask(scope, |t| {
-            let past = if spaced { t.past_blanks(holder, 1) } else { t.arena.sibling(holder, 1).into_iter().collect() };
-            let (&next, between) = past.split_last().filter(|&(&n, _)| t.is_editable(n) && criteria(t, n))?;
+            let past = if spaced { t.past_hidden(holder, 1) } else { t.arena.sibling(holder, 1).into_iter().collect() };
+            let (&next, between) = past.split_last().filter(|&(&n, between)| joins(t, n, between))?;
             let hides = t.hides_blanks(holder);
             Some((next, if hides { between.to_vec() } else { Vec::new() }))
         });

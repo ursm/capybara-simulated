@@ -613,8 +613,14 @@ RSpec.describe "execCommand's draft algorithms" do
     ['<!--a--><p>[x]</p><!--b--><p>y</p>', [%w[insertUnorderedList], %w[insertUnorderedList]], '<!--a-->x<!--b--><p>y</p>', 'F'],
     ['<ol><li>y</li><li>[x]</li></ol><!--a-->', [%w[insertUnorderedList]], '<ol><li>y</li></ol><ul><li>x</li></ul><!--a-->', 'CF'],
     ['<ol><li>p</li></ol><!--a-->[x]', [%w[insertUnorderedList]], '<ol><li>p</li></ol><!--a--><ul><li>x</li></ul>', 'CF'],
-    ['<!--a-->[x]', [%w[formatBlock h3]], '<!--a--><h3>x</h3>', 'CF'],
-    ['<p>[x]</p><!--a--><p>y</p>', [%w[formatBlock blockquote]], '<blockquote>x</blockquote><!--a--><p>y</p>', 'CF']
+    ['<p>[x]</p><!--a--><p>y</p>', [%w[formatBlock blockquote]], '<blockquote>x</blockquote><!--a--><p>y</p>', 'CF'],
+    ['<blockquote><!--a-->[x]<!--b--></blockquote>', [%w[formatBlock blockquote]], '<blockquote><!--a-->x<!--b--></blockquote>', 'CF']
+  )
+  shapes(
+    'puts what a comment is amid in one element, but for one there was before',
+    ['[x<!--a-->y]', [%w[bold]], '<b>x<!--a-->y</b>', 'C'],
+    ['<p>[x</p><!--a--><p>y]</p>', [%w[insertOrderedList]], '<ol><li>x</li><!--a--><li>y</li></ol>'],
+    ['<ol><li>p</li></ol><!--a--><p>[x]</p>', [%w[insertOrderedList]], '<ol><li>p</li></ol><!--a--><ol><li>x</li></ol>', 'F']
   )
   shapes(
     'leaves the comments round the items it takes in the list that stands, and a list none of whose items it is given as it is',
