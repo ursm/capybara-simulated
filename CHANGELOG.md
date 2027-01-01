@@ -198,6 +198,8 @@
 - `overflow-clip-margin` on an `<svg>` is heeded.
 - An animation run in reverse holds a `steps()` keyframe on the side of the jump a browser does.
 - A pressed link is `rgb(238, 0, 0)`, as in Chrome and Firefox, and a `<body>`'s `link` and `alink` colour its links.
+- In the CSS Typed OM, `border-image-repeat` and the computed values of the logical corner radii (`border-start-start-radius`) are
+  objects of their interfaces.
 
 ### Canvas
 

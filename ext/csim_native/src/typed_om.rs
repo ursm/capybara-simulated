@@ -194,17 +194,17 @@ fn css(declaration: &PropertyDeclaration) -> String {
 // The properties whose value is its text alone, whatever it is but a CSS-wide keyword.
 const TEXT_ALONE: &[&str] = &[
     "-webkit-line-clamp", "align-content", "align-items", "align-self", "animation-range-end", "animation-range-start",
-    "aspect-ratio", "background-position-x", "background-position-y", "border-image-repeat", "border-spacing",
+    "aspect-ratio", "background-position-x", "background-position-y", "border-spacing",
     "color-scheme", "fill", "font-family", "hyphenate-limit-chars", "justify-content", "justify-items", "justify-self",
     "list-style-type", "overflow-clip-margin", "scroll-timeline-name", "stroke", "timeline-scope", "view-timeline-inset",
     "view-timeline-name", "zoom",
 ];
-// …those whose computed value is, being a value for each side, corner or axis, or for each gap…
+// …those whose computed value is, being a value for each side, corner or axis, or for each gap (but for the logical corners,
+// of which WPT's logical.html has one value: Chrome's; neither draft nor Firefox has any)…
 const COMPUTED_TEXT_ALONE: &[&str] = &[
-    "border-bottom-left-radius", "border-bottom-right-radius", "border-end-end-radius", "border-end-start-radius",
-    "border-image-outset", "border-image-slice", "border-image-width", "border-start-end-radius",
-    "border-start-start-radius", "border-top-left-radius", "border-top-right-radius", "column-rule-style",
-    "column-rule-width", "scroll-snap-align",
+    "border-bottom-left-radius", "border-bottom-right-radius", "border-image-outset", "border-image-slice",
+    "border-image-width", "border-top-left-radius", "border-top-right-radius", "column-rule-style", "column-rule-width",
+    "scroll-snap-align",
 ];
 // …those with no object but for the keywords that stand alone in them — `none`, `normal`, `auto` — what else they take a
 // name of the author's or a compound…
