@@ -114,6 +114,7 @@
 
 ### Styles
 
+- An `<svg>` hears `load`, as in Chrome.
 - The computed `d` of a `<path>` is its attribute's path, and `d: none` draws nothing.
 - **Scroll-driven animations**: `animation-timeline: scroll()` and `view()` have an animation as far on as the page is scrolled, or as
   the element is through the viewport; they ran by the clock, though `CSS.supports()` said they were known. `animation-timeline: none`
