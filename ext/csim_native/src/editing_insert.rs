@@ -116,7 +116,9 @@ pub(crate) fn insertion<'s>(
         let arena = realm(scope, cid);
         let link = link_of(arena, sc);
         typing.linked = link.is_some() && link == link_of(arena, ec);
-        let ended = arena.sibling(ec, 1).filter(|&n| eo == crate::range_contents::node_length(arena, ec) && arena.get(n).is_some_and(|d| d.is_html_named("br")));
+        let ends_in_feed = arena.get(ec).is_some_and(|n| n.kind == NodeKind::Text && n.data.get(eo as usize..) == Some(&[0x0A]));
+        let br = || arena.sibling(ec, 1).filter(|&n| eo == crate::range_contents::node_length(arena, ec) && arena.get(n).is_some_and(|d| d.is_html_named("br")));
+        let ended = if ends_in_feed { Some(ec) } else { br() };
         typing.ended = ended.filter(|_| block_of(arena, sc, host) == block_of(arena, ec, host));
         let gone = link.is_some_and(|link| !within(arena, link, ec) && crate::editing_delete::starts(arena, link, (sc, so)));
         // (…a line broken over an image and what follows it, in none of the elements round that: `<b>{<img>}</b>`, Chrome,
@@ -180,7 +182,8 @@ struct Typing {
     settings: Option<Settings>,
     // Whether a link the selection was in holds what is typed over it, at its edge too, until text is typed.
     linked: bool,
-    // The `<br>` that ended the line the selection took the end of, which what is typed over it leaves: `<p>[ab]<br></p>`,
+    // The `<br>` that ended the line the selection took the end of, or the text it ended in whose last line feed did, which
+    // what is typed over it leaves: `<p>[ab]<br></p>`,
     // `q` typed, is `<p>q<br></p>` (Chrome, Firefox).
     ended: Option<NodeId>,
 }
@@ -617,12 +620,12 @@ impl<'s> Edit<'s, '_> {
     }
 
     // `text` at a place `insertion_point` gave: into the text there, or a text of its own — taking the place of a
-    // placeholder `<br>`, but `ended` — and the white space at either edge of it rebalanced (what it holds as it is:
+    // placeholder `<br>` or line feed, but `ended` — and the white space at either edge of it rebalanced (what it holds as it is:
     // Chrome). Where the caret goes: after it.
     fn text(&mut self, scope: &mut v8::PinScope<'_, '_>, (node, offset): (NodeId, u32), text: &[u16], whole: bool, ended: Option<NodeId>) -> Option<(NodeId, u32)> {
         let arena = realm(scope, self.cid);
         let (target, at) = if arena.get(node)?.kind == NodeKind::Text {
-            let taken = holding_feed(arena, node, offset as usize) as usize;
+            let taken = (Some(node) != ended && holding_feed(arena, node, offset as usize)) as usize;
             let br = arena.sibling(node, 1).filter(|&b| offset as usize == arena.get(node).map_or(0, |n| n.data.len()) && Some(b) != ended && placeholder(arena, b));
             if let Some(br) = br {
                 self.remove(scope, br)?;

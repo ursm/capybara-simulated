@@ -2226,6 +2226,11 @@ impl StyleEngine {
         self.guarded(|engine| engine.nodes_inserted_unguarded(arena, nodes));
     }
     fn nodes_inserted_unguarded(&mut self, arena: &RealmArena, nodes: &[NodeId]) {
+        if arena.moving {
+            for &n in nodes.iter().filter(|&&n| arena.is_element(n)) {
+                self.node_moved(arena, n);
+            }
+        }
         if !self.has_relative || self.restyle_all {
             return;
         }
@@ -2332,6 +2337,27 @@ impl StyleEngine {
             self.invalidate_relative_for_pending(arena, id);
             self.invalidate_relative_for_removal(arena, id);
         }
+        // (…but those of one `moveBefore` moves stay with it, for what it is styled as next to transition from: `node_moved`)
+        if !arena.moving {
+            self.forget_styles(arena, id);
+        }
+    }
+    // Where a move put `id`: styled again with its subtree — or not at all, where its parent is no box of the flat tree's.
+    fn node_moved(&mut self, arena: &RealmArena, id: NodeId) {
+        let shown = in_arena(arena, self, || {
+            let el = StyleNode::new(arena, id);
+            let around = TElement::traversal_parent(&el).and_then(|around| primary_style(arena, around.id));
+            let shown = around.is_some_and(|style| !style.get_box().clone_display().is_none());
+            if shown {
+                hint_element(el, RestyleHint::restyle_subtree());
+            }
+            shown
+        });
+        if !shown {
+            self.forget_styles(arena, id);
+        }
+    }
+    fn forget_styles(&mut self, arena: &RealmArena, id: NodeId) {
         let mut stack = vec![id];
         while let Some(n) = stack.pop() {
             let Some(node) = arena.get(n) else { continue };

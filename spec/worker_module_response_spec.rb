@@ -93,4 +93,27 @@ RSpec.describe "the response of a worker's script" do
   it 'has the modules a module imports fetched under its referrer policy' do
     expect(answers(['/graph.js', 'module'])).to eq([['/', '/', '/graph.js']])
   end
+
+  # (…HTML "fetch a single module script": those that wait on a URL's fetch have its one answer, and a later one asks again)
+  it 'asks once for a module several imports wait on, which fails for each' do
+    asked   = 0
+    session = simulated_session(lambda {|env|
+      case env['PATH_INFO']
+      when '/none.js'
+        asked += 1
+        [404, {'content-type' => 'text/javascript'}, ['']]
+      when '/worker.js'
+        [200, {'content-type' => 'text/javascript'}, [<<~JS]]
+          const all = () => Promise.all([1, 2, 3].map(() => import('/none.js').then(() => 'made', (e) => e.name)));
+          all().then(async (first) => postMessage([...first, ...await all()]));
+        JS
+      else
+        [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8>']]
+      end
+    })
+    session.visit '/'
+    session.execute_script("new Worker('/worker.js', {type: 'module'}).onmessage = (e) => { window.told = e.data }")
+    expect(poll_until { session.evaluate_script('window.told') }).to eq(['TypeError'] * 6)
+    expect(asked).to eq(2)
+  end
 end
