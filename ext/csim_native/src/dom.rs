@@ -341,7 +341,7 @@ pub(crate) struct NodeData {
     // the style engine computes the element's style from while the attribute still holds that text, rather than a
     // parse of it (cssom_decl.rs: the text rounds what the write said).
     pub(crate) written_style: Option<Box<crate::cssom_decl::WrittenStyle>>,
-    // …and the text of each negative `width` and `height` the SVG DOM wrote there, a size of 0 while the attribute holds it
+    // …and the text of each negative `width` and `height` the SVG DOM wrote there, a length of 0 while the attribute holds it
     // (`is_written_negative`).
     pub(crate) written_negative: Option<Box<[Option<String>; 2]>>,
     // What SVG's animation elements show of an element, over its attributes (smil.rs).
@@ -5721,6 +5721,13 @@ impl NaturalSize {
             (None, Some(h), ratio) => [ratio.map_or(default[0], |r| h * r), h],
             (None, None, _) => self.fitted(default, false),
         }
+    }
+    // …that of an `<svg>` with a dimension of 0, which has no ratio of its own, by its view box's: 0 to the layout, but for its
+    // width where that is none.
+    pub(crate) fn by_view_box(self) -> NaturalSize {
+        let Some((w, h)) = self.view_box.filter(|_| self.width == Some(0.0) || self.height == Some(0.0)) else { return self };
+        let width = self.width.filter(|&width| width > 0.0).unwrap_or(w / DENSEST);
+        NaturalSize { width: Some(width), height: Some(width * h / w), ..self }
     }
     // …by the default object size of a replaced element, 300 × 150.
     pub(crate) fn concrete(self) -> (f64, f64) {

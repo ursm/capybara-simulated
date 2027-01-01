@@ -76,6 +76,24 @@ RSpec.describe 'SVG DOM values' do
     end
 
     # (…where the attribute's is ignored as the error it is, Firefox's and the spec's; a percentage is of an outer `<svg>` too)
+    # (…an outer one's natural size, which its view box's ratio has go by the other)
+    it "has an `<svg>`'s width or height that a script sets negative, or that is 0, of a length of 0 beside its `viewBox`" do
+      expect(js(<<~JS)).to eq([['40x20', '50x25', '0x0', '60x30', '60x20', '40x20'], %w[0x20 50x0 0x0 0x30 0x20 40x20]])
+        const size = (style, axes, set) => {
+          const [width, height] = ['width', 'height'].map((axis, i) => axes.includes(axis) && set === 0 ? 0 : [50, 20][i]);
+          document.body.innerHTML = `<svg width="${width}" height="${height}" viewBox="0 0 2 1" style="${style}"></svg>`;
+          const e = document.body.firstChild;
+          if (set < 0) axes.forEach((axis) => { e[axis].baseVal.value = set; });
+          const box = e.getBoundingClientRect();
+          return `${box.width}x${box.height}`;
+        };
+        return [-7, 0].map((set) => [
+          size('', ['width'], set), size('', ['height'], set), size('', ['width', 'height'], set),
+          size('height: 30px', ['width'], set), size('aspect-ratio: 3 / 1', ['width'], set), size('width: auto', ['width'], set)
+        ]);
+      JS
+    end
+
     it "gives an `<svg>` and a `<use>` no size where a script sets a negative one" do
       expect(js(<<~JS)).to eq([[0, 20], [50, 0], [0, 20], [300, 20], [300, 20], [300, 20], [9, 20], [0, 0], [0, 0], [0, 0]])
         const root = (markup) => { document.body.innerHTML = markup; return document.body.firstChild; };

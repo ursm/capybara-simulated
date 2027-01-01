@@ -4352,6 +4352,10 @@ impl<'a> Walk<'a> {
                     // (…one of no size and no view box as wide as the room its `aspect-ratio` has: Chrome, Firefox)
                     false => match (self.svg_natural(id)?, preferred_ratio(&*self.style(id)?)) {
                         (NaturalSize { width: None, height: None, view_box: None }, Some((ratio, _))) => Intrinsic::of_ratio(ratio),
+                        // (…and one of a height alone as wide as that makes it)
+                        (NaturalSize { width: None, height: Some(height), view_box }, Some((ratio, auto))) if !(auto && view_box.is_some()) => {
+                            sized(height * ratio, height)
+                        }
                         (natural, _) => Intrinsic::of(natural),
                     },
                 }
@@ -4632,9 +4636,13 @@ impl<'a> Walk<'a> {
         let node = self.node(id);
         let style = self.style(id)?;
         let lengths = crate::svg_lengths::Lengths::new(self.arena, Some(&*style));
-        // (…a negative length is an error: the attribute is as good as missing)
-        let length = |name: &str| node.get_attr(name).and_then(|v| lengths.declared(v)).filter(|v| *v >= 0.0);
-        Ok(NaturalSize { width: length("width"), height: length("height"), view_box: node.get_attr("viewBox").and_then(view_box) })
+        // (…a negative length is an error, the attribute as good as missing, but 0 where a script set it: Chrome, Firefox)
+        let length = |name: &str| {
+            let given = node.get_attr(name).and_then(|v| lengths.declared(v))?;
+            (given >= 0.0 || node.is_written_negative(name)).then_some(given.max(0.0))
+        };
+        let natural = NaturalSize { width: length("width"), height: length("height"), view_box: node.get_attr("viewBox").and_then(view_box) };
+        Ok(natural.by_view_box())
     }
     // The root element's font size, which an `rem` resolves against.
     fn root_font_size(&self) -> Result<f64, &'static str> {

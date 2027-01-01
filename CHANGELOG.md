@@ -131,8 +131,10 @@
 - An item of a percentage size in an intrinsic grid track is aligned by the baseline of its text, as in Chrome and Firefox.
 - **`flex-wrap: balance`** and `flex-line-count` (CSS Flexbox 2) even out the lines of a wrapping flex container, as in Chrome.
 - A right-to-left line beside a float wider than the block starts at the float's edge, as in Chrome and Firefox.
-- An `<svg>` or a `<use>` whose `width` or `height` a script sets negative (`svg.width.baseVal.value = -7`) has a size of 0, as in Chrome and
-  Firefox.
+- The `width` or `height` of an `<svg>` or a `<use>` that a script sets negative (`svg.width.baseVal.value = -7`) is 0, as in Chrome and
+  Firefox; and an `<svg>` of a `width` or `height` of 0 and a `viewBox` goes by the ratio of that where CSS says `auto`.
+- A replaced element of `width: 0` and a `min-width` is as tall as its ratio makes it of that, and one of `height: 0` and a `min-height` as
+  wide; and an `<svg>` of a height alone is as wide as its `aspect-ratio` has it.
 
 ### Styles
 
