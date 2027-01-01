@@ -3,12 +3,12 @@
 // attributes make (reflect_keywords.rs). The bindings compile and call the handler.
 
 use crate::dom::{nid_arg, realm_id, NodeId, NodeKind, RealmArena};
-use crate::reflect_keywords::{ELEMENT_EVENT_HANDLERS, FORWARDED_EVENT_HANDLERS, LEGACY_HANDLER_EVENT_TYPES};
+use crate::reflect_keywords::{ANIMATION_EVENT_HANDLERS, ELEMENT_EVENT_HANDLERS, FORWARDED_EVENT_HANDLERS, NAMED_HANDLER_EVENT_TYPES};
 
-// The event type the handler `name` listens for: its name past `on`, but HTML's four legacy WebKit-prefixed handlers'
-// camel-case one.
+// The event type the handler `name` listens for: its name past `on`, but for HTML's four legacy WebKit-prefixed handlers
+// and SVG Animations' three.
 pub(crate) fn event_type(name: &str) -> &str {
-    LEGACY_HANDLER_EVENT_TYPES.iter().find(|(n, _)| *n == name).map_or_else(|| name.get(2..).unwrap_or(""), |&(_, t)| t)
+    NAMED_HANDLER_EVENT_TYPES.iter().find(|(n, _)| *n == name).map_or_else(|| name.get(2..).unwrap_or(""), |&(_, t)| t)
 }
 
 // Whether `name` is a body's or frameset's handler its Window has instead (§8.1.8.2).
@@ -16,12 +16,12 @@ fn forwarded(name: &str) -> bool {
     FORWARDED_EVENT_HANDLERS.binary_search(&name).is_ok()
 }
 
-// The event handlers no element here has as a content attribute — SVG's animation elements', Encrypted Media Extensions' and
-// Fullscreen's — which are Trusted Types sinks all the same.
-const OTHER_EVENT_HANDLERS: [&str; 7] = ["onbegin", "onencrypted", "onend", "onfullscreenchange", "onfullscreenerror", "onrepeat", "onwaitingforkey"];
+// The event handlers no element here has as a content attribute — Encrypted Media Extensions' and Fullscreen's — which are
+// Trusted Types sinks all the same.
+const OTHER_EVENT_HANDLERS: [&str; 4] = ["onencrypted", "onfullscreenchange", "onfullscreenerror", "onwaitingforkey"];
 // Whether `name` is the name of an event handler content attribute of some element.
 pub(crate) fn is_handler_name(name: &str) -> bool {
-    ELEMENT_EVENT_HANDLERS.binary_search(&name).is_ok() || forwarded(name) || OTHER_EVENT_HANDLERS.contains(&name)
+    ELEMENT_EVENT_HANDLERS.binary_search(&name).is_ok() || forwarded(name) || ANIMATION_EVENT_HANDLERS.contains(&name) || OTHER_EVENT_HANDLERS.contains(&name)
 }
 
 // The attribute `name` (in no namespace) of the element `id` as an event handler content attribute: none where it is
@@ -36,7 +36,8 @@ pub(crate) fn inline_handler(arena: &RealmArena, id: NodeId, name: &str) -> Opti
     } else if !(n.is_html() || n.ns == web_atoms::ns!(svg) || n.ns == web_atoms::ns!(mathml)) {
         return None;
     }
-    ELEMENT_EVENT_HANDLERS.binary_search(&name).is_ok().then_some(false)
+    let own = ANIMATION_EVENT_HANDLERS.contains(&name) && crate::smil::is_animation_element(n);
+    (own || ELEMENT_EVENT_HANDLERS.binary_search(&name).is_ok()).then_some(false)
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
@@ -102,6 +103,7 @@ mod tests {
         assert!(ELEMENT_EVENT_HANDLERS.is_sorted());
         assert!(FORWARDED_EVENT_HANDLERS.is_sorted());
         assert_eq!(super::event_type("onwebkitanimationend"), "webkitAnimationEnd");
+        assert_eq!(super::event_type("onrepeat"), "repeatEvent");
         assert_eq!(super::event_type("onclick"), "click");
     }
 }

@@ -25,7 +25,7 @@ pub(crate) fn dashes(s: &ComputedValues, vp: [f64; 2], unit: f64) -> Option<(Vec
 // The user units a unit of a shape's dashes is, its path `length` long: one, but as its author's `pathLength` has them (SVG 2
 // §9.6.1: "A value of zero is valid and must be treated as a scaling factor of infinity").
 pub(crate) fn dash_unit(n: &NodeData, length: impl FnOnce() -> f64) -> f64 {
-    match n.plain_attr("pathLength").and_then(crate::svg_lengths::number) {
+    match n.shown_attr("pathLength").and_then(crate::svg_lengths::number) {
         Some(0.0) => f64::INFINITY,
         Some(own) if own > 0.0 => length() / own,
         _ => 1.0,

@@ -387,6 +387,12 @@ pub(crate) static ELEMENT_EVENT_HANDLERS: &[&str] = &[
     "onwebkittransitionend",
     "onwheel",
 ];
+// …an SVG animation element's own beside those…
+pub(crate) static ANIMATION_EVENT_HANDLERS: &[&str] = &[
+    "onbegin",
+    "onend",
+    "onrepeat",
+];
 pub(crate) static FORWARDED_EVENT_HANDLERS: &[&str] = &[
     "onafterprint",
     "onbeforeprint",
@@ -413,8 +419,11 @@ pub(crate) static FORWARDED_EVENT_HANDLERS: &[&str] = &[
     "onunhandledrejection",
     "onunload",
 ];
-// …and the event type of each whose type is not its name past `on` (HTML's legacy WebKit-prefixed four).
-pub(crate) static LEGACY_HANDLER_EVENT_TYPES: &[(&str, &str)] = &[
+// …and the event type of each whose type is not its name past `on` (HTML's legacy WebKit-prefixed four, SVG Animations' three).
+pub(crate) static NAMED_HANDLER_EVENT_TYPES: &[(&str, &str)] = &[
+    ("onbegin", "beginEvent"),
+    ("onend", "endEvent"),
+    ("onrepeat", "repeatEvent"),
     ("onwebkitanimationend", "webkitAnimationEnd"),
     ("onwebkitanimationiteration", "webkitAnimationIteration"),
     ("onwebkitanimationstart", "webkitAnimationStart"),

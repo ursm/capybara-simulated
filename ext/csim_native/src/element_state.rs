@@ -319,11 +319,11 @@ impl RealmArena {
         group
     }
     // The insertion steps of the elements among `nodes` and their shadow-including descendants: the radio buttons',
-    // and, in a document that has loaded, those of the `<svg>`s that begin a timeline (svg_timelines.rs) — found on one
-    // walk.
+    // those of SVG's animation elements (smil.rs) and, in a document that has loaded, of the `<svg>`s that begin a timeline
+    // (svg_timelines.rs) — found on one walk.
     pub(crate) fn element_insertion_steps(&mut self, nodes: &[NodeId]) {
         let loaded = self.loaded_at.is_some();
-        let (mut radios, mut svgs) = (Vec::new(), Vec::new());
+        let (mut radios, mut svgs, mut animations) = (Vec::new(), Vec::new(), Vec::new());
         for &root in nodes {
             let mut stack = vec![root];
             while let Some(c) = stack.pop() {
@@ -331,8 +331,12 @@ impl RealmArena {
                 if n.is_html_named("input") && n.input_type() == "radio" && self.is_checked(c) {
                     radios.push(c);
                 }
-                if loaded && crate::svg_geometry::is_svg(n) && &*n.local_name == "svg" && crate::svg_geometry::outer_svg(self, c).is_none() {
-                    svgs.push(c);
+                if crate::svg_geometry::is_svg(n) {
+                    if crate::smil::is_animation_element(n) {
+                        animations.push(c);
+                    } else if loaded && &*n.local_name == "svg" && crate::svg_geometry::outer_svg(self, c).is_none() {
+                        svgs.push(c);
+                    }
                 }
                 stack.extend(n.children.iter().rev());
                 stack.extend(n.shadow_root);
@@ -340,6 +344,9 @@ impl RealmArena {
         }
         self.radio_insertion_steps(&radios);
         self.begin_svg_timelines(&svgs);
+        for id in animations {
+            self.insert_animation(id);
+        }
     }
     // The radio buttons' insertion steps (HTML §4.10.5.1.15: a checked one that "becomes connected" or whose "form
     // owner changes" unchecks the rest of its group), of the checked `radios` inserted: each unchecks the checked

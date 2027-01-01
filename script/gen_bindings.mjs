@@ -360,6 +360,12 @@ const INTERFACES = [
   ['filter-effects', 'SVGFESpecularLightingElement', { install: true }],
   ['filter-effects', 'SVGFETileElement', { install: true }],
   ['filter-effects', 'SVGFETurbulenceElement', { install: true }],
+  ['svg-animations', 'SVGAnimationElement', { install: true }],
+  ['svg-animations', 'SVGAnimateElement', { install: true }],
+  ['svg-animations', 'SVGSetElement', { install: true }],
+  ['svg-animations', 'SVGAnimateMotionElement', { install: true }],
+  ['svg-animations', 'SVGAnimateTransformElement', { install: true }],
+  ['svg-animations', 'SVGMPathElement', { install: true }],
   // (…the Console Standard's namespace object requirements: its [[Prototype]] an empty object, as if by
   // ObjectCreate(%Object.prototype%))
   ['console', 'console', {
@@ -479,6 +485,7 @@ const INTERFACES = [
   ['uievents', 'InputEvent', { event: { init: [] } }],
   ['uievents', 'KeyboardEvent', { event: { init: [], initialized: true } }],
   ['uievents', 'CompositionEvent', { event: { initialized: true } }],
+  ['svg-animations', 'TimeEvent', { event: {} }],
   ['pointerevents', 'PointerEvent', { event: { init: ['tiltX', 'tiltY', 'altitudeAngle', 'azimuthAngle'] } }],
   ['touch-events', 'Touch', {
     shell: true,
@@ -3163,10 +3170,9 @@ for (const [name, iface] of Object.entries(ELEMENT_INTERFACE_CORRECTIONS)) {
   elementInterfaces.set(name, iface);
 }
 const htmlElementInterfaces = [...elementInterfaces].filter(([, i]) => i !== 'HTMLUnknownElement').sort(([a], [b]) => (a < b ? -1 : 1));
-// …and of each SVG element (SVG 2's, CSS Masking's and Filter Effects') — but SVG Animations' (`<animate>`, `<set>`, …):
-// with no SMIL animation modelled, their interfaces would tell a page's feature test it has. Each the bindings must make.
+// …and of each SVG element (SVG 2's, CSS Masking's, Filter Effects' and SVG Animations'). Each the bindings must make.
 const svgElementInterfaces = new Map();
-for (const spec of ['SVG2', 'css-masking-1', 'filter-effects-1']) {
+for (const spec of ['SVG2', 'css-masking-1', 'filter-effects-1', 'svg-animations']) {
   for (const e of elementSpecs[spec].elements) if (e.interface && !svgElementInterfaces.has(e.name)) svgElementInterfaces.set(e.name, e.interface);
 }
 // …and the event handlers of WindowEventHandlers (its own and its partials' — but those of specs the Window omits):
@@ -3202,8 +3208,12 @@ const windowHandlers = [mixins.get('WindowEventHandlers'), ...(additions.get('Wi
   .filter((a) => !Object.hasOwn(windowOptions.omit, a.partial)).map((a) => a.def)]
   .flatMap((d) => d.members).filter((m) => m.type === 'attribute' && EVENT_HANDLER_TYPES.has(m.idlType.idlType)).map((m) => m.name);
 // HTML's four legacy WebKit-prefixed event handlers, whose event type is CAMEL-CASE (`onwebkitanimationend` →
-// `webkitAnimationEnd`, which the unprefixed `animationend` does not fire); every other handler's is its name past `on`.
-const LEGACY_HANDLER_EVENT_TYPES = {
+// `webkitAnimationEnd`, which the unprefixed `animationend` does not fire), and an SVG animation element's three; every
+// other handler's is its name past `on`.
+const NAMED_HANDLER_EVENT_TYPES = {
+  onbegin:                    'beginEvent',
+  onend:                      'endEvent',
+  onrepeat:                   'repeatEvent',
   onwebkitanimationend:       'webkitAnimationEnd',
   onwebkitanimationiteration: 'webkitAnimationIteration',
   onwebkitanimationstart:     'webkitAnimationStart',
@@ -3219,8 +3229,8 @@ export const WINDOW_EVENT_HANDLERS = ${JSON.stringify(windowHandlers)};
 // "Window-reflecting body element event handler set" of GlobalEventHandlers'.
 export const FORWARDED_EVENT_HANDLERS = new InternalSet(${JSON.stringify(FORWARDED_EVENT_HANDLERS)});
 
-// The event type of each event handler whose type is not its name past \`on\` (HTML's legacy WebKit-prefixed four).
-export const LEGACY_HANDLER_EVENT_TYPES = ${JSON.stringify(LEGACY_HANDLER_EVENT_TYPES)};
+// The event type of each event handler whose type is not its name past \`on\` (HTML's legacy WebKit-prefixed four, SVG Animations' three).
+export const NAMED_HANDLER_EVENT_TYPES = ${JSON.stringify(NAMED_HANDLER_EVENT_TYPES)};
 
 // The element interface of each HTML element whose interface is not HTMLUnknownElement, by its local name.
 export const HTML_ELEMENT_INTERFACES = {
@@ -3387,12 +3397,16 @@ ${keywords.map(([k, v]) => `            (${JSON.stringify(k)}, ${JSON.stringify(
 pub(crate) static ELEMENT_EVENT_HANDLERS: &[&str] = &[
 ${handlerNames(['HTMLElement', 'SVGElement', 'MathMLElement']).map((n) => `    ${JSON.stringify(n)},`).join('\n')}
 ];
+// …an SVG animation element's own beside those…
+pub(crate) static ANIMATION_EVENT_HANDLERS: &[&str] = &[
+${handlerNames(['SVGAnimationElement']).map((n) => `    ${JSON.stringify(n)},`).join('\n')}
+];
 pub(crate) static FORWARDED_EVENT_HANDLERS: &[&str] = &[
 ${FORWARDED_EVENT_HANDLERS.map((n) => `    ${JSON.stringify(n)},`).join('\n')}
 ];
-// …and the event type of each whose type is not its name past \`on\` (HTML's legacy WebKit-prefixed four).
-pub(crate) static LEGACY_HANDLER_EVENT_TYPES: &[(&str, &str)] = &[
-${Object.entries(LEGACY_HANDLER_EVENT_TYPES).map(([k, v]) => `    (${JSON.stringify(k)}, ${JSON.stringify(v)}),`).join('\n')}
+// …and the event type of each whose type is not its name past \`on\` (HTML's legacy WebKit-prefixed four, SVG Animations' three).
+pub(crate) static NAMED_HANDLER_EVENT_TYPES: &[(&str, &str)] = &[
+${Object.entries(NAMED_HANDLER_EVENT_TYPES).map(([k, v]) => `    (${JSON.stringify(k)}, ${JSON.stringify(v)}),`).join('\n')}
 ];
 `;
 

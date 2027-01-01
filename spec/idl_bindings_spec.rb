@@ -285,7 +285,7 @@ RSpec.describe 'IDL bindings' do
   # An element's interface chain is a browser's: its tag's interface, the ones it inherits (HTMLMediaElement for audio
   # and video, SVGGeometryElement and SVGGraphicsElement for a rect), HTMLElement / SVGElement / MathMLElement by
   # namespace, Element — each namespace interface's members its own (Chrome 154). An SVG name is matched case and all
-  # (`lineargradient` is an SVGElement), and SVG Animations' have none of their own, as nothing animates them.
+  # (`lineargradient` is an SVGElement).
   it "chains an element's interfaces as IDL does, each with its own members" do
     got = outcome(<<~JS)
       (() => {
@@ -303,7 +303,7 @@ RSpec.describe 'IDL bindings' do
           is(svg, SVGRectElement, SVGGeometryElement, SVGGraphicsElement, SVGElement, Element), is(math, MathMLElement, Element), is(none, Element),
           is(document.createElementNS('http://www.w3.org/2000/svg', 'linearGradient'), SVGLinearGradientElement, SVGGradientElement, SVGElement, Element),
           is(document.createElementNS('http://www.w3.org/2000/svg', 'lineargradient'), SVGElement, Element),
-          is(document.createElementNS('http://www.w3.org/2000/svg', 'animate'), SVGElement, Element),
+          is(document.createElementNS('http://www.w3.org/2000/svg', 'animate'), SVGAnimateElement, SVGAnimationElement, SVGElement, Element),
           ['click', 'innerText', 'offsetWidth', 'focus', 'style', 'dataset'].map((k) => k in svg),
           ['focus', 'style', 'onclick'].map((k) => k in none),
           ['focus', 'click', 'innerText'].map((k) => Object.hasOwn(Element.prototype, k)),

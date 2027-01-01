@@ -210,6 +210,9 @@ impl Styled {
             found.sheets.extend(linked_sheet(&arena, id));
         }
         let root = build(&mut arena, doc, parsed.root_element(), given, &mut found);
+        // (…its animations at the time 0 of its timeline: an image is a still one here, and Chrome's and Firefox's begin there)
+        arena.loaded_at = Some(0.0);
+        crate::smil::sync(&mut arena, None);
         let screen = Screen { viewport: (viewport[0] as f32, viewport[1] as f32), touch: false };
         let mut shown = rustc_hash::FxHashMap::default();
         for id in found.images {
@@ -219,7 +222,7 @@ impl Styled {
                 let size = |sizes: &str| crate::style::source_size(None, &arena, screen, sizes);
                 crate::image_source::select(&arena, id, &media, &size).unzip()
             } else {
-                (n.svg_href().map(str::to_owned), None)
+                (n.shown_href().map(str::to_owned), None)
             };
             let image = href.and_then(|href| holding(&href).or_else(|| held(&href).filter(|_| &*n.local_name == "image")));
             let Some(image) = image else { continue };
@@ -399,7 +402,11 @@ fn build(arena: &mut RealmArena, parent: NodeId, element: roxmltree::Node<'_, '_
     }
     found.foreign |= geometry::is_foreign_object(&n);
     let shows = n.is_html_named("img") || n.ns == ns!(svg) && matches!(&*n.local_name, "image" | "feImage");
+    let animates = crate::smil::is_animation_element(&n);
     let id = arena.create(n, Some(parent));
+    if animates {
+        arena.insert_animation(id);
+    }
     if shows {
         found.images.push(id);
     }

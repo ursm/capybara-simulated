@@ -107,7 +107,7 @@ impl<'a> Lengths<'a> {
     }
     // The length the attribute `name` of `n` is, in user units, a percentage of `basis`; none where absent or no length.
     pub(crate) fn attr(&self, n: &NodeData, name: &str, basis: f64) -> Option<f64> {
-        self.px(n.plain_attr(name)?, basis)
+        self.px(n.shown_attr(name)?, basis)
     }
     pub(crate) fn px(&self, text: &str, basis: f64) -> Option<f64> {
         let text = text.trim_ascii();

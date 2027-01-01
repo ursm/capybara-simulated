@@ -240,6 +240,11 @@ fn clamp_scrolls(scope: &mut v8::PinScope<'_, '_>, cid: i32, scrollers: &[NodeId
 }
 fn settle_layout(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Result<(), Terminated> {
     while !settles(scope, cid, paints)? {}
+    // (…an SVG animation's sum of two units put right by it)
+    let arena = realm(scope, cid);
+    if arena.smil.look(arena) {
+        while !settles(scope, cid, paints)? {}
+    }
     Ok(())
 }
 // …one pass of it, where it takes one: whether what it left stands.

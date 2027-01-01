@@ -40,11 +40,12 @@ impl Filter {
                 let same = |token: &mut dyn Iterator<Item = u16>, w: &[u16]| token.map(fold).eq(w.iter().copied());
                 // (…the attribute as the arena holds it: UTF-16 where it has a lone surrogate, else its string, unsplit
                 // into copies)
-                if let Some(units) = n.get_attr_u16("class") {
+                let given = n.given_attr("class");
+                if let Some(units) = n.get_attr_u16("class").filter(|_| given.is_none() && n.plain_attr("class").is_some()) {
                     let tokens: Vec<&[u16]> = units.split(|&u| ascii_whitespace(u)).filter(|t| !t.is_empty()).collect();
                     return wanted.iter().all(|w| tokens.iter().any(|t| same(&mut t.iter().copied(), w)));
                 }
-                let Some(value) = n.plain_attr("class") else { return false };
+                let Some(value) = given.or_else(|| n.plain_attr("class")) else { return false };
                 wanted.iter().all(|w| value.split_ascii_whitespace().any(|t| same(&mut t.encode_utf16(), w)))
             }
             Filter::TagNs(namespace, local) => {

@@ -65,10 +65,11 @@ fn at_time(engine: &mut StyleEngine, arena: &RealmArena) {
 // (…or to the end of an iteration, where anything listens to one: an endless spinner's, on every page that has one, would
 // be rendered for nothing)
 pub(crate) fn next_frame_delay_of(scope: &mut v8::PinScope<'_, '_>, realm: i32) -> Option<f64> {
-    let iterations = dom(scope).arena.listener_types.hear_iterations();
-    frame_delay(scope, realm, iterations)
+    frame_delay(scope, realm, true)
 }
-fn frame_delay(scope: &mut v8::PinScope<'_, '_>, realm: i32, iterations: bool) -> Option<f64> {
+// (…`listened`: whether what listens to an iteration counts)
+fn frame_delay(scope: &mut v8::PinScope<'_, '_>, realm: i32, listened: bool) -> Option<f64> {
+    let iterations = listened && dom(scope).arena.listener_types.hear_iterations();
     let mut delay = None;
     style_op(scope, realm, |scope| {
         let d = dom(scope);
@@ -83,7 +84,9 @@ fn frame_delay(scope: &mut v8::PinScope<'_, '_>, realm: i32, iterations: bool) -
         engine.find_skipped_animations(arena);
         delay = engine.web_animations.next_frame_delay(iterations);
     });
-    let event_loop = &dom(scope).arena.event_loop;
+    let arena = &dom(scope).arena;
+    let event_loop = &arena.event_loop;
+    let delay = delay.into_iter().chain(crate::smil::next_frame_delay(arena, realm, listened)).reduce(f64::min);
     delay.map(|delay| if delay > 0.0 { delay + event_loop.now() - event_loop.clock } else { delay })
 }
 // …whether one is due now (__dom.animationFrameDue() of the calling realm's)…

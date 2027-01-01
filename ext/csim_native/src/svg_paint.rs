@@ -197,7 +197,7 @@ pub(crate) fn filter_region(arena: &RealmArena, filter: NodeId, of: &Applied) ->
 // bounding box each way where it gives none (CSS Masking 1 §7.1, Filter Effects 1 §9.1): in the user space where `space` has the
 // bounding box; else as they are, and whether they are of that box.
 fn region(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>, units: &str, space: &Space) -> ([f64; 4], bool) {
-    let boxed = n.plain_attr(units) != Some("userSpaceOnUse");
+    let boxed = n.shown_attr(units) != Some("userSpaceOnUse");
     let basis = if boxed { [1.0; 2] } else { space.vp };
     let length = |name: &str, k: usize, or: f64| geometry::attr_length(arena, n, s, name, basis[k]).unwrap_or(or * basis[k]);
     let own = [length("x", 0, -0.1), length("y", 1, -0.1), length("width", 0, 1.2), length("height", 1, 1.2)];
@@ -649,7 +649,7 @@ impl<'a> Writer<'a> {
         let Some([x0, y0, x1, y1]) = geometry::shape(self.arena, n, Some(s), at.vp).and_then(|shape| geometry::shape_bbox(&shape)).filter(|b| b[2] > b[0] && b[3] > b[1]) else { return };
         let rendering = if matches!(s.get_inherited_box().image_rendering, Rendering::Auto) { "" } else { r#" image-rendering="optimizeSpeed""# };
         let (w, h) = (x1 - x0, y1 - y0);
-        let fit = n.plain_attr("preserveAspectRatio");
+        let fit = n.shown_attr("preserveAspectRatio");
         let image = self.shown(id, [w, h], &at.m, fit.map(str::to_owned));
         let fit = fit.map_or_else(String::new, |v| format!(r#" preserveAspectRatio="{}""#, escaped(v)));
         let _ = write!(self.out, r#"<image x="{x0}" y="{y0}" width="{w}" height="{h}"{fit}{rendering} href="image:{image}"/>"#);
@@ -916,7 +916,7 @@ impl<'a> Writer<'a> {
     fn server(&mut self, id: NodeId, space: Space) -> Option<String> {
         let chain = self.chain(id);
         let arena = self.arena;
-        let attr = |name: &str| chain.iter().find_map(|&(_, n)| n.plain_attr(name));
+        let attr = |name: &str| chain.iter().find_map(|&(_, n)| n.shown_attr(name));
         let tag = &*arena.get(id)?.local_name;
         let units = if tag == "pattern" { "patternUnits" } else { "gradientUnits" };
         let boxed = attr(units) != Some("userSpaceOnUse");
@@ -963,7 +963,7 @@ impl<'a> Writer<'a> {
                     }
                 }
                 let (content, cn) = *chain.iter().find(|(_, n)| n.children.iter().any(|&c| arena.is_element(c)))?;
-                if chain.iter().find(|(_, n)| n.plain_attr("viewBox").is_some()).is_some_and(|(_, n)| geometry::viewbox_empty(n)) {
+                if chain.iter().find(|(_, n)| n.shown_attr("viewBox").is_some()).is_some_and(|(_, n)| geometry::viewbox_empty(n)) {
                     return None;
                 }
                 let vp = attr("viewBox").map(geometry::numbers).filter(|v| v.len() == 4).map_or(vp, |v| [v[2], v[3]]);
@@ -997,7 +997,7 @@ impl<'a> Writer<'a> {
             let stops = |n: &NodeData| -> Vec<NodeId> { n.children.iter().copied().filter(|&c| arena.get(c).is_some_and(|n| geometry::is_svg(n) && &*n.local_name == "stop")).collect() };
             let stops = chain.iter().map(|(_, n)| stops(n)).find(|stops| !stops.is_empty())?;
             for (stop, s) in stops.into_iter().filter_map(|stop| Some((arena.get(stop)?, geometry::style(arena, stop)?))) {
-                let offset = stop.plain_attr("offset").and_then(number_or_percentage).unwrap_or(0.0);
+                let offset = stop.shown_attr("offset").and_then(number_or_percentage).unwrap_or(0.0);
                 let svg = s.get_svg();
                 let (color, alpha) = color(&s, &svg.stop_color);
                 let _ = write!(w.out, r#"<stop offset="{offset}" stop-color="{color}" stop-opacity="{}"/>"#, alpha * f64::from(svg.stop_opacity));
@@ -1011,7 +1011,7 @@ impl<'a> Writer<'a> {
         let pattern = |n: &NodeData| &*n.local_name == "pattern";
         let mut chain: Vec<(NodeId, &NodeData)> = self.arena.get(id).map(|n| (id, n)).into_iter().collect();
         while let Some(&(last, n)) = chain.last() {
-            let next = n.svg_href().and_then(|href| geometry::resource(self.arena, last, href)).filter(|next| chain.iter().all(|(id, _)| id != next));
+            let next = n.shown_href().and_then(|href| geometry::resource(self.arena, last, href)).filter(|next| chain.iter().all(|(id, _)| id != next));
             let Some((next, nn)) = next.and_then(|next| Some((next, self.arena.get(next)?))) else { break };
             if pattern(nn) != pattern(n) || !matches!(&*nn.local_name, "linearGradient" | "radialGradient" | "pattern") {
                 break;
@@ -1032,7 +1032,7 @@ impl<'a> Writer<'a> {
                 return None;
             }
             let (_, vp) = geometry::viewbox_map(n, width, height);
-            let place = |name: &str, k: usize| match n.plain_attr(name) {
+            let place = |name: &str, k: usize| match n.shown_attr(name) {
                 Some("left" | "top") => 0.0,
                 Some("center") => vp[k] / 2.0,
                 Some("right" | "bottom") => vp[k],
@@ -1040,7 +1040,7 @@ impl<'a> Writer<'a> {
             };
             let _ = write!(w.out, r#"<marker id="{name}" markerWidth="{width}" markerHeight="{height}" refX="{}" refY="{}""#, place("refX", 0), place("refY", 1));
             for name in ["markerUnits", "orient", "viewBox", "preserveAspectRatio"] {
-                if let Some(v) = n.plain_attr(name) {
+                if let Some(v) = n.shown_attr(name) {
                     let _ = write!(w.out, r#" {name}="{}""#, escaped(v));
                 }
             }
@@ -1123,7 +1123,7 @@ impl<'a> Writer<'a> {
             let s = geometry::style(arena, id)?;
             let vp = geometry::content_viewport(arena, id, || space.vp);
             let ([x, y, width, height], boxed) = region(arena, n, Some(&s), "maskUnits", &space);
-            let content = n.plain_attr("maskContentUnits") == Some("objectBoundingBox");
+            let content = n.shown_attr("maskContentUnits") == Some("objectBoundingBox");
             let to_box = space.bbox.filter(|_| content).map_or(IDENTITY, |[x0, y0, x1, y1]| [x1 - x0, 0.0, 0.0, y1 - y0, x0, y0]);
             let content = content && space.bbox.is_none();
             let named = |boxed: bool| if boxed { "objectBoundingBox" } else { "userSpaceOnUse" };
@@ -1179,7 +1179,7 @@ impl<'a> Writer<'a> {
             let s = geometry::style(arena, id)?;
             let mut m = geometry::element_transform(arena, id, n, Some(&s), vp);
             let mut units = "";
-            if n.plain_attr("clipPathUnits") == Some("objectBoundingBox") {
+            if n.shown_attr("clipPathUnits") == Some("objectBoundingBox") {
                 match space.bbox {
                     Some([x0, y0, x1, y1]) => m = geometry::then(&m, &[x1 - x0, 0.0, 0.0, y1 - y0, x0, y0]),
                     None => units = r#" clipPathUnits="objectBoundingBox""#,
@@ -1248,7 +1248,7 @@ impl<'a> Writer<'a> {
             match filter {
                 Filter::Url(url) => {
                     // (…which the renderer places a subregion in units of wrong)
-                    let boxed = self.resourced(url, FILTER, |w, _, n| n.plain_attr("primitiveUnits") == Some("objectBoundingBox") || by_region(w.arena, n));
+                    let boxed = self.resourced(url, FILTER, |w, _, n| n.shown_attr("primitiveUnits") == Some("objectBoundingBox") || by_region(w.arena, n));
                     let bbox = if boxed == Some(true) { geometry::fill_box(self.arena, id, vp) } else { self.bbox_apart(id, vp) };
                     let written = self.resourced(url, FILTER, |w, id, _| {
                         let name = if undone(w.arena, id) { None } else { w.filter(id, Space { bbox, ..Space::of(vp) }, &m, reach) }?;
@@ -1331,9 +1331,9 @@ impl<'a> Writer<'a> {
             let [x, y, width, height] = near.unwrap_or(r);
             let units = if boxed { "objectBoundingBox" } else { "userSpaceOnUse" };
             let _ = write!(w.out, r#"<filter id="{name}" filterUnits="{units}" x="{x}" y="{y}" width="{width}" height="{height}""#);
-            let own_units = n.plain_attr("primitiveUnits") == Some("objectBoundingBox");
+            let own_units = n.shown_attr("primitiveUnits") == Some("objectBoundingBox");
             let of_box = space.bbox.filter(|_| own_units);
-            if let Some(units) = n.plain_attr("primitiveUnits").filter(|_| of_box.is_none()) {
+            if let Some(units) = n.shown_attr("primitiveUnits").filter(|_| of_box.is_none()) {
                 let _ = write!(w.out, r#" primitiveUnits="{}""#, escaped(units));
             }
             w.out.push('>');
@@ -1354,16 +1354,16 @@ impl<'a> Writer<'a> {
         for (at, &(id, n)) in chain.iter().enumerate() {
             let s = geometry::style(arena, id);
             // (…a displacement by what may tell what is on the page passes its input through: §15.2)
-            let withheld = &*n.local_name == "feDisplacementMap" && of_filter && input(&chain, at, n.plain_attr("in2")).is_none_or(|map| tainted[map]);
+            let withheld = &*n.local_name == "feDisplacementMap" && of_filter && input(&chain, at, n.shown_attr("in2")).is_none_or(|map| tainted[map]);
             let tag = if withheld { "feOffset" } else { &*n.local_name };
             let size = of_box.map_or([1.0; 2], |[x0, y0, x1, y1]| [x1 - x0, y1 - y0]);
             let offset = |or: f64| {
-                let by = |name: &str, k: usize| n.plain_attr(name).and_then(number).unwrap_or(or) * size[k];
+                let by = |name: &str, k: usize| n.shown_attr(name).and_then(number).unwrap_or(or) * size[k];
                 geometry::apply(&turned, by("dx", 0), by("dy", 1))
             };
             // An attribute's value as the document has it, where it has one there.
             let lengths = Lengths::new(arena, s.as_deref());
-            let value = |key: &str| n.plain_attr(key).and_then(|v| primitive_value(tag, key, v, of_box, basis, &lengths));
+            let value = |key: &str| n.shown_attr(key).and_then(|v| primitive_value(tag, key, v, of_box, basis, &lengths));
             let written = |keys: &[&str]| keys.iter().filter_map(|&key| Some(format!(r#" {key}="{}""#, value(key)?))).collect::<String>();
             let (flood, space) = s.as_ref().map_or_else(Default::default, |s| {
                 use style::computed_values::color_interpolation_filters::T as ColorInterpolation;
@@ -1382,7 +1382,7 @@ impl<'a> Writer<'a> {
             if of_filter && self.composed(tag, n, &chain[..at], &written, of, space) {
                 continue;
             }
-            let bounded = tag == "feOffset" && of_filter && SUBREGION.iter().any(|name| n.plain_attr(name).is_some());
+            let bounded = tag == "feOffset" && of_filter && SUBREGION.iter().any(|name| n.shown_attr(name).is_some());
             let _ = write!(self.out, "<{tag}");
             let moved = (turned != IDENTITY || of_box.is_some()) && tag == "feOffset";
             if moved {
@@ -1393,9 +1393,9 @@ impl<'a> Writer<'a> {
             if let Some(values) = &colors {
                 let _ = write!(self.out, r#" values="{values}""#);
             }
-            for (key, value) in &n.attributes {
-                let plain = key.starts_with(|c: char| c.is_ascii_alphabetic()) && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') && !matches!(key.as_str(), "xmlns" | "href");
-                if !plain || RESOLVED.contains(&key.as_str()) || (moved && matches!(key.as_str(), "dx" | "dy")) || (bounded && (SUBREGION.contains(&key.as_str()) || key == "result")) || (colors.is_some() && matches!(key.as_str(), "type" | "values")) {
+            for (key, value) in n.shown_attributes() {
+                let plain = key.starts_with(|c: char| c.is_ascii_alphabetic()) && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') && !matches!(key, "xmlns" | "href");
+                if !plain || RESOLVED.contains(&key) || (moved && matches!(key, "dx" | "dy")) || (bounded && (SUBREGION.contains(&key) || key == "result")) || (colors.is_some() && matches!(key, "type" | "values")) {
                     continue;
                 }
                 if let Some(value) = primitive_value(tag, key, value, of_box, basis, &lengths) {
@@ -1403,8 +1403,8 @@ impl<'a> Writer<'a> {
                 }
             }
             // (…rounded where it has no such term of its own: `HALF_STEP`)
-            let term = if tag.starts_with("feFunc") { match n.plain_attr("type") { Some("linear") => Some("intercept"), Some("gamma") => Some("offset"), _ => None } } else { None };
-            if let Some(term) = term.filter(|term| n.plain_attr(term).is_none()) {
+            let term = if tag.starts_with("feFunc") { match n.shown_attr("type") { Some("linear") => Some("intercept"), Some("gamma") => Some("offset"), _ => None } } else { None };
+            if let Some(term) = term.filter(|term| n.shown_attr(term).is_none()) {
                 let _ = write!(self.out, r#" {term}="{HALF_STEP}""#);
             }
             if let Some(s) = &s {
@@ -1441,7 +1441,7 @@ impl<'a> Writer<'a> {
     // is transparent: nothing of what is eroded is as near its edges.
     fn morphology(&mut self, n: &NodeData, own: &dyn Fn(&[&str]) -> String, of: &Filtering, space: &str) -> bool {
         let size = of.of_box.map_or([1.0; 2], |[x0, y0, x1, y1]| [x1 - x0, y1 - y0]);
-        let radii = geometry::numbers(n.plain_attr("radius").unwrap_or("0"));
+        let radii = geometry::numbers(n.shown_attr("radius").unwrap_or("0"));
         let Some((&rx, &ry)) = radii.first().zip(radii.last()) else { return false };
         let radii = [rx * size[0], ry * size[1]].map(|r| r.max(0.0));
         // (…each way of the picture: the other's, of what is turned on its side)
@@ -1451,7 +1451,7 @@ impl<'a> Writer<'a> {
             return false;
         }
         let operators = ["erode", "dilate"];
-        let erodes = n.plain_attr("operator") != Some("dilate");
+        let erodes = n.shown_attr("operator") != Some("dilate");
         let own_operator = usize::from(!erodes);
         // (…and one of no radius one way, which it has none of, the other way round after a pixel wider: what that is of the one is
         // back as it was, but for what is a pixel wide)
@@ -1489,8 +1489,8 @@ impl<'a> Writer<'a> {
     // A convolution of a `divisor` of 0, for which it has its default, and of a `bias`, which is added to each premultiplied component
     // (Chrome and Firefox; the renderer adds as much of it as the pixel is opaque, and Filter Effects 1 §9.9 too).
     fn convolution(&mut self, n: &NodeData, own: &dyn Fn(&[&str]) -> String, space: &str) -> bool {
-        let number_of = |name: &str| n.plain_attr(name).and_then(number);
-        let bias = number_of("bias").filter(|&bias| bias != 0.0 && n.plain_attr("preserveAlpha") != Some("true"));
+        let number_of = |name: &str| n.shown_attr(name).and_then(number);
+        let bias = number_of("bias").filter(|&bias| bias != 0.0 && n.shown_attr("preserveAlpha") != Some("true"));
         if bias.is_none() && number_of("divisor") != Some(0.0) {
             return false;
         }
@@ -1513,13 +1513,13 @@ impl<'a> Writer<'a> {
     // A displacement of a negative `scale` is one of its opposite by the map's inverse: over black, a transparent pixel of it holding
     // none of a colour.
     fn turned_displacement(&mut self, n: &NodeData, before: &[(NodeId, &NodeData)], own: &dyn Fn(&[&str]) -> String, of: &Filtering, space: &str) -> bool {
-        let Some(scale) = n.plain_attr("scale").and_then(number).filter(|scale| *scale < 0.0) else { return false };
-        let selectors = ["xChannelSelector", "yChannelSelector"].map(|name| n.plain_attr(name).filter(|c| ["R", "G", "B"].contains(c)).unwrap_or("A"));
+        let Some(scale) = n.shown_attr("scale").and_then(number).filter(|scale| *scale < 0.0) else { return false };
+        let selectors = ["xChannelSelector", "yChannelSelector"].map(|name| n.shown_attr(name).filter(|c| ["R", "G", "B"].contains(c)).unwrap_or("A"));
         let name = self.id();
         // (…what neither names being the primitive before)
         let known = |key: &str| {
-            let named = n.plain_attr(key).map(str::trim)?;
-            let found = matches!(named, "SourceGraphic" | "SourceAlpha") || before.iter().any(|(_, n)| n.plain_attr("result").is_some_and(|result| result.trim() == named));
+            let named = n.shown_attr(key).map(str::trim)?;
+            let found = matches!(named, "SourceGraphic" | "SourceAlpha") || before.iter().any(|(_, n)| n.shown_attr("result").is_some_and(|result| result.trim() == named));
             found.then(|| escaped(named))
         };
         let [taken, map] = ["in", "in2"].map(|key| known(key).unwrap_or_else(|| format!("{name}-before")));
@@ -1547,7 +1547,7 @@ impl<'a> Writer<'a> {
     fn fe_image(&mut self, id: NodeId, n: &NodeData, s: Option<&Arc<ComputedValues>>, size: [f64; 2], vp: [f64; 2]) {
         use style::computed_values::image_rendering::T as Rendering;
         let arena = self.arena;
-        let Some(href) = n.svg_href() else { return };
+        let Some(href) = n.shown_href() else { return };
         if geometry::own_fragment(arena, id, href).is_some() {
             let shown = geometry::referenced(arena, id, href).filter(|&target| !crate::content_visibility::skipped_apart(arena, target, id) && !crate::rendered::skips(arena, target));
             let name = shown.and_then(|target| {
@@ -1564,7 +1564,7 @@ impl<'a> Writer<'a> {
             }
             return;
         }
-        let image = self.shown(id, size, &self.page.clone(), n.plain_attr("preserveAspectRatio").map(str::to_owned));
+        let image = self.shown(id, size, &self.page.clone(), n.shown_attr("preserveAspectRatio").map(str::to_owned));
         let rendering = if s.is_none_or(|s| matches!(s.get_inherited_box().image_rendering, Rendering::Auto)) { "" } else { r#" image-rendering="optimizeSpeed""# };
         let _ = write!(self.out, r#"{rendering} href="image:{image}""#);
     }
@@ -1595,12 +1595,12 @@ fn matrix_values(values: impl Iterator<Item = f64>) -> String {
 // …of the `<feColorMatrix>` `n`, whatever its `type` (Filter Effects 1 §9.6): None for one that changes nothing.
 fn color_matrix_values(n: &NodeData) -> Option<String> {
     use style::values::computed::effects::Filter;
-    let list = geometry::numbers(n.plain_attr("values").unwrap_or(""));
+    let list = geometry::numbers(n.shown_attr("values").unwrap_or(""));
     let function = |f: Filter| match function_step(&f, &IDENTITY, &AbsoluteColor::BLACK) {
         Some(Step::Colors { matrix, alpha }) => Some(color_matrix(matrix, [0.0, 0.0, 0.0, alpha, 0.0])),
         _ => None,
     };
-    match n.plain_attr("type") {
+    match n.shown_attr("type") {
         Some("saturate") => function(Filter::Saturate((list.first().copied().unwrap_or(1.0).max(0.0) as f32).into())),
         Some("hueRotate") => function(Filter::HueRotate(style::values::computed::Angle::from_degrees(list.first().copied().unwrap_or(0.0) as f32))),
         Some("luminanceToAlpha") => Some(color_matrix([[0.0; 4]; 3], [0.2125, 0.7154, 0.0721, 0.0, 0.0])),
@@ -1630,16 +1630,16 @@ const MOST_REACH: f64 = 1024.0;
 // How far, in its user space, the `<filter>` `n` can move or spread what it draws, infinite for one that may take it from anywhere
 // — it repeats a part of it, or is of lengths of a box — and whether what it draws goes by how large its region is.
 fn filter_reach(arena: &RealmArena, n: &NodeData) -> (f64, bool) {
-    if n.plain_attr("primitiveUnits") == Some("objectBoundingBox") {
+    if n.shown_attr("primitiveUnits") == Some("objectBoundingBox") {
         return (f64::INFINITY, true);
     }
     let (mut reach, mut by_region) = (0.0, false);
     let primitives: Vec<&NodeData> = n.children.iter().filter_map(|&c| arena.get(c)).filter(|n| is_primitive(n)).collect();
     // (…one of the whole region has nothing to repeat)
-    let part = |n: &NodeData| SUBREGION.iter().any(|name| n.plain_attr(name).is_some());
+    let part = |n: &NodeData| SUBREGION.iter().any(|name| n.shown_attr(name).is_some());
     let repeats = primitives.iter().any(|n| part(n));
     for n in primitives {
-        let most = |name: &str| n.plain_attr(name).map(geometry::numbers).unwrap_or_default().into_iter().fold(0.0, |most: f64, v| most.max(v.abs()));
+        let most = |name: &str| n.shown_attr(name).map(geometry::numbers).unwrap_or_default().into_iter().fold(0.0, |most: f64, v| most.max(v.abs()));
         reach += match &*n.local_name {
             "feImage" => {
                 by_region = true;
@@ -1652,12 +1652,12 @@ fn filter_reach(arena: &RealmArena, n: &NodeData) -> (f64, bool) {
             "feOffset" => most("dx").max(most("dy")),
             "feGaussianBlur" => crate::canvas::filter_reach(most("stdDeviation")),
             "feDropShadow" => {
-                let or = |name: &str| if n.plain_attr(name).is_some() { most(name) } else { 2.0 };
+                let or = |name: &str| if n.shown_attr(name).is_some() { most(name) } else { 2.0 };
                 or("dx").max(or("dy")) + crate::canvas::filter_reach(or("stdDeviation"))
             }
             "feMorphology" => most("radius"),
             "feDisplacementMap" => most("scale"),
-            "feConvolveMatrix" => if n.plain_attr("order").is_some() { most("order") } else { 3.0 },
+            "feConvolveMatrix" => if n.shown_attr("order").is_some() { most("order") } else { 3.0 },
             _ => 0.0,
         };
     }
@@ -1700,9 +1700,9 @@ fn in_result<'a>(arena: &'a RealmArena, primitives: Vec<(NodeId, &'a NodeData)>)
 // What a filter primitive that takes any names its inputs.
 fn inputs<'a>(arena: &'a RealmArena, n: &'a NodeData) -> Vec<Option<&'a str>> {
     match &*n.local_name {
-        "feMerge" => n.children.iter().filter_map(|&c| arena.get(c)).map(|node| node.plain_attr("in")).collect(),
-        "feBlend" | "feComposite" | "feDisplacementMap" => vec![n.plain_attr("in"), n.plain_attr("in2")],
-        _ => vec![n.plain_attr("in")],
+        "feMerge" => n.children.iter().filter_map(|&c| arena.get(c)).map(|node| node.shown_attr("in")).collect(),
+        "feBlend" | "feComposite" | "feDisplacementMap" => vec![n.shown_attr("in"), n.shown_attr("in2")],
+        _ => vec![n.shown_attr("in")],
     }
 }
 // Which of the `primitives` the one at `at` takes for an input of the name `named`: None for the source graphic.
@@ -1710,7 +1710,7 @@ fn input(primitives: &[(NodeId, &NodeData)], at: usize, named: Option<&str>) -> 
     if matches!(named.map(str::trim), Some("SourceGraphic" | "SourceAlpha")) {
         return None;
     }
-    let result = named.and_then(|name| primitives[..at].iter().rposition(|(_, n)| n.plain_attr("result").is_some_and(|result| result.trim() == name.trim())));
+    let result = named.and_then(|name| primitives[..at].iter().rposition(|(_, n)| n.shown_attr("result").is_some_and(|result| result.trim() == name.trim())));
     result.or(at.checked_sub(1))
 }
 // Whether the colour the filter primitive `id` is of is `currentcolor`, or made of it: a visited link's, for all a page is told.
@@ -1735,7 +1735,7 @@ fn tainted(arena: &RealmArena, primitives: &[(NodeId, &NodeData)]) -> Vec<bool> 
         let takes = || inputs(arena, n).into_iter().any(|named| input(primitives, at, named).is_none_or(|from| tainted[from]));
         let own = match &*n.local_name {
             "feFlood" => of_current_color(arena, id, n),
-            "feImage" => n.svg_href().is_some_and(|href| geometry::own_fragment(arena, id, href).is_some()) || arena.fe_image_taints(id),
+            "feImage" => n.shown_href().is_some_and(|href| geometry::own_fragment(arena, id, href).is_some()) || arena.fe_image_taints(id),
             "feTurbulence" => false,
             _ => of_current_color(arena, id, n) || takes(),
         };

@@ -36,7 +36,7 @@ use style::logical_geometry::WritingMode;
 use style::parser::ParserContext;
 use style::properties::animated_properties::{AnimationValue, AnimationValueMap};
 use style::properties::{
-    parse_one_declaration_into, parse_property_declaration_list, parse_style_attribute, AnimationDeclarations,
+    parse_one_declaration_into, parse_style_attribute, AnimationDeclarations,
     CSSWideKeyword, ComputedValues, CustomDeclaration, CustomDeclarationValue, FirstLineReparenting, Importance, LonghandId,
     OwnedPropertyDeclarationId, PropertyDeclaration, PropertyDeclarationBlock, PropertyDeclarationId,
     PropertyDeclarationIdSet, PropertyId, ShorthandId, SourcePropertyDeclaration, StyleBuilder,
@@ -268,9 +268,12 @@ impl StyleSlot {
     }
 
     // `node`'s class names (`node` the element this slot is of), as atoms.
-    fn classes(&self, node: &crate::dom::NodeData) -> &[Atom] {
+    fn classes<'a>(&'a self, node: &'a crate::dom::NodeData) -> &'a [Atom] {
+        if let Some(shown) = node.shown().and_then(|shown| shown.classes.as_ref()) {
+            return shown;
+        }
         // SAFETY: no traversal writes the cell while a read of it is held — it is emptied only between traversals.
-        unsafe { &*self.classes.get() }.get_or_init(|| node.get_attr("class").unwrap_or("").split_ascii_whitespace().map(Atom::from).collect())
+        unsafe { &*self.classes.get() }.get_or_init(|| node.plain_attr("class").unwrap_or("").split_ascii_whitespace().map(Atom::from).collect())
     }
     // …and its attributes' local names — not the keys they are stored under, which carry a prefix (`xlink:href`) or a
     // suffix that keeps two of one name apart: an attribute selector is filed in the rule hash and the bloom filter by
@@ -296,7 +299,7 @@ pub(crate) struct StyleEngine {
     screen: Screen,
     // The page's supported colour schemes its device is made with (`follow_color_schemes`).
     schemes: ColorSchemeFlags,
-    doc: Option<NodeId>,
+    pub(crate) doc: Option<NodeId>,
     // The properties the animations on each element set as of the last look (`reconcile_animated`) — an element whose
     // animations set none has no entry — and how many entries there were when the freed ones were last let go of.
     animated: rustc_hash::FxHashMap<NodeId, Vec<String>>,
@@ -370,6 +373,10 @@ pub(crate) struct StyleEngine {
     pub(crate) containers: crate::container_queries::Containers,
     // The pseudo-elements whose style has animated values in it, as it was last made (`pseudo_animation_declarations`).
     animated_pseudos: RefCell<rustc_hash::FxHashSet<waapi::Target>>,
+    // The `d` each element had whose style was of it, since written, as the document was last styled: what a transition goes from.
+    paths_before: rustc_hash::FxHashMap<NodeId, String>,
+    // The rule of each element that SVG's animation elements style (smil_style.rs).
+    pub(crate) smil_rules: rustc_hash::FxHashMap<NodeId, crate::smil_style::Rule>,
     // The lazy pseudo-elements a rule of the page's names, of those its style can animate (`STYLE_ANIMATED`), as of the last
     // flush; the elements the traversal came to while any could be animated, with the style each had before it; and the
     // style of each that can be (`style_lazy_pseudos`).
@@ -897,6 +904,8 @@ impl StyleEngine {
             held_back: RefCell::default(),
             containers: Default::default(),
             animated_pseudos: Default::default(),
+            paths_before: Default::default(),
+            smil_rules: Default::default(),
             lazy_ruled: Vec::new(),
             first_line_ruled: false,
             first_lines: Default::default(),
@@ -955,6 +964,9 @@ impl StyleEngine {
             self.url = crate::cssom_decl::url_data(base);
         }
     }
+    pub(crate) fn viewport_size(&self) -> euclid::Size2D<f32, style_traits::CSSPixel> {
+        self.stylist.device().viewport_size()
+    }
     // The viewport units of the document those of a viewport of `size`, whatever its media queries, answered here for good, go by.
     pub(crate) fn size_viewport_units(&mut self, [width, height]: [f64; 2]) {
         self.stylist.flush(&StylesheetGuards::same(&self.lock.read()));
@@ -1009,6 +1021,8 @@ impl StyleEngine {
         self.animation_tasks.borrow_mut().clear();
         self.containers = Default::default();
         self.animated_pseudos.borrow_mut().clear();
+        self.paths_before.clear();
+        self.smil_rules.clear();
         self.lazy_visited.borrow_mut().clear();
         self.lazy_styles.clear();
         self.walked_restyled.borrow_mut().clear();
@@ -1030,11 +1044,8 @@ impl StyleEngine {
         }
     }
 
-    // The block of `hints` for the hint level, or None when none of them is a declaration of its property. Each is
-    // parsed ALONE, as the user agent writes it (its internal keywords allowed; an SVG attribute's length may be a
-    // bare number), and kept only when it declared its own property and nothing else — so no attribute can write
-    // two declarations. Equal hints are one block, which the style-sharing cache needs (it compares blocks by
-    // identity).
+    // The block of `hints` for the hint level, or None when none of them is a declaration of its property. Equal hints are one
+    // block, which the style-sharing cache needs (it compares blocks by identity).
     fn hint_block(&self, hints: &[crate::hints::Hint], svg: bool) -> Option<Arc<Locked<PropertyDeclarationBlock>>> {
         if hints.is_empty() {
             return None;
@@ -1045,35 +1056,7 @@ impl StyleEngine {
         if let Some(block) = self.hint_blocks.borrow().get(&key) {
             return Some(block.clone());
         }
-        let mode = if svg { ParsingMode::ALLOW_UNITLESS_LENGTH } else { ParsingMode::DEFAULT };
-        let context = ParserContext::new(
-            Origin::UserAgent,
-            &self.url,
-            Some(CssRuleType::Style),
-            mode,
-            self.quirks,
-            Default::default(),
-            None,
-            None,
-            Default::default(),
-        );
-        let mut block = PropertyDeclarationBlock::new();
-        for (prop, value) in hints {
-            let Ok(id) = PropertyId::parse_enabled_for_all_content(prop) else { continue };
-            let text = format!("{prop}: {value}");
-            let mut input = ParserInput::new(&text);
-            let parsed = parse_property_declaration_list(&context, &mut Parser::new(&mut input), &[]);
-            let own = |d: &PropertyDeclaration| match (id.as_shorthand(), d.id()) {
-                (Ok(shorthand), PropertyDeclarationId::Longhand(l)) => shorthand.longhands().any(|s| s == l),
-                (Err(longhand), declared) => declared == longhand,
-                _ => false,
-            };
-            if parsed.len() != 0 && parsed.declarations().iter().all(own) {
-                for d in parsed.declarations() {
-                    block.push(d.clone(), style::properties::Importance::Normal);
-                }
-            }
-        }
+        let block = self.declared_hints(hints, svg);
         if block.len() == 0 {
             return None;
         }
@@ -1084,6 +1067,25 @@ impl StyleEngine {
         }
         blocks.insert(key, block.clone());
         Some(block)
+    }
+    // …the declarations `hints` are, each parsed as the value of its property alone, as the user agent writes it (its internal
+    // keywords allowed; an SVG attribute's length may be a bare number): no attribute writes two, or an `!important` one.
+    pub(crate) fn declared_hints(&self, hints: &[crate::hints::Hint], svg: bool) -> PropertyDeclarationBlock {
+        let mode = if svg { ParsingMode::ALLOW_UNITLESS_LENGTH } else { ParsingMode::DEFAULT };
+        let mut block = PropertyDeclarationBlock::new();
+        let mut parsed = SourcePropertyDeclaration::default();
+        for (prop, value) in hints {
+            if *prop == "d" {
+                block.push(PropertyDeclaration::D(crate::svg_geometry::own_data()), style::properties::Importance::Normal);
+                continue;
+            }
+            let Ok(id) = PropertyId::parse_enabled_for_all_content(prop) else { continue };
+            if parse_one_declaration_into(&mut parsed, id, value, Origin::UserAgent, &self.url, None, mode, self.quirks, CssRuleType::Style).is_ok() {
+                block.extend(parsed.drain(), style::properties::Importance::Normal);
+            }
+            parsed.clear();
+        }
+        block
     }
 
     // Whether the media query list `media` matches the document's device now (a `<source media>`).
@@ -1659,7 +1661,7 @@ impl StyleEngine {
         // state alone is given the attributes as they stand, which did not change)
         for (opaque, snapshot) in self.snapshots.iter_mut().filter(|(_, s)| s.attrs.is_none()) {
             if let Some(node) = arena.get(node_of(opaque.0)) {
-                snapshot.attrs = Some(node.attributes.iter().map(|(k, v)| snapshot_attr(node, k, v)).collect());
+                snapshot.attrs = Some(node.shown_attributes().map(|(k, v)| snapshot_attr(node, k, v)).collect());
             }
         }
         in_arena(arena, self, || {
@@ -1923,6 +1925,12 @@ impl StyleEngine {
                 self.snapshot_unstyled(arena, id, names);
             }
             return;
+        }
+        if names.contains(&"d") {
+            if let Some(data) = primary_style(arena, id).and_then(|style| crate::svg_geometry::styled_data(node, &style)) {
+                self.paths_before.entry(id).or_insert_with(|| data.to_owned());
+            }
+            self.web_animations.target_rewritten(id);
         }
         let Some(slot) = arena.existing_style_slot(id) else { return };
         self.lang_written |= names.iter().any(|&name| matches!(name, "lang" | "xml:lang"));
@@ -2507,6 +2515,7 @@ impl StyleEngine {
         // traversal's before-change and after-change styles hold, so an animation starting starts no transition.)
         self.compute_effects(arena);
         self.ensure_styled(arena);
+        self.style_by_smil(arena);
         // (…the styles of a document being settled are no change its animations see: container_queries.rs)
         self.containers.owes_animations.set(self.containers.settling);
         if self.containers.settling {
@@ -2521,6 +2530,7 @@ impl StyleEngine {
                 break;
             }
             self.ensure_styled(arena);
+            self.style_by_smil(arena);
             self.update_animations(arena);
             self.compute_effects(arena);
         }
@@ -2530,6 +2540,16 @@ impl StyleEngine {
         }
         // (…and what this made of its boxes that skip their contents)
         arena.settle_content();
+    }
+
+    // What SVG's animation elements style, styled so — and again what is of a style that this moved: an element's in another.
+    fn style_by_smil(&mut self, arena: &RealmArena) {
+        for _ in 0..VALUES_ROUNDS {
+            if !self.restyle_by_smil(arena) {
+                break;
+            }
+            self.ensure_styled(arena);
+        }
     }
 
     // The containers `moved` are another size, or in another scroll state, than their contents were styled with: those are
@@ -2738,7 +2758,7 @@ impl StyleEngine {
             .collect();
         if let (Some(easing), Some(target)) = (&effect.implicit_easing, &effect.target) {
             let base = style.as_ref().map(|style| self.base_style(arena, target, style));
-            self.fill_keyframes(effect, base.as_deref(), writing_mode, &style_traits::ToCss::to_css_string(easing), |offset| place(offset, true), &mut frames);
+            self.fill_keyframes(arena, effect, base.as_deref(), writing_mode, &style_traits::ToCss::to_css_string(easing), |offset| place(offset, true), &mut frames);
         }
         frames
     }
@@ -2749,6 +2769,7 @@ impl StyleEngine {
     #[allow(clippy::too_many_arguments)]
     fn fill_keyframes(
         &self,
+        arena: &RealmArena,
         effect: &waapi::Effect,
         base: Option<&ComputedValues>,
         writing_mode: WritingMode,
@@ -2775,7 +2796,8 @@ impl StyleEngine {
             if missing.is_empty() {
                 continue;
             }
-            let value = |id: &&OwnedPropertyDeclarationId| Some(declaration_text(&AnimationValue::from_computed_values(id.as_borrowed(), base?)?.uncompute()));
+            let node = effect.target.as_ref().map(|target| target.node);
+            let value = |id: &&OwnedPropertyDeclarationId| Some(declaration_text(&animation_value(arena, node?, id.as_borrowed(), base?)?.uncompute()));
             let missing: Vec<(String, String)> = missing.iter().filter_map(|id| Some((id.as_borrowed().name().to_string(), value(id)?))).collect();
             let here = Some(waapi::Offset::At(end));
             let takes = |f: &&mut KeyframeText| f.offset == here && f.easing == easing && f.composite.as_deref().is_none_or(|c| c == "replace");
@@ -3004,7 +3026,7 @@ impl StyleEngine {
 
     // The style `id` has without its animations and transitions — its base style (web-animations §5.4.1), which a
     // neutral keyframe and a composite other than `replace` stand on.
-    fn base_style(&self, arena: &RealmArena, target: &waapi::Target, style: &Arc<ComputedValues>) -> Arc<ComputedValues> {
+    pub(crate) fn base_style(&self, arena: &RealmArena, target: &waapi::Target, style: &Arc<ComputedValues>) -> Arc<ComputedValues> {
         let rules = style.rules();
         let base_rules = self.stylist.rule_tree().remove_animation_rules(rules);
         if base_rules == *rules { style.clone() } else { self.style_of_rules(arena, target, style, base_rules) }
@@ -3209,27 +3231,8 @@ impl StyleEngine {
         let target = effect.target.as_ref()?;
         let base = self.base_style(arena, target, &style);
         let parent = self.target_parent_style(arena, target);
-        // (…the style of the container a `cqw` is of read out of the arena)
-        let (computed, refers) = in_arena(arena, self, || {
+        let (computed, refers) = self.with_value_context(arena, target, &base, &style, |context| {
             let guard = self.lock.read();
-            let device = self.stylist.device();
-            let mut builder = StyleBuilder::for_derived_style(device, Some(&self.stylist), &base, parent.as_deref());
-            builder.substitution_functions.custom_properties = style.custom_properties().clone();
-            if style.get_font() != base.get_font() {
-                *builder.mutate_font() = style.get_font().clone();
-            }
-            // (…a `rem` of the root's own is of its own font, as a `font-size` in one is of the initial one)
-            builder.is_root_element = target.pseudo.is_none() && selectors::Element::is_root(&StyleNode::new(arena, target.node));
-            let mut conditions = RuleCacheConditions::default();
-            let mut counting = TreeCountingCaches::default();
-            let mut context = Context::new_for_animation(
-                builder,
-                self.quirks,
-                &mut conditions,
-                ContainerSizeQuery::for_element(StyleNode::new(arena, target.node), parent.as_deref(), target.pseudo.is_some()),
-                &DummyElementContext,
-                &mut counting,
-            );
             let mut computed = waapi::ComputedKeyframes::default();
             let mut refers = KeyframeReferences::default();
             let animated = std::cell::OnceCell::new();
@@ -3245,7 +3248,7 @@ impl StyleEngine {
                 let mut values: Vec<AnimationValue> = Vec::new();
                 for declaration in block.normal_declaration_iter() {
                     let mut attributes = AttributeTracker::new(&element);
-                    let substituted = self.substituted(declaration, &context, &mut attributes, |name, value| {
+                    let substituted = self.substituted(declaration, context, &mut attributes, |name, value| {
                         let animated = animated.get_or_init(|| self.animated_variables(arena, target, &guard));
                         let back = self.refers_back(name, value, animated, &style, &base, &guard);
                         // (…until another effect of the target's goes, which moves no value of it)
@@ -3253,8 +3256,8 @@ impl StyleEngine {
                         back
                     });
                     let declaration = substituted.as_ref().unwrap_or(declaration);
-                    let initial = device.default_computed_values();
-                    let value = AnimationValue::from_declaration(declaration, &mut context, &base, initial, &mut attributes);
+                    let initial = self.stylist.device().default_computed_values();
+                    let value = AnimationValue::from_declaration(declaration, context, &base, initial, &mut attributes);
                     let Some(value) = value else { continue };
                     values.retain(|v| v.id() != value.id());
                     values.push(value);
@@ -3275,7 +3278,7 @@ impl StyleEngine {
                 }
             }
             for (id, _, base_value) in &mut computed.properties {
-                *base_value = AnimationValue::from_computed_values(id.as_borrowed(), &base);
+                *base_value = animation_value(arena, target.node, id.as_borrowed(), &base);
             }
             (computed, refers)
         });
@@ -3283,9 +3286,50 @@ impl StyleEngine {
         Some((computed, waapi::KeyframeInputs { style, parent: parent.clone(), contextual: beyond, font_relative: font || !variables.is_empty(), variables }))
     }
 
+    // `ask` of what a value of `target`'s is computed in: its `base` style and its parent's, with the font and the custom properties
+    // of the `style` it has.
+    pub(crate) fn with_value_context<R>(
+        &self,
+        arena: &RealmArena,
+        target: &waapi::Target,
+        base: &ComputedValues,
+        style: &ComputedValues,
+        ask: impl FnOnce(&mut Context<'_>) -> R,
+    ) -> R {
+        let parent = self.target_parent_style(arena, target);
+        // (…the style of the container a `cqw` is of read out of the arena)
+        in_arena(arena, self, || {
+            let mut builder = StyleBuilder::for_derived_style(self.stylist.device(), Some(&self.stylist), base, parent.as_deref());
+            builder.substitution_functions.custom_properties = style.custom_properties().clone();
+            if style.get_font() != base.get_font() {
+                *builder.mutate_font() = style.get_font().clone();
+            }
+            // (…a `rem` of the root's own is of its own font, as a `font-size` in one is of the initial one)
+            builder.is_root_element = target.pseudo.is_none() && selectors::Element::is_root(&StyleNode::new(arena, target.node));
+            let mut conditions = RuleCacheConditions::default();
+            let mut counting = TreeCountingCaches::default();
+            let mut context = Context::new_for_animation(
+                builder,
+                self.quirks,
+                &mut conditions,
+                ContainerSizeQuery::for_element(StyleNode::new(arena, target.node), parent.as_deref(), target.pseudo.is_some()),
+                &DummyElementContext,
+                &mut counting,
+            );
+            ask(&mut context)
+        })
+    }
+    // The values `block` declares for `id`, over `base`.
+    pub(crate) fn animation_values(&self, arena: &RealmArena, id: NodeId, block: &PropertyDeclarationBlock, base: &ComputedValues, context: &mut Context<'_>) -> Vec<AnimationValue> {
+        let element = StyleNode::new(arena, id);
+        let initial = self.stylist.device().default_computed_values();
+        let value = |d| AnimationValue::from_declaration(d, context, base, initial, &mut AttributeTracker::new(&element));
+        block.normal_declaration_iter().filter_map(value).collect()
+    }
+
     // The style an effect's target has: what the traversal gave it — or, for a lazy pseudo-element nothing had animated yet,
     // the one it has now.
-    fn effect_target_style(&self, arena: &RealmArena, target: &waapi::Target) -> Option<Arc<ComputedValues>> {
+    pub(crate) fn effect_target_style(&self, arena: &RealmArena, target: &waapi::Target) -> Option<Arc<ComputedValues>> {
         target_style(arena, &self.lazy_styles, target).or_else(|| {
             let originating = primary_style(arena, target.node)?;
             let pseudo = target.pseudo.as_ref().filter(|pseudo| generates_lazily(arena, target.node, pseudo, &originating))?;
@@ -3295,7 +3339,7 @@ impl StyleEngine {
 
     // The style an effect's target inherits from: its parent's in the flat tree — a pseudo-element's, its originating
     // element's, or that of the one it is in in a view transition's tree.
-    fn target_parent_style(&self, arena: &RealmArena, target: &waapi::Target) -> Option<Arc<ComputedValues>> {
+    pub(crate) fn target_parent_style(&self, arena: &RealmArena, target: &waapi::Target) -> Option<Arc<ComputedValues>> {
         match &target.pseudo {
             Some(pseudo) => {
                 let around = crate::view_transitions::pseudo_around(pseudo);
@@ -3367,7 +3411,7 @@ impl StyleEngine {
     // font of its own, or in a shadow tree, is told here, and takes its values in another — and what a container condition in
     // those units holds, which no animation-only traversal matches, is left to `ensure_styled`, as the descendants of an
     // element the values displayed are, which it styles none of.
-    fn traverse_animated(&mut self, arena: &RealmArena, doc: NodeId, restyle: &[NodeId]) {
+    pub(crate) fn traverse_animated(&mut self, arena: &RealmArena, doc: NodeId, restyle: &[NodeId]) {
         let _layout = LayoutThreadState::enter();
         let moved_before = self.root_font_moved.take();
         in_arena(arena, self, || {
@@ -3375,7 +3419,7 @@ impl StyleEngine {
             let backed = |node: NodeId| arena.get(node).into_iter().flat_map(|n| n.element_backed_boxes()).chain(arena.transition_nodes(node));
             let targets = restyle.iter().flat_map(|&node| std::iter::once(node).chain(backed(node)));
             for node in targets.filter(|&node| arena.existing_style_slot(node).is_some()) {
-                let animated = RestyleHint::RESTYLE_CSS_ANIMATIONS | RestyleHint::RESTYLE_CSS_TRANSITIONS;
+                let animated = RestyleHint::RESTYLE_SMIL | RestyleHint::RESTYLE_CSS_ANIMATIONS | RestyleHint::RESTYLE_CSS_TRANSITIONS;
                 hint_animated_values(StyleNode::new(arena, node), animated);
             }
         });
@@ -3425,6 +3469,7 @@ impl StyleEngine {
     fn update_animations(&mut self, arena: &RealmArena) {
         self.redisplayed.borrow_mut().clear();
         let tasks = std::mem::take(&mut *self.animation_tasks.borrow_mut());
+        let paths = std::mem::take(&mut self.paths_before);
         for task in crate::container_queries::joined(tasks) {
             let target = task.target();
             if task.tasks.contains(UpdateAnimationsTasks::CSS_ANIMATIONS) {
@@ -3435,7 +3480,8 @@ impl StyleEngine {
                 let running = self.web_animations.transitioning_properties(&target);
                 let (listed, changes) = match (&task.before_change_style, &task.after_change_style) {
                     (Some(before), Some(after)) if is_rendered(arena, &self.lazy_styles, &target) => {
-                        transition_changes(before, after, &running)
+                        let path = paths.get(&target.node).map(|data| crate::svg_geometry::written_path(data));
+                        transition_changes(arena, target.node, before, after, path, &running)
                     },
                     _ => Default::default(),
                 };
@@ -4465,6 +4511,9 @@ impl StyleEngine {
     pub(crate) fn longhand_value(&self, arena: &RealmArena, id: NodeId, style: &ComputedValues, longhand: PropertyDeclarationId) -> String {
         let value = style.computed_value_to_string(longhand);
         match longhand {
+            PropertyDeclarationId::Longhand(LonghandId::D) => {
+                arena.get(id).map_or(value, |n| style_traits::ToCss::to_css_string(&crate::svg_geometry::computed_path(n, style)))
+            }
             // CSSOM's resolved value of an automatic minimum size: the keyword on a flex or grid item, whose layout
             // gives it meaning, and zero on anything else.
             PropertyDeclarationId::Longhand(
@@ -4668,13 +4717,25 @@ impl AnimationTask {
     }
 }
 
+// The value of `property` in the style `style` of the element `node`, as an animation goes from it.
+pub(crate) fn animation_value(arena: &RealmArena, node: NodeId, property: PropertyDeclarationId, style: &ComputedValues) -> Option<AnimationValue> {
+    match property {
+        PropertyDeclarationId::Longhand(LonghandId::D) => Some(AnimationValue::D(crate::svg_geometry::computed_path(arena.get(node)?, style))),
+        _ => AnimationValue::from_computed_values(property, style),
+    }
+}
+
 // The properties the after-change style's `transition-property` lists (physical, the last item naming each deciding
 // its duration, delay, timing function and behavior), and what the style change did to each (css-transitions-1 §3):
 // its values before and after — asked only where the change can have moved it or the element transitions it already
-// (`transitioning`), for `transition: all` names every property there is.
+// (`transitioning`), for `transition: all` names every property there is. (`path`: what the `d` of `node` was in the one
+// before, where its attribute said it and was written since.)
 fn transition_changes(
+    arena: &RealmArena,
+    node: NodeId,
     before: &ComputedValues,
     after: &ComputedValues,
+    path: Option<style::values::specified::svg::DProperty>,
     transitioning: &[OwnedPropertyDeclarationId],
 ) -> (PropertyDeclarationIdSet, Vec<TransitionChange>) {
     let ui = after.get_ui();
@@ -4687,13 +4748,12 @@ fn transition_changes(
         if !listed.insert(property) {
             continue;
         }
-        if AnimationValue::same_in(property, before, after) && !transitioning.iter().any(|p| p.as_borrowed() == property)
-        {
+        let path = path.as_ref().filter(|_| property == PropertyDeclarationId::Longhand(LonghandId::D));
+        if path.is_none() && AnimationValue::same_in(property, before, after) && !transitioning.iter().any(|p| p.as_borrowed() == property) {
             continue;
         }
-        let (Some(from), Some(to)) =
-            (AnimationValue::from_computed_values(property, before), AnimationValue::from_computed_values(property, after))
-        else {
+        let from = path.map_or_else(|| animation_value(arena, node, property, before), |path| Some(AnimationValue::D(path.clone())));
+        let (Some(from), Some(to)) = (from, animation_value(arena, node, property, after)) else {
             continue;
         };
         let i = item.index;
@@ -4794,7 +4854,7 @@ impl KeyframeReferences {
     }
 }
 
-fn same_style(a: &Option<Arc<ComputedValues>>, b: &Option<Arc<ComputedValues>>) -> bool {
+pub(crate) fn same_style(a: &Option<Arc<ComputedValues>>, b: &Option<Arc<ComputedValues>>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => Arc::ptr_eq(a, b),
         _ => a.is_none() && b.is_none(),
@@ -5241,7 +5301,7 @@ fn mark_ancestors_dirty(el: StyleNode) {
 fn snapshot_attributes(snapshots: &mut SnapshotMap, el: StyleNode, node: &crate::dom::NodeData, names: &[&str]) {
     let snapshot = snapshots.entry(TNode::opaque(&el)).or_default();
     if snapshot.attrs.is_none() {
-        snapshot.attrs = Some(node.attributes.iter().map(|(k, v)| snapshot_attr(node, k, v)).collect());
+        snapshot.attrs = Some(node.shown_attributes().map(|(k, v)| snapshot_attr(node, k, v)).collect());
     }
     for &name in names {
         let local = LocalName::from(name.rsplit(':').next().unwrap_or(name));
@@ -5804,7 +5864,14 @@ impl<'a> StyleNode<'a> {
     }
     #[inline]
     fn slot(&self) -> &'a StyleSlot {
-        self.arena().style_slot(self.id).expect("a styled element has a style slot")
+        let node = self.node();
+        debug_assert!(node.kind == crate::dom::NodeKind::Element, "a styled node is an element");
+        node.style_slot()
+    }
+    #[inline]
+    fn classes(&self) -> &'a [Atom] {
+        let node = self.node();
+        node.style_slot().classes(node)
     }
     #[inline]
     fn data_cell(&self) -> &'a UnsafeCell<Option<ElementDataWrapper>> {
@@ -6161,12 +6228,7 @@ impl<'a> selectors::Element for StyleNode<'a> {
         }
     }
     fn is_link(&self) -> bool {
-        let node = self.node();
-        match &*node.local_name {
-            "a" | "area" if self.is_html() => node.plain_attr("href").is_some(),
-            "a" if node.ns == ns!(svg) => node.svg_href().is_some(),
-            _ => false,
-        }
+        self.node().is_hyperlink()
     }
     fn is_html_slot_element(&self) -> bool {
         self.is_html() && self.node().local_name == local_name!("slot")
@@ -6178,7 +6240,7 @@ impl<'a> selectors::Element for StyleNode<'a> {
         self.slot().id.as_ref().is_some_and(|own| case.eq(own.as_bytes(), id.as_bytes()))
     }
     fn has_class(&self, name: &AtomIdent, case: CaseSensitivity) -> bool {
-        let mut classes = self.slot().classes(self.node()).iter();
+        let mut classes = self.classes().iter();
         match case {
             CaseSensitivity::CaseSensitive => classes.map(AtomIdent::cast).any(|c| c == name),
             CaseSensitivity::AsciiCaseInsensitive => classes.any(|c| c.eq_ignore_ascii_case(&name.0)),
@@ -6336,7 +6398,7 @@ impl<'a> TElement for StyleNode<'a> {
     where
         F: FnMut(&AtomIdent),
     {
-        for c in self.slot().classes(self.node()) {
+        for c in self.classes() {
             callback(AtomIdent::cast(c));
         }
     }
@@ -6411,13 +6473,16 @@ impl<'a> TElement for StyleNode<'a> {
     unsafe fn clear_data(&self) {
         unsafe { *self.data_cell().get() = None };
     }
+    #[inline]
     fn has_data(&self) -> bool {
-        self.arena().style_slot(self.id).is_some_and(|s| unsafe { &*s.data.get() }.is_some())
+        self.arena().style_slot(self.id).is_some_and(|slot| unsafe { &*slot.data.get() }.is_some())
     }
+    #[inline]
     fn borrow_data(&self) -> Option<ElementDataRef<'_>> {
         let slot = self.arena().style_slot(self.id)?;
         unsafe { &*slot.data.get() }.as_ref().map(|d| d.borrow())
     }
+    #[inline]
     fn mutate_data(&self) -> Option<ElementDataMut<'_>> {
         let slot = self.arena().style_slot(self.id)?;
         unsafe { &*slot.data.get() }.as_ref().map(|d| d.borrow_mut())
@@ -6458,6 +6523,9 @@ impl<'a> TElement for StyleNode<'a> {
     }
     fn has_css_transitions(&self, _context: &SharedStyleContext, pseudo: Option<PseudoElement>) -> bool {
         self.engine().web_animations.has_css_transitions(&self.animated_as(pseudo))
+    }
+    fn smil_override(&self) -> Option<ArcBorrow<'_, Locked<PropertyDeclarationBlock>>> {
+        self.engine().smil_rules.get(&self.id).map(|rule| rule.blocks.here().borrow_arc())
     }
     // Its animations' values, composited in composite order (web-animations §5.4.2): its CSS transitions in the
     // transitions origin, every other in the animations origin.
