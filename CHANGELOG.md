@@ -50,6 +50,8 @@
   land on it, as in Chrome and Firefox — and so does one out of its own block, in a fieldset, a table or a `display: contents` element,
   or in an anonymous flex or grid item, and a shape out of its `<svg>`. `elementsFromPoint()` lists boxes: an element by its own box
   and not by its text, again where another's box is between two of its own, and no row of a table.
+- The text of a page is drawn in the order of its elements, so that what is left of an inline box after a block in it is over that block's
+  text, as a click has it.
 
 ### Layout
 
@@ -120,6 +122,7 @@
   block is below them.
 - A link around a block, in vertical writing, has the rectangles the browsers give it.
 - An `IntersectionObserver` in a frame of another site sees only what the page shows of the frame: nothing of one turned on its edge.
+- A float taller than its column, before a box that breaks the column, goes on in the next column beside what follows the break.
 
 ### Styles
 
@@ -204,8 +207,12 @@
 - `createImageBitmap()` resizes smoothly, as `resizeQuality` says: it took the nearest pixel, `pixelated` or not. It takes
   `imageOrientation: 'none'`, the old name of `from-image`.
 - A canvas or SVG line with `round` joins is rounded on the outer side of each turn alone, no longer over its inner side and past its ends.
-- A curve stroked with a line wider than it is round no longer has a hole or a spill at its center, and a path scaled past any number
-  (`Number.MAX_VALUE`) still has points in it.
+- A curve stroked with a line wider than it is round has no spill at its center, and a hole there only where it turns by more than half
+  a circle, as in Chrome and Firefox. A path scaled past any number (`Number.MAX_VALUE`) still has points in it.
+- A curve drawn with a wide line is round, and as wide as its line: it was drawn as its few straight pieces.
+- A dash of no length (`setLineDash([0, 8])`) is a dot where the line's caps are round or square. It was not drawn.
+- `measureText()` gives `0`, not `-0`, for text with nothing below the baseline.
+- A canvas drawn on through a `<filter>` with a `currentcolor` in it is tainted, as in Chrome and Firefox.
 
 ### Input
 
@@ -286,6 +293,10 @@
 - `set('1,234')` on a number field gives `1234`, as typing it does; it gave an empty field.
 - `a<div style="user-select: none"></div>b` selected is `ab`, with no line feed.
 - An element that leaves the page loses its pointer capture, though it is put back at once.
+- A click on the summary a browser makes for a `<details>` without one opens it, and a floated or inline-block `<details>` is as wide
+  as that summary.
+- The wheel over a `::before` or `::after` that scrolls scrolls it, and its element hears the `scroll`.
+- The line feed that ends a text in an editing host stays as the text before it is typed over.
 
 ### Navigation
 
@@ -337,6 +348,13 @@
   frames. An object made with a window as its prototype keeps what is written to it, which went to the window.
 - `document.open(url, name, features)` opens a window, as `window.open` does.
 - An error in an inline `<script type="module">` names its line of the page, not of the script.
+- Of two refreshes (`<meta http-equiv=refresh>`, `Refresh`) due together the later one is followed, and a navigation, a form or `stop()`
+  ends one that is waiting.
+- A page keeps its place by the text in view as what is above it changes (`overflow-anchor`), where it went by elements alone.
+- A frame that a Trusted Types policy removes runs no `javascript:` URL.
+- A custom element's `connectedCallback` has its microtasks run before the page goes on to what follows the element, and a mutation
+  observer and a promise run before the `<script>` they were queued ahead of.
+- A `<video>` or an `<audio>` picks what to load once the microtasks of the script that set it have run, as in Chrome and Firefox.
 
 ### Content Security Policy
 

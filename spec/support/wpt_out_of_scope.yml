@@ -168660,6 +168660,16 @@ dom/events/scrolling/scrollend-event-fired-after-sequence-of-scrolls.tentative.h
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+dom/events/scrolling/scrollend-event-fired-once-for-interrupted-smooth-scroll.html:
+- name: 'Document: scrollend fires once, at the final position, when a smooth scroll
+    is interrupted by another smooth scroll'
+  reason: 'Optional (assert_implements_optional): the test needs a
+    scroll that takes time, for a second one to interrupt. We model no scroll ANIMATION
+    (every scroll lands instantly), which css-overflow-3 leaves to the UA of `scroll-behavior`:
+    "User agents may ignore this property."'
+- name: 'Element: scrollend fires once, at the final position, when a smooth scroll
+    is interrupted by another smooth scroll'
+  reason: 'Optional, and the same: a smooth scroll lands at once here, with nothing to interrupt.'
 dom/events/scrolling/scrollend-event-not-fired-after-removing-scroller.tentative.html:
 - name: No scrollend is received after removing parent div
   reason: 'The scroller is removed MID-ANIMATION: the test scrolls with smooth behavior
