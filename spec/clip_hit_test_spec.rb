@@ -23,6 +23,13 @@ RSpec.describe 'clip and clip-path in hit-testing' do
 
   def map_of(body) = hit_map(page_session(body))
 
+  # CSS Masking 1 §6.1: what a `<clipPath>` leaves is "the union" of what is in it — a text's cells, one placed apart from
+  # another too.
+  it 'takes no point between the characters of a clip-path text' do
+    text = %(<svg width="110" height="70" font-family="Ahem" font-size="20" style="display:block"><clipPath id="c"><text x="0 50" y="26">MM</text></clipPath><rect id="m" width="110" height="70" clip-path="url(#c)"/></svg>)
+    expect(map_of(text)).to eq('........... ##...##.... ##...##.... ........... ........... ........... ...........')
+  end
+
   # A border box of 100x60.
   let(:box) { 'width:80px;height:40px;margin:5px;border:4px solid;padding:6px;' }
   let(:at)  { 'position:absolute;left:0;top:0;' }

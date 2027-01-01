@@ -72,8 +72,15 @@ impl Fragment {
         if self.rotate == 0.0 {
             return Some([self.x, self.y - self.asc, self.x + self.advance, self.y + self.desc]);
         }
+        union_points(self.cells().map(|(x, y)| [x, y]).into_iter())
+    }
+    // The corners of its cells, one after another round them.
+    pub(crate) fn cells(&self) -> [(f64, f64); 4] {
         let m = self.map();
-        union_points([[0.0, -self.asc], [self.advance, -self.asc], [0.0, self.desc], [self.advance, self.desc]].map(|[x, y]| apply(&m, x, y)).into_iter())
+        [[0.0, -self.asc], [self.advance, -self.asc], [self.advance, self.desc], [0.0, self.desc]].map(|[x, y]| {
+            let [x, y] = apply(&m, x, y);
+            (x, y)
+        })
     }
 }
 
