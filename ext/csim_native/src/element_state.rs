@@ -1033,10 +1033,11 @@ impl RealmArena {
         }
         self.get(cur)?.host
     }
-    // `:open`: a `<details>` or `<dialog>` with the `open` attribute, or a customizable select whose picker is showing.
+    // `:open`: a `<details>` or `<dialog>` with the `open` attribute, or a customizable select whose picker is showing — as
+    // long as it is a drop-down box (HTML: "select elements that are a drop-down box and whose drop-down boxes are open").
     pub(crate) fn is_open(&self, id: NodeId) -> bool {
         self.get(id)
-            .is_some_and(|n| ((n.is_html_named("details") || n.is_html_named("dialog")) && n.plain_attr("open").is_some()) || self.open_picker_of(id).is_some())
+            .is_some_and(|n| ((n.is_html_named("details") || n.is_html_named("dialog")) && n.plain_attr("open").is_some()) || (self.is_drop_down(id) && self.open_picker_of(id).is_some()))
     }
 
     // HTML "actually disabled": a form control — a form-associated custom element included — with its own

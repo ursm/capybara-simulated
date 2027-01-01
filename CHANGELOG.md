@@ -202,6 +202,14 @@
   objects of their interfaces.
 - An animation's `getComputedTiming()` has a `startTime`.
 - An `SVGLength` of a property that takes no negative value reads a negative one as its initial value.
+- `min-width: auto` and `min-height: auto` are `auto` to `getComputedStyle` for a flex or grid item and a box with an `aspect-ratio`,
+  and a text field's `line-height` is no less than its normal one.
+- **`overflow: clip` stays beside an axis that scrolls** (`overflow: auto clip`), where it became `hidden` and scrolled.
+- Rules of `::target-text`, `::search-text`, `::spelling-error`, `::grammar-error`, `::cue`, `:past` and `:future` are parsed, and no
+  longer drop the other selectors of their list; `text-justify` applies to a `::first-line` and a `::first-letter`; `steps(calc(…))`
+  computes its count; and `outline` is written as its width, style and colour.
+- A container unit (`cqw`) in an SVG length is of its container.
+- A legend with a ruby `display` has the width of its box.
 
 ### Canvas
 
@@ -382,6 +390,9 @@
 - A custom element or a frame the parser puts into an element a script has taken out of the page is not connected, and loads nothing.
 - XPath's `id()` searches the document of a node that is in none, and the results of an attribute of no element take other nodes.
 - `Range` and `StaticRange` inherit `NodeRange`, which has their containers.
+- `getIntersectionList()`, `getEnclosureList()`, `checkIntersection()` and `checkEnclosure()` of an `<svg>`.
+- A `<script>` whose `type` is `module`, `importmap` or `speculationrules` with white space round it does not run.
+- `:open` matches a select no more once it is a list box.
 
 ### Content Security Policy
 
@@ -503,6 +514,8 @@
 - An `import` with an attribute other than `type` is a `SyntaxError`.
 - The upload listeners of an XMLHttpRequest with no body, or of a synchronous one, make no CORS preflight.
 - The promise of a service worker's `skipWaiting()` is resolved once its `activate` event has been dispatched.
+- `new Request(request, {body})` leaves the body of `request` unread.
+- `referrerPolicy` of an SVG `<image>` and `<script>`.
 
 ### Images
 
