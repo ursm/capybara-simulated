@@ -584,8 +584,8 @@ pub(crate) fn text_between(arena: &RealmArena, start: (NodeId, u32), end: (NodeI
         };
         use std::cmp::Ordering::*;
         while let Some(n) = cur {
-            // (…until the end node, whose part follows, or a node that starts at or past the end point)
-            if n == e.node || compare(arena, Boundary { node: n, offset: 0 }, e) != Some(Less) {
+            // (…until a Text end node, whose part follows, or a node that starts at or past the end point)
+            if (n == e.node && text(n).is_some()) || compare(arena, Boundary { node: n, offset: 0 }, e) != Some(Less) {
                 break;
             }
             if let Some(d) = text(n) {

@@ -25,6 +25,19 @@ RSpec.describe 'range contents' do
     expect(got).to eq(['<p id="a"><b>ef</b>ghi</p><p id="c">jkl<i>mn</i></p>', '<p id="a">abc<b>d</b></p><p id="c"><i>o</i></p>pqr', 1])
   end
 
+  # Chrome and Firefox alike.
+  it 'writes the text before its end in the element that has the end, the start outside it' do
+    got = session.evaluate_script(<<~JS)
+      [1, 2, 0].map((offset) => {
+        const g = document.createRange();
+        g.setStart(document.querySelector('b').firstChild, 0);
+        g.setEnd(document.getElementById('c'), offset);
+        return [g.toString(), g.cloneContents().textContent];
+      })
+    JS
+    expect(got).to eq(['defghijkl', 'defghijklmno', 'defghi'].map {|text| [text, text] })
+  end
+
   it 'surrounds only what no element is partially contained in' do
     got = session.evaluate_script(<<~JS)
       (() => {

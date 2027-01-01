@@ -426,6 +426,8 @@
 - `textLength` of an SVG text is 0 once the attribute is taken away or is no length, as in Chrome and Firefox, and a negative length
   given an `SVGLength` by `valueAsString` is its initial value.
 - `Range.insertNode()` ends a collapsed range by where the node went once the scripts in it have run, and is an `IndexSizeError` where they
+- `Range.toString()` has the text before the range's end in an element that has the end and not the start: `xb` of
+  `x<p>b|</p>`, which gave `x`.
   took that much out of the parent, as in Chrome and Firefox.
 
 ### Content Security Policy
