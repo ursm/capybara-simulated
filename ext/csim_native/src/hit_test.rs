@@ -53,18 +53,21 @@ pub(crate) const STACKING_ANIMATED: [&str; 8] = ["transform", "translate", "rota
 pub(crate) enum Layer {
     Box(NodeId),
     Content(NodeId),
-    // …a text, where a hit asks for what is topmost: by its node (`Painting::texts_at`).
+    // …a text, by its node: where a hit asks for what is topmost (`Painting::texts_at`), and one drawn after the boxes before it in
+    // the box it is in (paint.rs `display_list`).
     Text(NodeId),
     Outline(NodeId),
     Collapsed(NodeId),
     BlockRun(NodeId),
+    // …what of that inline box is on the lines after the last of them, over what is in them (`line_after_blocks`).
+    Rest(NodeId),
     Backdrop(NodeId),
 }
 impl Layer {
     // The element it is of, whose box it is, owns it or originates it.
     pub(crate) fn node(self) -> NodeId {
         match self {
-            Layer::Box(id) | Layer::Content(id) | Layer::Text(id) | Layer::Outline(id) | Layer::Collapsed(id) | Layer::BlockRun(id) | Layer::Backdrop(id) => id,
+            Layer::Box(id) | Layer::Content(id) | Layer::Text(id) | Layer::Outline(id) | Layer::Collapsed(id) | Layer::BlockRun(id) | Layer::Rest(id) | Layer::Backdrop(id) => id,
         }
     }
 }
@@ -213,6 +216,10 @@ pub(crate) struct Painting<'a> {
     unseen: RefCell<FxHashMap<(NodeId, bool, bool), bool>>,
     // The runs of the layout's text, where a hit asks where that is drawn (text_geometry.rs `with_text`).
     prior: Option<&'a crate::walk::Prior>,
+    // …and the places in the tree of the texts asked for, each with those beside it (`text_place`).
+    text_places: RefCell<FxHashMap<NodeId, f64>>,
+    // …and how many of those in a box were asked for alone.
+    text_asks: RefCell<FxHashMap<NodeId, u32>>,
 }
 
 // The effects that composite a subtree as ONE image before it meets the page: an opacity below 1, a blend mode, an
@@ -257,6 +264,8 @@ impl<'a> Painting<'a> {
             painted: FxHashMap::default(),
             unseen: RefCell::default(),
             prior: None,
+            text_places: RefCell::default(),
+            text_asks: RefCell::default(),
         }
     }
 
@@ -618,12 +627,22 @@ impl<'a> Painting<'a> {
             Layer::Outline(id) => (id, Some(PAINT_OUTLINE)),
             Layer::Collapsed(id) => (id, Some(PAINT_COLLAPSED)),
             Layer::BlockRun(id) => (id, Some(PAINT_BLOCK)),
+            Layer::Rest(id) => (id, Some(PAINT_INLINE)),
             Layer::Backdrop(id) => return self.arena.top_layer_place(id).map_or(NO_LEVEL, |i| self.level(NO_LEVEL, [PAINT_TOP_LAYER, (2 * i) as f64])),
         };
         let Some(s) = self.style(id) else { return NO_LEVEL };
         let mut key = self.chain(id).key;
         if phase.is_none() || self.establishes(id, &s) || self.paints_as_unit(id, &s) {
             key = self.within(key, id, &s);
+        }
+        if let Layer::Rest(_) = layer {
+            key = self.level(key, [PAINT_INLINE, self.end_of_blocks(id)]);
+            // (…under that of one in it, which ends with the same block)
+            return self.level(key, [PAINT_INLINE, self.order_of(id)]);
+        }
+        // (…those of a stacking context, as its own background, under what a negative `z-index` in it is: Chrome and Firefox)
+        if matches!(layer, Layer::BlockRun(_)) && self.establishes(id, &s) {
+            return key;
         }
         if let Some(phase) = phase {
             // (…a level more than a box in that phase has: over it)
@@ -633,24 +652,75 @@ impl<'a> Painting<'a> {
         key
     }
 
-    // The place in the tree of a text, which has no box: after the boxes before it in the one it is in.
+    // The place in the tree of what comes after the box at `last` in the one at `depth`: past that and, where several boxes end
+    // there, past what comes so in those further in.
+    fn past(&self, last: usize, depth: f64) -> f64 {
+        last as f64 + 0.5 + 0.4 / (depth + 1.0)
+    }
+    fn depth(&self, id: NodeId) -> f64 {
+        std::iter::successors(flat_parent(self.arena, id), |&at| flat_parent(self.arena, at)).count() as f64
+    }
+    // The place in the tree of a text, which has no box: after the boxes before it in the one it is in — found alone for the few
+    // a hit asks for, and with those of all that is beside it for the many a painting does.
     fn text_place(&self, text: NodeId) -> f64 {
         use crate::dom::{BEFORE, CHECKMARK, FIRST_LETTER, MARKER};
-        let last_in = |id: NodeId| {
-            let boxed = self.tree.place(id).or_else(|| self.tree.place(*crate::geometry::box_children(self.arena, id).last()?))?;
-            Some(self.tree.ends[boxed] - 1)
-        };
-        let mut at = text;
-        while let Some((up, node)) = flat_parent(self.arena, at).and_then(|up| Some((up, self.arena.get(up)?))) {
-            let siblings = crate::geometry::flat_children(self.arena, node);
-            let place = siblings.iter().position(|&c| c == at).unwrap_or(0);
-            let before = siblings[..place].iter().rev().copied().chain([FIRST_LETTER, BEFORE, MARKER, CHECKMARK].into_iter().filter_map(|which| node.pseudo_box(which)));
-            if let Some(last) = { before }.find_map(last_in).or_else(|| self.tree.place(up)) {
-                return last as f64 + 0.5;
-            }
-            at = up;
+        const ALONE: u32 = 8;
+        if let Some(&place) = self.text_places.borrow().get(&text) {
+            return place;
         }
-        f64::NAN
+        let Some((up, node)) = flat_parent(self.arena, text).and_then(|up| Some((up, self.arena.get(up)?))) else { return f64::NAN };
+        let depth = self.depth(up);
+        let after = |id: NodeId| {
+            let boxed = self.tree.place(id).or_else(|| self.tree.place(*crate::geometry::box_children(self.arena, id).last()?))?;
+            Some(self.past(self.tree.ends[boxed] - 1, depth))
+        };
+        let beside = crate::geometry::flat_children(self.arena, node);
+        let alone = *self.text_asks.borrow_mut().entry(up).and_modify(|asks| *asks += 1).or_insert(1) <= ALONE;
+        if alone {
+            let before = beside.iter().position(|&c| c == text).unwrap_or(0);
+            if let Some(place) = beside[..before].iter().rev().copied().find_map(after) {
+                return place;
+            }
+        }
+        let generated = [FIRST_LETTER, BEFORE, MARKER, CHECKMARK].into_iter().filter_map(|which| node.pseudo_box(which)).find_map(after);
+        // (…in a box-less one, where that is)
+        let first = generated.or_else(|| self.tree.place(up).map(|at| self.past(at, depth)));
+        let first = first.unwrap_or_else(|| on_deep_stack(|| self.text_place(up)));
+        if alone {
+            return first;
+        }
+        let (mut place, mut places) = (first, self.text_places.borrow_mut());
+        // (…a generated box's is none of them)
+        places.insert(text, first);
+        for &c in beside {
+            places.insert(c, place);
+            place = after(c).unwrap_or(place);
+        }
+        places[&text]
+    }
+
+    // The place in the tree of what the inline box `id` is after the last block it is broken around: before the text there, and
+    // after all there is in that block.
+    fn end_of_blocks(&self, id: NodeId) -> f64 {
+        let within = self.subtree(id).unwrap_or_default();
+        let (mut k, mut last) = (within.start + 1, None);
+        while k < within.end {
+            let b = self.tree.preorder[k];
+            let Some(s) = self.style(b) else { break };
+            if self.paints_box_inline(b, &s) {
+                k += 1;
+                continue;
+            }
+            k = self.tree.ends[k];
+            if !self.inline_level(b, &s) && !self.floated(b, &s) && !s.get_box().clone_position().is_absolutely_positioned() {
+                last = Some((k - 1, self.depth(b) - 0.5));
+            }
+        }
+        last.map_or(within.start as f64, |(last, depth)| self.past(last, depth))
+    }
+    // Whether a text comes after a box that `el`, which it is drawn with, has in it.
+    pub(crate) fn follows_a_box(&self, text: NodeId, el: NodeId) -> bool {
+        self.tree.place(el).is_some_and(|at| self.text_place(text) > at as f64 + 1.0)
     }
 
     // Of two layers, which paints ABOVE: their keys decide, except between a box and what is inside it
@@ -853,6 +923,7 @@ impl<'a> Painting<'a> {
                 }
                 let layer = match self.arena.block_runs.get(&id) {
                     Some(runs) if pieces_at(self.arena, id, x, y).all(|piece| runs.contains(&piece)) => Layer::BlockRun(id),
+                    Some(_) if line_after_blocks(self.arena, id).is_some_and(|[_, rest]| pieces_at(self.arena, id, x, y).any(|piece| rest.contains(&piece))) => Layer::Rest(id),
                     _ if self.paints_replaced(id) => Layer::Content(id),
                     _ => Layer::Box(id),
                 };
@@ -1286,6 +1357,15 @@ fn pieces_at(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> impl Iterator<It
     let broken = frags.into_iter().flatten().copied().filter(move |&[fx, fy, fw, fh]| covers([fx - shift[0], fy - shift[1], fw, fh]));
     let whole = if frags.is_none() { laid_out_box(arena, id).filter(|&rect| covers(rect)) } else { None };
     broken.chain(whole.and_then(|_| crate::geometry::placed_box(arena, id)))
+}
+
+// The pieces of an inline box broken around blocks up to the last of those, and the ones after it: none of a box that is broken
+// over columns too.
+pub(crate) fn line_after_blocks(arena: &RealmArena, id: NodeId) -> Option<[&[[f64; 4]]; 2]> {
+    let last = arena.block_runs.get(&id).filter(|_| arena.column_gaps.is_empty())?.last()?;
+    let frags = laid_frags(arena, arena.get(id)?)?;
+    let (before, rest) = frags.split_at(frags.iter().rposition(|frag| frag == last)? + 1);
+    (!rest.is_empty()).then_some([before, rest])
 }
 
 // Is the viewport point CLIPPED AWAY from `id` by a box whose overflow clips it: one in `id`'s containing-block chain —

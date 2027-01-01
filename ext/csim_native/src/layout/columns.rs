@@ -1172,17 +1172,25 @@ impl<'a> Strip<'a> {
             if let (Some(after), Some(last)) = (spanned.take(), self.spanners.last_mut()) {
                 last.forced[1] = (after | first_break(c, inputs, children)) & (BREAK_BEFORE | BREAK_AFTER) != 0;
             }
-            if cn.clear != 0 {
+            let above = Input::m(cn.mt).max(0.0);
+            // (…what waits for the floats above it: a box that clears them, or that starts a context with no room beside them)
+            let clears = cn.clear != 0
+                || cn.starts_bfc && !stacked && before.is_some_and(|(ended, _)| {
+                    let below = children[i][..k].iter().rev().copied().find(|&c| in_flow(&inputs[c].get())).map_or(0.0, |c| self.trailing(c));
+                    at > ended + below + above + EPS
+                });
+            if clears {
                 self.stop(before.map_or(at, |b| b.0), at);
             }
-            let above = Input::m(cn.mt).max(0.0);
             // (…its own margin alone goes with a break where it is below a float it clears — but for the one the box before it has
             // after itself, which comes before the floats after that box too: Chrome and Firefox)
-            let parted = floated.take().filter(|_| cn.clear != 0 && before.is_some_and(|(_, after)| after & (BREAK_BEFORE | BREAK_AFTER) != 0));
+            let parted = floated.take().filter(|_| clears && before.is_some_and(|(_, after)| after & (BREAK_BEFORE | BREAK_AFTER) != 0));
             if let (Some(float), Some((ended, _))) = (parted, before) {
                 self.flow.forced.push([ended, float.max(ended)]);
             }
-            before = before.map(|(ended, after)| (if cn.clear != 0 { ended.max(at - above) } else { ended }, if parted.is_some() { 0 } else { after }));
+            // (…a break the box before it has after itself comes before it waits for a float, one of its own after: Chrome)
+            let waits = clears && before.is_some_and(|(_, after)| after & (BREAK_BEFORE | BREAK_AFTER) == 0);
+            before = before.map(|(ended, after)| (if waits { ended.max(at - above) } else { ended }, if parted.is_some() { 0 } else { after }));
             if let Some((ended, _)) = before {
                 let rule = first_break(c, inputs, children);
                 if stacked {

@@ -184,6 +184,22 @@ RSpec.describe 'paint order' do
     end
   end
 
+  # …those after the block over its text too, and under what is on them (Chrome 159 and Firefox 162).
+  it 'paints the lines of an inline after the block it is broken around over what is in that' do
+    html = <<~HTML
+      <style>div,a,b{font:20px/20px monospace}</style>
+      <a id="link" style="padding:10px">aa<div id="block" style="margin-bottom:-15px">bbbbbbb</div><b id="last" style="padding:10px">cc</b></a>
+    HTML
+    expect([15, 50, 75].map {|x| hit(html, x: x, y: 30) }).to eq(%w[last link block])
+  end
+
+  # …and where the inline is a stacking context, the blocks round it are under what a negative z-index in it is, as its background
+  # would be (Chrome 159 and Firefox 162).
+  it 'takes the hit on a block of a negative z-index in an inline that is a stacking context' do
+    html = '<span id="inline" style="position:relative;z-index:1"><div id="block" style="position:relative;z-index:-1;height:20px"></div></span>'
+    expect(hit(html, x: 50, y: 10)).to eq('block')
+  end
+
   # …while a text in that block, inline content too, is over those lines, as a text is over any block that comes after its own.
   it 'takes the hit on a text for the block it is in, over what is behind the text' do
     line = 't' * 30
