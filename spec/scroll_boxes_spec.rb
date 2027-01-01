@@ -259,4 +259,22 @@ RSpec.describe 'Scroll boxes' do
     session.visit '/'
     expect(session.evaluate_script('(() => { i.scrollLeft = 50; return [getComputedStyle(i).overflow, i.scrollLeft]; })()')).to eq(['clip', 50])
   end
+
+  # CSS Tables 3 §3.6.1: a table clips by `hidden`, beside a `clip` too, and ignores what would scroll it (Firefox 162; Chrome
+  # 159 shows what is past one of `hidden clip`).
+  it 'clips a table whose overflow is hidden and clip' do
+    session = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><table id=t style="width:50px;height:50px;border-spacing:0"><td style="padding:0">
+      <div style="position:relative;height:20px"><div id=past style="position:absolute;left:100px;width:20px;height:20px"></div></div></table>
+    HTML
+    session.visit '/'
+    got = session.evaluate_script(<<~JS)
+      ['hidden', 'hidden clip', 'clip hidden', 'auto hidden'].map((overflow) => {
+        t.style.overflow = overflow;
+        const { x, y } = past.getBoundingClientRect();
+        return document.elementFromPoint(x + 5, y + 5) === past;
+      })
+    JS
+    expect(got).to eq([false, false, false, true])
+  end
 end
