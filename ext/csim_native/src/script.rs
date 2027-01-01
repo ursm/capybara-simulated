@@ -73,21 +73,20 @@ fn is_nomodule(n: &NodeData) -> bool {
 
 // HTML "prepare the script element" steps 8-12: the script block's type string — `text/javascript` for an empty `type`,
 // or none with an empty or no `language`; the `type`, else `text/` and the `language` (which an SVG script has none of) —
-// its ASCII whitespace stripped, then what it is.
+// then what it is: classic with the ASCII whitespace round it stripped too, anything else as it is written.
 pub(crate) fn script_type(n: &NodeData) -> u32 {
     let given = match (n.plain_attr("type"), n.plain_attr("language").filter(|_| n.is_html())) {
         (Some(""), _) | (None, None | Some("")) => return CLASSIC,
         (Some(t), _) => t.to_owned(),
         (None, Some(l)) => format!("text/{l}"),
     };
-    let ty = given.trim_matches(|c: char| matches!(c, '\t' | '\n' | '\x0c' | '\r' | ' '));
-    if is_javascript_mime(ty) {
+    if is_javascript_mime(given.trim_matches(|c: char| matches!(c, '\t' | '\n' | '\x0c' | '\r' | ' '))) {
         CLASSIC
-    } else if ty.eq_ignore_ascii_case("module") {
+    } else if given.eq_ignore_ascii_case("module") {
         MODULE
-    } else if ty.eq_ignore_ascii_case("importmap") {
+    } else if given.eq_ignore_ascii_case("importmap") {
         IMPORT_MAP
-    } else if ty.eq_ignore_ascii_case("speculationrules") {
+    } else if given.eq_ignore_ascii_case("speculationrules") {
         SPECULATION_RULES
     } else {
         DATA_BLOCK
@@ -1253,7 +1252,9 @@ mod tests {
         assert_eq!(script_type(&script(&[("language", "JavaScript1.5")])), CLASSIC);
         assert_eq!(script_type(&script(&[("language", "vbscript")])), DATA_BLOCK);
         assert_eq!(script_type(&script(&[("type", "MODULE")])), MODULE);
+        assert_eq!(script_type(&script(&[("type", " module")])), DATA_BLOCK);
         assert_eq!(script_type(&script(&[("type", "importmap")])), IMPORT_MAP);
+        assert_eq!(script_type(&script(&[("type", "importmap ")])), DATA_BLOCK);
         assert_eq!(script_type(&script(&[("type", "speculationrules")])), SPECULATION_RULES);
         assert_eq!(script_type(&script(&[("type", "text/template")])), DATA_BLOCK);
     }
