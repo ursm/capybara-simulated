@@ -54,7 +54,8 @@ use style::values::specified::text::LineBreak;
 // a display came from is no computed value.)
 // …except on a `<button>`, laid out by HTML's button layout: an inline-level display is an inline-block there and any
 // other a flow-root, and an internal ruby display is no inline-level one — a flow-root block, as Chrome lays it out
-// (`button-layout/display-other`). `tag` is the element's `rendering_tag`.
+// (`button-layout/display-other`) — or on a `<fieldset>`, laid out so too (HTML §15.3.12; Chrome, where Firefox has those
+// inline). `tag` is the element's `rendering_tag`.
 pub(crate) trait WalkDisplay {
     fn walk_display(&self, tag: &str) -> Display;
 }
@@ -71,7 +72,7 @@ impl WalkDisplay for style::properties::style_structs::Box {
             | DisplayInside::RubyTextContainer => {
                 let internal = is_ruby_internal(d.inside());
                 match d.inside() {
-                    _ if matches!(d.outside(), DisplayOutside::Block) || (internal && tag == "button") => Display::Block,
+                    _ if matches!(d.outside(), DisplayOutside::Block) || (internal && matches!(tag, "button" | "fieldset")) => Display::Block,
                     DisplayInside::Ruby | DisplayInside::RubyBaseContainer => Display::Inline,
                     _ => Display::InlineBlock,
                 }

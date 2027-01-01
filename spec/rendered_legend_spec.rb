@@ -66,4 +66,21 @@ RSpec.describe 'the rendered legend' do
     s.execute_script("document.getElementById('w').style.display = 'block'")
     expect(s.evaluate_script(width)).to eq(55.6)
   end
+
+  # HTML §15.3.12: "The 'display' property is expected to behave as if its computed value was blockified. This does not change
+  # the computed value" (Firefox 162).
+  it 'has the width of a block whatever ruby display it declares' do
+    html = <<~HTML
+      <!doctype html><meta charset=utf-8><fieldset><legend id=ref>abc</legend></fieldset><fieldset><legend id=test>abc</legend></fieldset>
+    HTML
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] })
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      ['ruby', 'ruby-base', 'ruby-text', 'ruby-base-container'].map((display) => {
+        test.style.display = display;
+        return [getComputedStyle(test).display === display, getComputedStyle(test).width === getComputedStyle(ref).width];
+      })
+    JS
+    expect(got).to eq([[true, true]] * 4)
+  end
 end
