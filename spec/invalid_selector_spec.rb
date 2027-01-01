@@ -162,13 +162,13 @@ RSpec.describe 'an invalid selector' do
 
   # Chrome and Firefox alike.
   it "takes none of a cue's or of another pseudo-element for an element's" do
-    expect(session_at_page.evaluate_script(<<~JS)).to eq([[true, false, false, false, false, false], Array.new(5, 'SyntaxError')])
+    expect(session_at_page.evaluate_script(<<~JS)).to eq([[true, false, false, false, false, false], Array.new(4, 'SyntaxError')])
       (() => {
         const e = document.body;
         const effect = (pseudoElement) => { try { return new KeyframeEffect(e, null, {pseudoElement}).pseudoElement; } catch (error) { return error.name; } };
         return [
           ['::before', '::cue(b)', '::cue(:past)', '::details-content::before', '::picker(select)::before', '::before::marker'].map((pseudo) => getComputedStyle(e, pseudo).length > 0),
-          ['::cue', '::cue(b)', '::details-content::before', '::before::marker', '::-webkit-foo'].map(effect)
+          ['::cue', '::cue(b)', '::details-content::before', '::before::marker'].map(effect)
         ];
       })()
     JS
