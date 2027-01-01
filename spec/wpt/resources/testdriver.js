@@ -173,9 +173,17 @@
     }
   }
 
+  // (…one sent while another is under way once that is over: a WebDriver does one command at a time)
+  var underWay = null;
+  function action_sequence(actions) {
+    var sent = underWay ? underWay.then(function () { return perform_sequence(actions); }) : perform_sequence(actions);
+    var over = sent.catch(function () {}).then(function () { if (underWay === over) underWay = null; });
+    underWay = over;
+    return sent;
+  }
   // (…once the page has loaded, as a WebDriver waits for the navigation before a command: an image still loading has no
   // box to point at)
-  async function action_sequence(actions) {
+  async function perform_sequence(actions) {
     if (D().readyState !== 'complete') await new Promise(function (resolve) { W.addEventListener('load', resolve, { once: true }); });
     W.RustyRacer.steps.keyRelease();   // each chain starts with no keys depressed
     lastWheel = null;   // …and turns its wheel anew
