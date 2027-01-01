@@ -162,6 +162,41 @@ RSpec.describe 'template for' do
     JS
   end
 
+  # (…[select, by: a page, a document with no window, `innerHTML`])
+  {
+    'the last selected one of several'         => ['<select><option>a</option><?marker name="m"></select><template for=m><option selected>b<option selected>c</template>', 'c', 2],
+    'one in an optgroup of the patch'          => ['<select><option>a</option><?marker name="m"></select><template for=m><optgroup><option selected>b</template>', 'b', 1],
+    'one in a wrapper of the select'           => ['<select><option>a</option><div><?marker name="m"></div></select><template for=m><option selected>b</template>', 'b', 1],
+    'the one shown, a patch ahead of it'       => ['<select><?marker name="m"><option>a</select><template for=m><option>b</template>', 'a', 1],
+    'the patched one, over one selected after' => ['<select><?marker name="m"><option selected>a</select><template for=m><option selected>b</template>', 'b', 0],
+    'a later one of a select still open'       => ['<select><?marker name="m"><option>a</option><template for=m><option selected>b</option></template><option selected>c</select>', 'c', 2],
+    'the first, the selected one replaced'     => ['<select><option>a</option><?start name="m"><option selected>b</option><?end></select><template for=m><option>c</template>', 'a', 0]
+  }.each do |name, (markup, value, index)|
+    it "selects #{name}" do
+      session = page("<!DOCTYPE html>#{markup}")
+      got     = session.evaluate_script(<<~JS, markup)
+        (() => {
+          const d = document.implementation.createHTMLDocument('');
+          d.open();
+          d.write(arguments[0]);
+          d.close();
+          const t = document.createElement('div');
+          t.innerHTML = arguments[0];
+          return [document, d, t].map((r) => r.querySelector('select')).map((s) => [s.value, s.selectedIndex, s.selectedOptions.length]);
+        })()
+      JS
+      expect(got).to eq([[value, index, 1]] * 3)
+    end
+  end
+
+  it 'runs a script as its text goes in' do
+    session = page(<<~HTML)
+      <!DOCTYPE html><script>var log = [];</script><svg><script id=q><?marker name="m"></script></svg>
+      <template for=m>log.push(document.getElementById('q') && document.getElementById('q').childNodes.length);<!--c-->log.push('after')</template>
+    HTML
+    expect(session.evaluate_script('log')).to eq([2])
+  end
+
   it 'leaves the replaced content to its disconnectedCallback, which may take the target out' do
     session = page(<<~HTML)
       <!DOCTYPE html>
@@ -199,15 +234,15 @@ RSpec.describe 'template for' do
     expect(html(session, '#a')).to eq('x')
   end
 
-  it 'finds its marker among thousands of one name' do
-    count   = 8000
+  it 'finds its marker among thousands of one name, their patches holding others' do
+    count   = 4000
     session = page('<!DOCTYPE html><div id=t></div>')
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     got     = session.evaluate_script(<<~JS, count)
       (() => {
         const t = document.getElementById('t');
-        t.innerHTML = '<p><?marker name="m"></p>'.repeat(arguments[0]) + Array.from({length: arguments[0]}, (_, i) => `<template for=m>${i}</template>`).join('');
-        return [...t.children].every((p, i) => p.innerHTML === String(i));
+        t.innerHTML = '<p><?marker name="m"></p>'.repeat(arguments[0]) + Array.from({length: arguments[0]}, (_, i) => `<template for=m>${i}<?marker name="k${i}"></template>`).join('');
+        return [...t.children].every((p, i) => p.textContent === String(i));
       })()
     JS
     expect(got).to be(true)

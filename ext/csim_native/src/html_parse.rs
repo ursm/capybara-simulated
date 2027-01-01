@@ -969,6 +969,8 @@ const CONNECT_INSERTED: i32 = -5;
 const MALFORMED: i32 = -6;
 // …and for one that stopped past the start tag of a `<template for>`, from which the parse goes on at once.
 const TEMPLATE_FOR_MADE: i32 = -7;
+// …and a build that paused at a script a `<template for>` gave a text, which they prepare.
+const SCRIPT_PATCHED: i32 = -8;
 
 // Whether a token's attributes hold `customelementregistry` (no namespace): the element's registry the null one, and no
 // constructor run for it.
@@ -1099,6 +1101,7 @@ fn html_run_built(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
             Some(Pause::Select(node, false)) => (SELECT_NODE_INSERTED, Some(node)),
             Some(Pause::Select(node, true)) => (SELECT_NODE_POPPED, Some(node)),
             Some(Pause::Script(handle)) => (handle, None),
+            Some(Pause::Patched(script)) => (SCRIPT_PATCHED, Some(script)),
             Some(Pause::Malformed) => (MALFORMED, None),
             None => (status, None),
         };
@@ -1467,6 +1470,8 @@ pub(crate) struct Build<'s> {
     pub(crate) registry: Option<(u32, Option<v8::Local<'s, v8::Object>>)>,
     // …and where it paused, for the bindings to act before it goes on (`Pause`).
     paused: Option<Pause>,
+    // A script given a text where a `<template for>` patches, which it pauses at once all of the text is in (`goes_on`).
+    pub(crate) patched_script: Option<crate::dom::NodeId>,
     // A `<template for>` it made and is yet to insert; those on the stack of open elements that patch; and the place the
     // contents of the last of them go, which the tree builder is told of (content_patching.rs).
     template_for: Option<TemplateFor>,
@@ -1496,6 +1501,8 @@ enum Pause {
     Select(crate::dom::NodeId, bool),
     Connect,
     Script(i32),
+    // …or as a script got a text where a `<template for>` patches: run as the text goes in.
+    Patched(crate::dom::NodeId),
     // …or at the first error of an XML document that is not well-formed, whose tree so far the bindings take out
     Malformed,
 }
@@ -1508,7 +1515,7 @@ fn connects_now(n: &crate::dom::NodeData) -> bool {
 
 // Whether `node`, just inserted or `popped`, is a customizable select's node the bindings act on: a `<selectedcontent>`
 // in a select — which makes it one — and an option of one, as it goes in and as it closes, and the select closing.
-fn select_node(arena: &crate::dom::RealmArena, node: crate::dom::NodeId, popped: bool) -> bool {
+pub(crate) fn select_node(arena: &crate::dom::RealmArena, node: crate::dom::NodeId, popped: bool) -> bool {
     let customizable = |select: Option<crate::dom::NodeId>| {
         select.and_then(|s| arena.get(s)).is_some_and(|n| n.element_flags & crate::element_flags::SELECT_HAS_SELECTED_CONTENT != 0)
     };
@@ -1532,7 +1539,7 @@ pub(crate) struct Live {
     // (…whether custom elements are defined, whose constructors it runs as it makes their elements)
     ce_defined: bool,
     // (…whether its document has a browsing context, whose connection sets a select's options up)
-    browsing_context: bool,
+    pub(crate) browsing_context: bool,
     skeleton: [Option<crate::dom::NodeId>; 3],
     made: rustc_hash::FxHashSet<crate::dom::NodeId>,
     inserted: Vec<crate::dom::NodeId>,
@@ -1791,13 +1798,14 @@ impl<'s> Build<'s> {
             if observed {
                 crate::mutation::record_child_list(scope, self.maker, parent, &[child], &[], None, None);
             }
-            if self.patches.iter().any(|p| p.target == parent) {
-                self.patched_into(scope, parent, child);
-            } else {
+            if self.patches.is_empty() {
                 crate::dom::realm(scope, self.cid).track_parsed(parent, child);
             }
         } else {
             crate::dom::realm(scope, self.cid).insert_child(parent, child, before);
+        }
+        if !self.patches.is_empty() {
+            self.patched_into(scope, parent, child);
         }
         self.inherit_registry(scope, parent, child);
         let contents = self.in_template_contents(scope, parent);
@@ -1922,6 +1930,14 @@ impl<'s> Build<'s> {
         self.insert(scope, parent, t, before);
     }
 
+    // Whether the build goes on to `next`: not where it paused, nor past the last of the text a `<template for>` gives a
+    // script — the tokenizer's in several pieces, at each `&` and `<`.
+    fn goes_on(&mut self, next: Option<&Operand>) -> bool {
+        if !matches!(next, Some(Operand::Int(OP_APPEND_TEXT | OP_APPEND_BASED_TEXT | OP_INSERT_TEXT_BEFORE))) {
+            self.paused = self.paused.take().or(self.patched_script.take().map(Pause::Patched));
+        }
+        self.paused.is_none()
+    }
     // `flags` added to those the bindings run for `id` — the element last made, whose entry is the last one where it has
     // one.
     // A details element the parser's insertion steps close: its `open` removed — as any removal, its record queued — and
@@ -2014,7 +2030,7 @@ impl<'s> Build<'s> {
             let n = int(ops.next())?;
             (0..n).map(|_| Some(build.token_attribute(string(ops.next())?, int(ops.next())?, string(ops.next())?, string(ops.next())?))).collect()
         };
-        while let Some(op) = self.paused.is_none().then(|| ops.next()).flatten() {
+        while let Some(op) = self.goes_on(ops.as_slice().first()).then(|| ops.next()).flatten() {
             let Operand::Int(op) = op else { return None };
             match op {
                 OP_ELEMENT | OP_XML_ELEMENT => {
@@ -2379,6 +2395,7 @@ impl<'s> Build<'s> {
             live: None,
             registry: None,
             paused: None,
+            patched_script: None,
             template_for: None,
             patches: Vec::new(),
             patching: None,
