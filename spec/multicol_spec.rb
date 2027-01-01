@@ -536,6 +536,21 @@ RSpec.describe 'multi-column layout' do
     )
   end
 
+  # (Firefox forces no break to a column: alike where the first box fills its column, by Chrome where it doesn't.)
+  it 'takes the floats after a box a break is forced after to the next column, and a block that clears them below' do
+    float   = box(10, 'float:left;width:20px')
+    cleared = box(10, 'clear:left')
+    first   = ->(height) { box(height, 'break-after:column') }
+
+    expect_fragments(
+      columns(fill, first.(100) + float)               => [[[0, 0, 400, 100]], [[0, 0, 190, 100]], [[210, 0, 20, 10]]],
+      columns(fill, first.(100) + float + box(10))     => [[[0, 0, 400, 100]], [[0, 0, 190, 100]], [[210, 0, 20, 10]], [[210, 0, 190, 10]]],
+      columns(fill, first.(100) + float + cleared)     => [[[0, 0, 400, 100]], [[0, 0, 190, 100]], [[210, 0, 20, 10]], [[210, 10, 190, 10]]],
+      columns(fill, first.(40) + float + cleared)      => [[[0, 0, 400, 100]], [[0, 0, 190, 40]], [[210, 0, 20, 10]], [[210, 10, 190, 10]]],
+      columns(fill, first.(40) + 'x' + float + 'x<br>') => [[[0, 0, 400, 100]], [[0, 0, 190, 40]], [[210, 0, 20, 10]]]
+    )
+  end
+
   it 'balances boxes of a height they are given with what overflows them (Chrome: 249 tall)' do
     boxes = (0...20).map {|k| within("height:#{20 + k * 7 % 31}px", 'a<br>b') }.join
 

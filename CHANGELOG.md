@@ -113,6 +113,12 @@
   Chrome and Firefox.
 - Flex items whose widths add up to their row's but for the last digits of a sum stay on one line.
 - A picture with a ratio and no size, in a vertical grid or flex container, takes its room down the page, not across it.
+- **In a page with no doctype** the margin of the first paragraph, list or heading of the `<body>` or a cell goes, and that below a cell's
+  last paragraph, and a line of images alone is as tall as they are, as in Chrome and Firefox.
+- A percentage height in a `<ruby>` is of the block around it.
+- In columns, the floats after a `break-after: column` box are in the next column where a block that clears them follows, and that
+  block is below them.
+- A link around a block, in vertical writing, has the rectangles the browsers give it.
 
 ### Styles
 

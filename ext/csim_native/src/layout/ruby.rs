@@ -589,7 +589,8 @@ fn measure_unit(unit: usize, first: bool, [before, after]: [f64; 2], room: f64, 
             (boxes[c].x, boxes[c].w) = (x, width);
             continue;
         }
-        let k = pass.inputs[c].get();
+        let k = Input { group_pct_h: n.group_pct_h, past_h: n.past_h, ..pass.inputs[c].get() };
+        pass.inputs[c].set(k);
         let margins = k.decl_margin_x;
         let hidden = part.kind == PART_HIDDEN;
         let own = if hidden || part.kind == PART_BESIDE { pass.width(c)? } else { width - pass.beside_width(unit, part)? };

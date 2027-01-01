@@ -8,7 +8,7 @@ use std::fmt::Write;
 
 use web_atoms::ns;
 
-use crate::dom::{NodeData, NodeId, RealmArena};
+use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
 
 // One declaration a hint makes: the property and its value as CSS text. The engine parses each ALONE, so a value
 // that is no value of its property — or text that would be more than one declaration — is dropped whole.
@@ -294,6 +294,34 @@ pub(crate) fn table_border(node: &NodeData) -> Option<String> {
 pub(crate) fn filtered_option_hints(arena: &RealmArena, id: NodeId, out: &mut Vec<Hint>) {
     if arena.is_filtered(id) && arena.get(id).is_some_and(|n| n.is_html_named("option")) {
         out.push(("display", "none".to_owned()));
+    }
+}
+
+// The margins HTML §15.3.9's "margin collapsing quirks" take from `id`, a child of a body or a cell, in a document in quirks mode: its
+// `margin-block-start` and its `margin-block-end`, by what comes before and after it there and by what it holds itself.
+pub(crate) fn quirky_margins(arena: &RealmArena, id: NodeId) -> [bool; 2] {
+    const WITH_MARGINS: &[&str] = &["blockquote", "dir", "dl", "h1", "h2", "h3", "h4", "h5", "h6", "listing", "menu", "ol", "p", "plaintext", "pre", "ul", "xmp"];
+    let Some(node) = arena.get(id).filter(|n| n.ns == ns!(html) && WITH_MARGINS.contains(&&*n.local_name)) else { return [false; 2] };
+    let Some(parent) = arena.parent_of(id).and_then(|p| arena.get(p)) else { return [false; 2] };
+    let cell = parent.is_html_named("td") || parent.is_html_named("th");
+    if !cell && !parent.is_html_named("body") {
+        return [false; 2];
+    }
+    let substantial = |&&c: &&NodeId| {
+        arena.get(c).is_some_and(|n| match n.kind {
+            NodeKind::Element => true,
+            NodeKind::Text => !n.data.iter().all(|&u| crate::validity::is_ascii_ws_unit(u)),
+            _ => false,
+        })
+    };
+    let first = parent.children.iter().find(substantial) == Some(&id);
+    let last = cell && parent.children.iter().rfind(substantial) == Some(&id);
+    let blank = (first || last) && !node.children.iter().any(|c| substantial(&c));
+    [first || last && blank, first && blank || last && node.is_html_named("p")]
+}
+pub(crate) fn quirky_margin_hints(arena: &RealmArena, id: NodeId, out: &mut Vec<Hint>) {
+    for (property, _) in ["margin-block-start", "margin-block-end"].into_iter().zip(quirky_margins(arena, id)).filter(|&(_, none)| none) {
+        out.push((property, "0".to_owned()));
     }
 }
 
