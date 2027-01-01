@@ -127,17 +127,26 @@ RSpec.describe 'an invalid selector' do
   it 'takes the selectors of pseudo-elements that may follow `::details-content`, and of a cue' do
     session = session_at_page
     selectors = {
-      'p::details-content::before'       => 'p::details-content::before',
-      'p::details-content:hover'         => 'p::details-content:hover',
-      '::slotted(p)::details-content'    => '::slotted(p)::details-content',
-      'video::cue'                       => 'video::cue',
-      'video::cue(b,i.x)'                => 'video::cue(b, i.x)',
-      '::cue(:past)'                     => '::cue(:past)',
-      'p::before::details-content'       => nil,
-      '::cue(b i)'                       => nil,
-      '::cue()'                          => nil,
-      '::cue(::before)'                  => nil,
-      '::cue(b)::before'                 => nil
+      'p::details-content::before'        => 'p::details-content::before',
+      'p::details-content:hover'          => 'p::details-content:hover',
+      '::slotted(p)::details-content'     => '::slotted(p)::details-content',
+      'video::cue'                        => 'video::cue',
+      'video::cue(b,i.x)'                 => 'video::cue(b, i.x)',
+      '::cue(:past)'                      => '::cue(:past)',
+      'p::before::details-content'        => nil,
+      '::cue(b i)'                        => nil,
+      '::cue()'                           => nil,
+      '::cue(::before)'                   => nil,
+      '::cue(b)::before'                  => nil,
+      '::cue(:not(a > b))'                => nil,
+      '::cue(:has(b))'                    => nil,
+      '::part(x)::cue'                    => '::part(x)::cue',
+      '::part(x)::cue(b)'                 => nil,
+      'p::details-content::cue(b)'        => nil,
+      'li::before::marker'                => 'li::before::marker',
+      'p::details-content::after::marker' => 'p::details-content::after::marker',
+      'li::before::after'                 => nil,
+      'li::marker::before'                => nil
     }
     got = session.evaluate_script(<<~JS)
       #{selectors.keys.to_json}.map((selector) => {
@@ -149,5 +158,19 @@ RSpec.describe 'an invalid selector' do
       })
     JS
     expect(selectors.keys.zip(got).to_h).to eq(selectors.transform_values {|text| [text ? nil : 'an error', text, !text.nil?] })
+  end
+
+  # Chrome and Firefox alike.
+  it "takes none of a cue's or of another pseudo-element for an element's" do
+    expect(session_at_page.evaluate_script(<<~JS)).to eq([[true, false, false, false, false, false], Array.new(4, 'SyntaxError')])
+      (() => {
+        const e = document.body;
+        const effect = (pseudoElement) => { try { return new KeyframeEffect(e, null, {pseudoElement}).pseudoElement; } catch (error) { return error.name; } };
+        return [
+          ['::before', '::cue(b)', '::cue(:past)', '::details-content::before', '::picker(select)::before', '::before::marker'].map((pseudo) => getComputedStyle(e, pseudo).length > 0),
+          ['::cue', '::cue(b)', '::details-content::before', '::before::marker'].map(effect)
+        ];
+      })()
+    JS
   end
 end

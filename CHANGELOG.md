@@ -223,8 +223,8 @@
 - An attribute that only the fallback of an `attr()` or a `var()` names has its own `var()` and `attr()` replaced there.
 - A cycle of attributes that `attr()`s and `var()`s name one another by is invalid as a whole, whatever order they name them in, and so is
   a `font-size` or `line-height` that an attribute takes back to itself through a registered property in `em` or `lh`.
-- `::details-content::before` and the like, and `::cue(b)`, are selectors: `querySelector()` threw at the one, and a rule of the other
-  was dropped.
+- `::details-content::before` and the like, `::before::marker` and `::cue(b)` are selectors: `querySelector()` threw at them, and a rule of
+  `::cue(b)` was dropped.
 - An `attr(class)`, `attr(id)` or `attr(style)` follows the element as its classes, its `id` or its style changes, in the `content` of a
   pseudo-element too: it kept the value it was first drawn with.
 

@@ -292,6 +292,17 @@ RSpec.describe 'generated content', engine_global: true do
     expect(s.evaluate_script('getComputedStyle(t).width')).to eq('5px')
   end
 
+  # …which says of one in `lh` alone that it has an edge with the line-height (Chrome).
+  it 'takes a line-height of an attribute that comes to a registered length in its own em' do
+    _, _, s = measure('<div id=t c="var(--reg)"></div><div id=u></div>', <<~CSS)
+      @property --reg { syntax: "<length>"; inherits: false; initial-value: 3px }
+      div { --reg: 3em; font-size: 10px }
+      #t { line-height: attr(c type(*)) }
+      #u { line-height: var(--reg) }
+    CSS
+    expect(s.evaluate_script('[t, u].map((e) => getComputedStyle(e).lineHeight)')).to eq(%w[30px 30px])
+  end
+
   # Chrome and Firefox alike.
   it "follows the element's class, id and `style` where an attr() reads them" do
     _, _, s = measure('<div id=t class=a style="--x: 1"></div>', <<~CSS)

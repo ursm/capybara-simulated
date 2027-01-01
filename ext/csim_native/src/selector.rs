@@ -126,8 +126,24 @@ impl ToCss for PseudoEl {
         dest.write_str(&self.0)
     }
 }
+impl PseudoEl {
+    // Whether it is what of a cue a selector matches, `::cue(b)`.
+    fn is_of_cue(&self) -> bool {
+        self.0.starts_with("cue(")
+    }
+}
 impl PseudoElement for PseudoEl {
     type Impl = CsimImpl;
+    // (…what of a `::cue()` matches is none of a part's, Chrome and Firefox; a `::before` may have a marker)
+    fn valid_after_part_like(&self) -> bool {
+        !self.is_of_cue()
+    }
+    fn valid_after_before_or_after(&self) -> bool {
+        self.0 == "marker"
+    }
+    fn is_before_or_after(&self) -> bool {
+        matches!(self.0.as_str(), "before" | "after")
+    }
     // (…an element-backed one takes what an element does after it, `::details-content::before`)
     fn parses_as_element_backed(&self) -> bool {
         matches!(self.0.as_str(), "details-content" | "picker(select)")
@@ -316,10 +332,8 @@ impl<'i> Parser<'i> for CsimParser<'_> {
             }
             // (…what in a cue the compound selectors match, WebVTT §8.2.1: Chrome)
             "cue" => {
-                let selectors = SelectorList::parse(self, arguments, ParseRelative::No)?;
-                if selectors.slice().iter().any(|s| s.iter_raw_match_order().any(|c| c.is_combinator())) {
-                    return Err(arguments.new_custom_error(SelectorParseErrorKind::UnsupportedPseudoClassOrElement(name)));
-                }
+                let selectors = SelectorList::parse_compounds(self, arguments)?;
+                return Ok(PseudoEl(format!("cue({})", selectors.to_css_string())));
             }
             "view-transition-group" | "view-transition-image-pair" | "view-transition-old" | "view-transition-new" => {
                 // `<pt-name-and-class-selector>`: `*` or a name, then `.class`es — or the classes alone — each a
@@ -701,8 +715,9 @@ fn parse(text: &str, namespaces: Option<&Namespaces>) -> Option<SelectorList<Csi
 // (lowercase, a functional one's alone, but in a view transition's tree) where `text` is one — `::before`, a legacy
 // `:before`, `::highlight(x)`, nothing before or after it, white space included (inside a function its end closes, it is the
 // function's) — and None where it is not: `::slotted()` and `::part()`, and a view transition pseudo-element of anything but one name (`*`, a
-// class), which names no one pseudo-element (the WPT's getComputedStyle-pseudo-with-argument, Chrome and Firefox alike);
-// nor one of a `::-webkit-…`, a name no pseudo-element here has (getComputedStyle-pseudo, Firefox).
+// class), which names no one pseudo-element (the WPT's getComputedStyle-pseudo-with-argument, Chrome and Firefox alike),
+// nor `::cue()` of anything, nor one of another pseudo-element (`::details-content::before`); nor one of a `::-webkit-…`,
+// a name no pseudo-element here has (getComputedStyle-pseudo, Firefox).
 pub fn pseudo_element_selector(text: &str) -> Option<String> {
     let name = lone_pseudo_element(text).filter(|name| !name.starts_with("-webkit-"))?;
     // (…one of a view transition's tree by the name it is of)
@@ -722,10 +737,13 @@ fn lone_pseudo_element(text: &str) -> Option<String> {
     use selectors::parser::{Combinator, Component};
     let name = with_parsed(text, None, |list| {
         let [selector] = list?.slice() else { return None };
-        let alone = selector
-            .iter_raw_match_order()
-            .all(|c| matches!(c, Component::PseudoElement(_) | Component::Combinator(Combinator::PseudoElement)));
-        alone.then(|| selector.pseudo_element().map(|p| p.0.clone())).flatten()
+        let mut components = selector.iter_raw_match_order();
+        match (components.next(), components.next(), components.next()) {
+            (Some(Component::PseudoElement(pseudo)), Some(Component::Combinator(Combinator::PseudoElement)), None) => {
+                (!pseudo.is_of_cue()).then(|| pseudo.0.clone())
+            }
+            _ => None,
+        }
     })?;
     (name != EVERY_HIGHLIGHT && standalone_argument(text, name.starts_with("view-transition-"))).then_some(name)
 }
@@ -734,7 +752,8 @@ fn lone_pseudo_element(text: &str) -> Option<String> {
 // selector names alone (`lone_pseudo_element`), or one the CSS specifications define (CSS Forms 1, Overflow 5, Multicol 2,
 // Pseudo-Elements 4) that no selector here matches, which an effect names all the same (Chrome 159 takes each).
 pub fn effect_pseudo_element(text: &str) -> Option<String> {
-    if let Some(name) = lone_pseudo_element(text) {
+    // (…but a `::cue`, which no element here has: Chrome, Firefox)
+    if let Some(name) = lone_pseudo_element(text).filter(|name| name != "cue") {
         return Some(format!("::{name}{}", argument(text, &name)));
     }
     let lower = text.to_ascii_lowercase();
