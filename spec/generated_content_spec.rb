@@ -239,6 +239,16 @@ RSpec.describe 'generated content', engine_global: true do
       _, _, s = measure("<div id=t #{attributes}></div>", "#t { width: #{value} }")
       expect([attributes, s.evaluate_script('getComputedStyle(t).width')]).to eq([attributes, '7px'])
     end
+    # (…each of it, in whatever order one value names them: Firefox has no value there)
+    _, _, s = measure('<div id=t a="attr(var(--b) type(*),2px)" b="attr(var(--a) type(*),3px)" c="attr(a type(*),4px)" style="--a:a;--b:b;--c:c"></div>',
+                      '#t { margin: attr(var(--a) type(*),10px) attr(var(--b) type(*),20px) attr(var(--c) type(*),30px) }')
+    expect(s.evaluate_script('getComputedStyle(t).margin')).to eq('10px 20px 4px')
+  end
+
+  # Chrome and Firefox alike.
+  it 'replaces what is in an attribute that a fallback alone names' do
+    _, _, s = measure('<div id=t c="var(--px)" d="5px" style="--px: 7px"></div>', '#t { width: attr(z type(*), attr(c type(*))); height: var(--none, attr(d type(*), 9px)) }')
+    expect(s.evaluate_script('[getComputedStyle(t).width, getComputedStyle(t).height]')).to eq(%w[7px 5px])
   end
 
   it 'replaces what is in an attribute once, however often others name it' do
