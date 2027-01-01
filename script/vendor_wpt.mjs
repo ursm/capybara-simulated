@@ -759,7 +759,7 @@ const SELECTED_FILES = {
     || /^svg\/scripted\/(text|tspan)-[^/]*\.svg$/.test(path),
   'html/semantics/selectors/pseudo-classes': (path) => /\/input-checkbox-switch[^/]*$/.test(path),
   'html/semantics/embedded-content/the-iframe-element': (path) => /lazy/.test(path)
-    || /\/(resources\/(empty|subframe|unload-reporter)\.html|support\/blank\.htm)$/.test(path),
+    || /\/(resources\/(empty|subframe|subframe-post-msg|unload-reporter)\.html|support\/blank\.htm)$/.test(path),
   'html/semantics/embedded-content/the-img-element': (path) => /lazy/.test(path)
     || /\/(image\.png|resources\/(green\.png|image\.png|newwindow\.html|referrer-checker-img\.py)|support\/relevant-mutations\.js)$/.test(path),
   'css/css-pseudo': (path) => /^css\/css-pseudo\/(((reference|crashtests)\/)?(chrome-)?first-(letter|line)-|input-textarea-ref)[^/]*$/.test(path),
