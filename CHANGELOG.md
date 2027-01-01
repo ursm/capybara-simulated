@@ -519,6 +519,25 @@
 - Each window, frame of another site and worker takes some 9 MB less: V8's snapshot is in memory once, where each had a copy
   (rusty_racer 0.2.11). And one that starts no longer stops the app server's threads while V8 makes it.
 
+### HTML insertion
+
+- **`appendHTML()`, `prependHTML()`, `beforeHTML()`, `afterHTML()` and `replaceWithHTML()`**, and their `Unsafe` counterparts, put
+  sanitized markup, or markup as it is, into an element or a shadow root and beside a node.
+- **`streamHTML()`, `streamAppendHTML()`, `streamPrependHTML()`, `streamBeforeHTML()`, `streamAfterHTML()` and
+  `streamReplaceWithHTML()`**, and their `Unsafe` counterparts, give a `WritableStream` that parses what it is written into the
+  page as it comes.
+- A custom element that misnested markup of a page moves has its `disconnectedCallback` and its `connectedCallback` with each move,
+  before what follows is parsed, however deep it is in what moves.
+- A script or a frame in a part of the page that a script had taken out as it was parsed, and that misnested markup puts back in,
+  runs or loads.
+- `document.write()` shows all that the next write can't change: a character reference its `;` has ended, and text in a CDATA
+  section.
+- A `<style>` that `document.write()` has left open has no sheet until it is closed.
+- `innerHTML` and its like make the elements of an element of a namespace of its own in that namespace, where they had none.
+- The `runScripts` option of `setHTMLUnsafe()` and its like has the scripts of the markup run.
+- Trusted Types make the options of a parse too: `createParserOptions`, a policy's and the `default` one's.
+- A script of a `createContextualFragment()` in an XML document does not run.
+
 ### Installation
 
 - The platform gems' extension is optimized by a profile of what it runs: the driver's own work — a visit, a click — takes about a

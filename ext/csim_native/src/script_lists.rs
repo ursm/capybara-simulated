@@ -150,6 +150,7 @@ impl ScriptLists {
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     register(scope, ns, "unfetchedLandingBegin", unfetched_begin_op);
     register(scope, ns, "parserScriptBegin", parser_begin_op);
+    register(scope, ns, "streamedScriptDropped", streamed_dropped_op);
     register(scope, ns, "insertedScriptBegin", inserted_begin_op);
     register(scope, ns, "scriptLandingNext", next_op);
     register(scope, ns, "scriptLandingTake", take_op);
@@ -231,7 +232,9 @@ fn begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, fetch: u32, kin
     // hold it behind them as the page parses (`rv_css_asy`, rv-r13-probe `s4_base`). None for an inserted one, which the
     // browsers run as soon as it lands, sheet or none: Chrome `ins i21.js-ran css`, Firefox `dcl ins i21.js-ran css`,
     // rv-sh-probe `q21_ins_during_sheet`)
-    let waits = matches!(kind, Kind::Async) && arena.document_states.lifecycle(doc).is_parsing();
+    // — nor for a streamed fragment's, whose parser's document has none.
+    let streamed = arena.realm_state(cid).is_some_and(|s| s.parser_decided.get(&el).is_some_and(|l| l.streamed));
+    let waits = matches!(kind, Kind::Async) && !streamed && arena.document_states.lifecycle(doc).is_parsing();
     let Some(lists) = lists_of(arena, cid) else { return 0 };
     lists.next += 1;
     let id = lists.next;
@@ -274,7 +277,7 @@ fn fetch(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, module: bool, s
     let request = crate::subresource_obtain::ClassicRequest::of_element(realm(scope, cid), el, doc, url, parser);
     crate::script_fetch::begin_classic(scope, cid, host, request, scanned)
 }
-// __dom.parserScriptBegin(el, host) -> the number of the landing of the parser's `async`, `defer` or module script `el`, at its
+// __dom.parserScriptBegin(el, host, streamed) -> the number of the landing of the parser's `async`, `defer` or module script `el`, at its
 // end tag (script.rs `list_parser_script`): its fetch begun, as the host's goes on as the parse does, and its landing a task
 // of its own — an `async` one's what runs it, as soon as it has landed (HTML "set of scripts that will execute as soon as
 // possible", which the load waits for), where nothing ran it first ("the end": its `Stage::Landed`); a deferred one's what
@@ -291,22 +294,41 @@ fn parser_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return };
     let cid = realm_id(scope);
     let Some(doc) = crate::node_handle::node_document_of(scope, el) else { return };
+    // (…`streamed` one of a streamed fragment's parser: on no list of the page's, nor of its input)
+    let streamed = args.get(2).is_true();
     if !crate::script::prepare_text(scope, el, crate::script::BY_PARSER) {
         return;
     }
-    let end_tag = realm(scope, cid).list_parser_script(cid, el, doc);
+    let end_tag = realm(scope, cid).list_parser_script(cid, el, doc, streamed);
     crate::csp::flush_of(scope, el);
     let (listed, source) = match end_tag {
         EndTag::Nothing => return,
         EndTag::Error => return rv.set_int32(-1),
         EndTag::Listed(listed, source) => (listed, source),
     };
-    let scanned = crate::script_fetch::parser_input_scanned(scope, cid);
+    let scanned = !streamed && crate::script_fetch::parser_input_scanned(scope, cid);
     let Ok(fetch) = fetch(scope, cid, el, listed.module, source, (true, scanned), host) else { return };
     realm(scope, cid).block_rendering_if_asked(cid, el);
     if fetch != 0 {
         let kind = if listed.is_async { Kind::Async } else { Kind::Deferred };
         rv.set_int32(begin(scope, cid, el, fetch, kind, scanned, None) as i32);
+    }
+}
+// __dom.streamedScriptDropped(el): the deferred script `el` of a streamed fragment whose parser was aborted runs never, and
+// blocks rendering no more (HTML "abort a parser").
+fn streamed_dropped_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(el) = nid_arg(scope, &args, 0) else { return };
+    let cid = realm_id(scope);
+    if let Some(state) = realm(scope, cid).realm_state_mut(cid) {
+        state.parser_decided.remove(&el);
+        state.script_lists.landings.retain(|l| l.el != el || l.kind != Kind::Deferred);
+    }
+    realm(scope, cid).unblock_rendering(cid, el);
+}
+// HTML "unblock rendering" on the script a parser prepared as `prepared`, which it is to wait on no more.
+pub(crate) fn unblock_rendering_on(arena: &mut RealmArena, cid: i32, prepared: u32) {
+    if let Some(el) = lists_of(arena, cid).and_then(|lists| lists.prepared.iter().find(|p| p.id == prepared)).map(|p| p.el) {
+        arena.unblock_rendering(cid, el);
     }
 }
 // __dom.insertedScriptBegin(el, module, url, text, host) -> the number of the landing of the script `el`, which a script
@@ -842,12 +864,12 @@ fn prepare_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     }
 }
 fn prepare(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, by: u32, awaited: bool, host: v8::Local<'_, v8::Function>) -> Result<(u32, u32), Terminated> {
-    use crate::script::{BY_PARSER_LIST, PREPARE_CLASSIC, PREPARE_ERROR, PREPARE_IMPORT_MAP, PREPARE_MODULE};
+    use crate::script::{BY_PARSER, BY_PARSER_LIST, BY_STREAM, PREPARE_CLASSIC, PREPARE_ERROR, PREPARE_IMPORT_MAP, PREPARE_MODULE};
     let node_doc = crate::node_handle::node_document_of(scope, el);
     let arena = realm(scope, cid);
     let Some(doc) = arena.realm_document(cid) else { return Ok((PREPARED_NONE, 0)) };
     // (…the mark of a style sheet that blocks it, one at its end tag, which its wait runs first)
-    let mark = lists_of(arena, cid).filter(|_| by != BY_PARSER_LIST).map_or(0.0, |lists| std::mem::take(&mut lists.sheet_wait));
+    let mark = lists_of(arena, cid).filter(|_| by == BY_PARSER).map_or(0.0, |lists| std::mem::take(&mut lists.sheet_wait));
     // (…one out of the lists as its end tag decided it: `take_listed`; the parser's at its end tag as it is now)
     let listed = if by == BY_PARSER_LIST {
         let Some(listed) = arena.take_listed(cid, el) else { return Ok((PREPARED_NONE, 0)) };
@@ -864,7 +886,8 @@ fn prepare(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, by: u32, awai
     let n = arena.get(el);
     let module = listed.as_ref().map_or_else(|| n.is_some_and(|n| crate::script::script_type(n) == crate::script::MODULE), |l| l.module);
     let lc = arena.document_states.lifecycle(doc);
-    let mut p = Prepared { id: 0, el, doc, aborts: lc.aborts(), generation: lc.generation(), module, url: listed.as_ref().and_then(|l| l.url.clone()), text: None, fetch: 0, blocking: false, waits_sheets: by == crate::script::BY_PARSER || awaited, awaited, landed: None, mark: 0.0, wait: Wait::Begin };
+    let waits_sheets = if by == BY_PARSER_LIST { awaited && listed.as_ref().is_some_and(|l| !l.streamed) } else { by != BY_STREAM };
+    let mut p = Prepared { id: 0, el, doc, aborts: lc.aborts(), generation: lc.generation(), module, url: listed.as_ref().and_then(|l| l.url.clone()), text: None, fetch: 0, blocking: false, waits_sheets, awaited, landed: None, mark: 0.0, wait: Wait::Begin };
     if module {
         // (…its graph's fetch, begun at its end tag — an inline one's descendants' too; none for a `src` that does not parse,
         // its `error` as it runs. One the parser did not list — the connection steps its end tag ran made it one — begun now
@@ -892,9 +915,11 @@ fn prepare(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, by: u32, awai
             // the attribute is; the parser waiting on it, its `async` scripts landing with that — the tasks queued by now run
             // first, or, none being, those a style sheet that blocks it does: script.rs `parser_waits`)
             crate::script::Source::External { url, .. } => {
-                let arena = realm(scope, cid);
-                p.mark = Some(arena.parser_waits(cid, true)).filter(|&m| m != 0.0).unwrap_or(mark);
-                let scanned = crate::script_fetch::parser_input_scanned(scope, cid);
+                // (…a streamed fragment's parser waits on none: it goes on from a task of its own, html_stream.rs)
+                if by == BY_PARSER {
+                    p.mark = Some(realm(scope, cid).parser_waits(cid, true)).filter(|&m| m != 0.0).unwrap_or(mark);
+                }
+                let scanned = by == BY_PARSER && crate::script_fetch::parser_input_scanned(scope, cid);
                 let mut request = crate::subresource_obtain::ClassicRequest::of_element(realm(scope, cid), el, doc, url, true);
                 request.blocking = true;
                 p.fetch = crate::script_fetch::begin_classic(scope, cid, host, request, scanned)?;

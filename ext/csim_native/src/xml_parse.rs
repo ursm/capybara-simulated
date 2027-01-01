@@ -542,7 +542,7 @@ fn xml_build(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         document
     };
     build.set(0, root);
-    if build.take(scope, steps.into_iter()).is_none() {
+    if build.take(scope, steps.into_iter(), None).is_none() {
         return;
     }
     build.finish(scope, context.is_none().then_some(document));

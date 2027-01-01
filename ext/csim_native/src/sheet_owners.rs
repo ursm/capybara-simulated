@@ -196,9 +196,10 @@ pub(crate) fn link_has_sheet(n: &NodeData, rel: u32) -> bool {
 }
 
 // Whether a `<style>` holds a style sheet at all (HTML "update a style block"): its `type` absent, empty or an ASCII
-// case-insensitive `text/css` — Chrome and Firefox both drop the sheet's rules on a switch to `text/plain`.
+// case-insensitive `text/css` — Chrome and Firefox both drop the sheet's rules on a switch to `text/plain` — and the
+// parser done with it.
 pub(crate) fn style_is_css(n: &NodeData) -> bool {
-    n.plain_attr("type").is_none_or(|t| t.is_empty() || t.eq_ignore_ascii_case("text/css"))
+    n.element_flags & crate::element_flags::STYLE_BEING_PARSED == 0 && n.plain_attr("type").is_none_or(|t| t.is_empty() || t.eq_ignore_ascii_case("text/css"))
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {

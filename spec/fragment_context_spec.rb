@@ -80,4 +80,17 @@ RSpec.describe 'fragment parsing contexts' do
     JS
     expect(got).to eq(%w[global global null scoped])
   end
+
+  # HTML's rules for foreign content: an element in the adjusted current node's namespace (Chrome; Firefox makes it an HTML one).
+  it 'makes the elements of a context of any other namespace in that' do
+    session.visit '/'
+    got = trees(<<~JS)
+      return ['urn:x', null].map((ns) => {
+        const el = document.createElementNS(ns, 'x');
+        el.innerHTML = '<foo><p></p></foo><bar><svg></svg></bar>';
+        return [...el.querySelectorAll('*')].map((e) => [e.localName, e.namespaceURI?.split('/').at(-1)].join());
+      });
+    JS
+    expect(got).to eq([%w[foo,urn:x p,xhtml bar,urn:x svg,urn:x], ['foo,', 'p,xhtml', 'bar,', 'svg,']])
+  end
 end

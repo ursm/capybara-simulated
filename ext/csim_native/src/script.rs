@@ -107,6 +107,9 @@ pub(crate) const PREPARE_IMPORT_MAP: u32 = 4;
 pub(crate) const BY_SCRIPT: u32 = 0;
 pub(crate) const BY_PARSER: u32 = 1;
 pub(crate) const BY_PARSER_LIST: u32 = 2;
+// …and the parser of a streamed fragment (html_stream.rs), at its end tag: as the page's own, but that no style sheet blocks
+// its scripts, its document being none the sheets are in.
+pub(crate) const BY_STREAM: u32 = 3;
 
 impl RealmArena {
     // Whether realm `realm`'s document is sandboxed against scripts (its sandboxed scripts browsing context flag, HTML
@@ -143,7 +146,7 @@ impl RealmArena {
             self.text_lines.remove(&id);
         }
         if !self.ready_to_start(id) {
-            if by == BY_PARSER {
+            if by != BY_SCRIPT {
                 self.leave_preparable(id);
             }
             return PREPARE_NONE;
@@ -169,11 +172,12 @@ impl RealmArena {
     }
     // The parser's script at its end tag that preparing returns from before it is "already started" — no text yet, not
     // connected, a type that runs nothing: the flag its creation set, in place of HTML's parser document, taken back, so
-    // a later change prepares it, as one no parser made.
-    fn leave_preparable(&mut self, id: NodeId) {
-        if let Some(n) = self.get_mut_quietly(id) {
-            n.script_flags &= !SCRIPT_ALREADY_STARTED;
-        }
+    // a later change prepares it, as one no parser made — "force async" where it has no `async` ("If parser document is
+    // non-null and el does not have an async attribute, then set el's force async to true").
+    pub(crate) fn leave_preparable(&mut self, id: NodeId) {
+        let Some(n) = self.get_mut_quietly(id) else { return };
+        let force_async = if n.plain_attr("async").is_none() { SCRIPT_NOT_FORCE_ASYNC } else { 0 };
+        n.script_flags &= !(SCRIPT_ALREADY_STARTED | force_async);
     }
     // Whether preparing the script element `id` goes on to set it "already started": it has a `src` or child text, is
     // connected, and its type runs as something here.
@@ -205,6 +209,8 @@ pub(crate) struct Listed {
     pub(crate) module: bool,
     pub(crate) is_async: bool,
     pub(crate) url: Option<String>,
+    // …by the parser of a streamed fragment, whose own list it is on (html-tree-builder.js `runFragment`).
+    pub(crate) streamed: bool,
 }
 
 // What a script runs by, as its element was when it was prepared: its script text (an inline one's), or the URL its `src`
@@ -232,7 +238,7 @@ impl RealmArena {
     // again (HTML §13.2.7) — with what was decided (`Listed`) and what it fetches now (`Source`: script_lists.rs
     // `parserScriptBegin`). One preparing returns from before it is "already started" is left preparable
     // (`leave_preparable`).
-    pub(crate) fn list_parser_script(&mut self, cid: i32, id: NodeId, doc: NodeId) -> EndTag {
+    pub(crate) fn list_parser_script(&mut self, cid: i32, id: NodeId, doc: NodeId, streamed: bool) -> EndTag {
         let scripting = self.document_states.has_browsing_context(doc);
         let Some(n) = self.get(id) else { return EndTag::Nothing };
         if n.script_flags & SCRIPT_RUN != 0 {
@@ -265,9 +271,11 @@ impl RealmArena {
             return EndTag::Error;
         }
         let source = self.source_of(id, doc);
-        let listed = Listed { module: ty == MODULE, is_async, url: source.name().map(str::to_owned) };
+        let listed = Listed { module: ty == MODULE, is_async, url: source.name().map(str::to_owned), streamed };
         if let Some(state) = self.realm_state_mut(cid) {
-            state.parser_list.push(id);
+            if !streamed {
+                state.parser_list.push(id);
+            }
             state.parser_decided.insert(id, listed.clone());
         }
         EndTag::Listed(listed, source)

@@ -32,6 +32,9 @@ pub(crate) const SCRIPT_TIMING_FILED: u16 = 1 << 9;
 // A `style` attribute whose declarations its document's CSP list blocked (csp.rs `csp_style_attribute_set`): the
 // engine's alone, until the attribute is written again — and a clone's too, which no check of its own is made of.
 pub(crate) const STYLE_ATTRIBUTE_BLOCKED: u16 = 1 << 10;
+// A `<style>` the parser has given the page and is not done with (HTML "on the stack of open elements"): it has no sheet until
+// it is (html_parse.rs `style_closed`) — the engine's alone.
+pub(crate) const STYLE_BEING_PARSED: u16 = 1 << 11;
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     crate::dom::register(scope, ns, "elementFlags", element_flags);

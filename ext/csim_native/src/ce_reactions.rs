@@ -36,8 +36,8 @@ use crate::dom::{dom, nid_arg, realm, realm_id, register, utf16_arg, NodeId};
 
 // A definition's callbacks, by what they are called for — the bindings' order (custom-elements.js `CALLBACKS`); the
 // adopted, form reset and form state restore ones the bindings' alone to enqueue.
-const CONNECTED: usize = 0;
-const DISCONNECTED: usize = 1;
+pub(crate) const CONNECTED: usize = 0;
+pub(crate) const DISCONNECTED: usize = 1;
 const CONNECTED_MOVE: usize = 2;
 #[allow(dead_code)]
 pub(crate) const ADOPTED: usize = 3;
