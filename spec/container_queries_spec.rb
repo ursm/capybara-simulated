@@ -580,4 +580,19 @@ RSpec.describe 'container queries' do
     none = 'rgba(0, 0, 0, 0)'
     expect(got).to eq([[green, none], [black, none], [black, green]])
   end
+
+  it 'resolves them in a length of an SVG element, which goes with its container' do
+    session = visit(
+      '#box { container-type: size; width: 200px; height: 100px } #view { container-type: inline-size }',
+      '<div id=box><svg id=s width=10cqw height=300><rect id=r width=10cqw height=10cqh stroke-width=10cqmin /></svg></div><svg><rect id=n width=10cqw height=5 /></svg>'
+    )
+    session.current_window.resize_to 1000, 500
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const read = () => [s, r, n].map((e) => e.width.baseVal.value).concat(r.getBBox().height, r.getBoundingClientRect().width);
+        return [read(), (box.style.width = '400px', read()), (r.setAttribute('width', 'calc(1cqw + 1px)'), r.getBBox().width)];
+      })()
+    JS
+    expect(got).to eq([[20, 20, 100, 10, 20], [40, 40, 100, 10, 40], 5])
+  end
 end

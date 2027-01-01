@@ -23,6 +23,7 @@ use crate::animations::Target;
 use crate::content_visibility::Contents;
 use crate::dom::{dom, realm, NodeId, RealmArena, GEN_CONTAINERS};
 use crate::style::{AnimationTask, StyleEngine};
+use crate::svg_geometry::Axis;
 
 // A container's size as its queries were answered it.
 type Answer = Size2D<Option<Au>>;
@@ -172,6 +173,22 @@ fn content_size(arena: &RealmArena, id: NodeId, display: &Display) -> Answer {
     }
     let Some([_, _, w, h]) = crate::geometry::own_content_box(arena, id) else { return Answer::default() };
     Size2D::new(Some(Au::from_f64_px(w)), Some(Au::from_f64_px(h)))
+}
+
+// The size along `axis` of the nearest query container of one from `from` up, as the last layout has it, in px without its zoom: what
+// an SVG attribute's `cqw` is of, which no style asks for.
+pub(crate) fn size_around(arena: &RealmArena, from: Option<NodeId>, axis: Axis) -> Option<f64> {
+    std::iter::successors(from, |&id| crate::geometry::flat_parent(arena, id)).find_map(|id| {
+        let style = crate::style::primary_style(arena, id)?;
+        let kind = style.get_box().container_type;
+        let along = matches!(axis, Axis::Vertical) == style.writing_mode.is_vertical();
+        if !(kind.intersects(ContainerType::SIZE) || along && kind.intersects(ContainerType::INLINE_SIZE)) {
+            return None;
+        }
+        let size = content_size(arena, id, &style.get_box().clone_display());
+        let size = if matches!(axis, Axis::Vertical) { size.height } else { size.width };
+        Some(f64::from(style.effective_zoom.unzoom(size?.to_f32_px())))
+    })
 }
 
 // Whether the escape in `css` whose backslash is before `at` is of an ASCII letter.

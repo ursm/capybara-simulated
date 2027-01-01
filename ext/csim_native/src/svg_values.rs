@@ -237,6 +237,9 @@ fn unit_px(scope: &mut v8::PinScope<'_, '_>, element: v8::Local<'_, v8::Value>, 
         crate::walk_ops::lay_out_around(scope, cid, id).ok()?;
         return crate::svg_geometry::percent_in(realm(scope, cid), id, axis);
     }
+    if unit.starts_with("cq") {
+        crate::walk_ops::lay_out_around(scope, cid, id).ok()?;
+    }
     if unit.starts_with('r') {
         let doc = crate::dom::node_document(scope, id)?;
         crate::scroll_boxes::document_element(realm(scope, cid), doc)?;
@@ -246,7 +249,7 @@ fn unit_px(scope: &mut v8::PinScope<'_, '_>, element: v8::Local<'_, v8::Value>, 
     crate::font_resolve::with_style_faces(scope, cid, |scope| {
         crate::rendered::ask_engine(scope, id, |engine, arena, now| {
             let style = engine.computed_style(arena, id, None, now);
-            Lengths::new(arena, style.as_deref()).unit(unit)
+            Lengths::new(arena, style.as_deref()).of(arena.get(id)?).unit(unit)
         })
         .flatten()
         .flatten()

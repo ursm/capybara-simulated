@@ -8,8 +8,8 @@
 // for and noted, to be told (`walk::Faces::for_metrics`), and what was resolved by it asked again (font_resolve.rs
 // `with_style_faces`).
 
-use crate::dom::{NodeData, RealmArena};
-use crate::svg_geometry::number_list;
+use crate::dom::{NodeData, NodeId, RealmArena};
+use crate::svg_geometry::{number_list, Axis};
 use cssparser::{Parser, ParserInput};
 use style::properties::ComputedValues;
 use style::stylesheets::CssRuleType;
@@ -19,11 +19,11 @@ use style_traits::values::specified::AllowedNumericType;
 use style_traits::ToCss as _;
 
 // The units a length has: those SVGLength numbers from 1 (`SVG_LENGTHTYPE_*`, a number's none), and after
-// them the ones it knows no number of: the rest of CSS's (Values 4 §6), but for a container's.
-pub(crate) const UNITS: [&str; 45] = [
+// them the ones it knows no number of: the rest of CSS's (Values 4 §6) and a container's (CSS Conditional 5 §6).
+pub(crate) const UNITS: [&str; 51] = [
     "", "%", "em", "ex", "px", "cm", "mm", "in", "pt", "pc", "q", "ch", "cap", "ic", "lh", "rem", "rex", "rch", "rcap", "ric", "rlh",
     "vw", "vh", "vi", "vb", "vmin", "vmax", "svw", "svh", "svi", "svb", "svmin", "svmax", "lvw", "lvh", "lvi", "lvb", "lvmin", "lvmax",
-    "dvw", "dvh", "dvi", "dvb", "dvmin", "dvmax",
+    "dvw", "dvh", "dvi", "dvb", "dvmin", "dvmax", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax",
 ];
 // A length as [its number, its unit's place in `UNITS`], and so any dimension by its table of units.
 pub(crate) fn length(s: &str) -> Option<[f64; 2]> {
@@ -64,7 +64,7 @@ impl Math {
             } else {
                 CalcNode::parse_length_or_percentage(&context, &mut parser, AllowedNumericType::All, function, AllowAnchorPositioningFunctions::No).ok()?.0.node
             };
-            // (…nor is one of a unit or a function nothing here resolves: a container's, a sibling's)
+            // (…nor is one of a function nothing here resolves: a sibling's)
             Some(Self(node)).filter(|math| parser.is_exhausted() && math.px(|number, _| Some(number)).is_some())
         };
         parsed(false).or_else(|| parsed(true))
@@ -100,14 +100,19 @@ impl Math {
 pub(crate) struct Lengths<'a> {
     pub(crate) arena: Option<&'a RealmArena>,
     pub(crate) style: Option<&'a ComputedValues>,
+    // …and the parent of the element, whose query containers a container's units are of.
+    parent: Option<NodeId>,
 }
 impl<'a> Lengths<'a> {
     pub(crate) fn new(arena: &'a RealmArena, style: Option<&'a ComputedValues>) -> Self {
-        Self { arena: Some(arena), style }
+        Self { arena: Some(arena), style, parent: None }
+    }
+    pub(crate) fn of(self, n: &NodeData) -> Self {
+        Self { parent: n.parent, ..self }
     }
     // The length the attribute `name` of `n` is, in user units, a percentage of `basis`; none where absent or no length.
     pub(crate) fn attr(&self, n: &NodeData, name: &str, basis: f64) -> Option<f64> {
-        self.px(n.shown_attr(name)?, basis)
+        self.of(n).px(n.shown_attr(name)?, basis)
     }
     pub(crate) fn px(&self, text: &str, basis: f64) -> Option<f64> {
         let text = text.trim_ascii();
@@ -130,6 +135,9 @@ impl<'a> Lengths<'a> {
         if let Some(px) = absolute(unit) {
             return Some(px);
         }
+        if let Some(side) = unit.strip_prefix("cq") {
+            return self.container_unit(side);
+        }
         if unit.contains('v') {
             return self.viewport_unit(unit);
         }
@@ -150,6 +158,23 @@ impl<'a> Lengths<'a> {
             _ => crate::style_fonts::initial_figures(),
         };
         Some(figures.map_or_else(|| if matches!(unit, "ex" | "ch") { size / 2.0 } else { size }, |f| f.unit(unit) / f.zoom))
+    }
+    // …of the query containers the element is in, the small viewport where it is in none (CSS Conditional 5 §6).
+    fn container_unit(&self, side: &str) -> Option<f64> {
+        let vertical = self.style.is_some_and(|s| s.writing_mode.is_vertical());
+        let sized = |block: bool| {
+            let axis = if block != vertical { Axis::Vertical } else { Axis::Horizontal };
+            let held = self.arena.and_then(|arena| crate::container_queries::size_around(arena, self.parent, axis));
+            held.map(|size| size / 100.0).or_else(|| self.viewport_unit(if block { "svb" } else { "svi" }))
+        };
+        match side {
+            "w" => sized(vertical),
+            "h" => sized(!vertical),
+            "i" => sized(false),
+            "b" => sized(true),
+            "min" => Some(sized(false)?.min(sized(true)?)),
+            _ => Some(sized(false)?.max(sized(true)?)),
+        }
     }
     // …and of the viewport, the small, the large and the dynamic one (Chrome; Firefox takes no `vi` nor `vb` here, nor any of
     // the three).
@@ -211,7 +236,7 @@ mod tests {
         assert_eq!(read(" calc( 50% + 10px ) "), math("calc(50% + 10px)", 110.0));
         assert_eq!((read("min(1em, 5px)"), read("calc(-5px)"), read("calc(3 * 2)")), (math("min(1em, 5px)", 5.0), math("calc(-5px)", -5.0), math("calc(6)", 6.0)));
         assert_eq!(read("calc(1em + 1vw)").and_then(|(_, px)| px), None);
-        for bad in ["calc(1px + 2deg)", "calc(5px + 3)", "calc(5px) 3", "calc(5px", "var(--x)", "env(x)", "10px", "auto", "", "calc(1cqw)", "calc(1px * sibling-index())"] {
+        for bad in ["calc(1px + 2deg)", "calc(5px + 3)", "calc(5px) 3", "calc(5px", "var(--x)", "env(x)", "10px", "auto", "", "calc(1px * sibling-index())"] {
             assert!(Math::of(bad).is_none(), "{bad}");
         }
     }
