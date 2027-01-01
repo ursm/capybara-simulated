@@ -237,4 +237,19 @@ RSpec.describe 'Scroll boxes' do
       expect(session.evaluate_script('s.scrollTop')).to eq(400)
     end
   end
+
+  # CSS Overflow 3 §3.1: "overflow: clip forbids scrolling entirely", beside an axis that scrolls too (Chrome 159; Firefox 162
+  # makes that `clip` a `hidden`).
+  it 'scrolls no axis that clips beside one that scrolls' do
+    html = <<~HTML
+      <!doctype html><meta charset=utf-8><style>div{width:100px;height:100px}p{margin:0;width:300px;height:300px}</style>
+      <div id=a style="overflow: auto clip"><p></p></div><div id=b style="overflow: clip scroll"><p></p></div><div id=c style="overflow: clip"><p></p></div>
+    HTML
+    session = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [html]] })
+    session.visit '/'
+    got = session.evaluate_script(<<~JS)
+      [a, b, c].map((el) => { el.scrollTo(40, 40); return [getComputedStyle(el).overflow, el.scrollLeft, el.scrollTop]; })
+    JS
+    expect(got).to eq([['auto clip', 40, 0], ['clip scroll', 0, 40], ['clip', 0, 0]])
+  end
 end

@@ -715,15 +715,20 @@ pub(crate) fn clamped_scrolls(arena: &RealmArena, scrollers: &[NodeId]) -> Vec<(
 }
 // The range `id`'s scroll offsets may take in each axis, `[min, max]`: from 0 to how far its region reaches past its
 // scrollport — the viewport for the root, else its padding box — or to 0 from minus that where it scrolls from its far
-// edge — and nowhere where the region fits as it is, which its size to a whole pixel (`scroll_size`) may not. None for a node
-// with no box.
+// edge — and nowhere where the region fits as it is, which its size to a whole pixel (`scroll_size`) may not, or along an
+// axis of `overflow: clip`, which "forbids scrolling entirely" (CSS Overflow 3 §3.1) beside one that scrolls too. None for a
+// node with no box.
 pub(crate) fn scroll_range(arena: &RealmArena, id: NodeId) -> Option<[[f64; 2]; 2]> {
     let ([w, h, from_left, from_top], [port_w, port_h]) = region_and_port(arena, id)?;
-    let span = |size: f64, port: f64, from_start: f64| {
-        let reach = if exceeds_port(size, port) { (size.round() - port).max(0.0) } else { 0.0 };
+    let [still_x, still_y] = match box_style(arena, id).filter(|_| Some(id) != arena.layout_root) {
+        Some(style) => crate::scroll_boxes::overflows(&style).map(|o| o == style::computed_values::overflow_x::T::Clip),
+        None => [false; 2],
+    };
+    let span = |size: f64, port: f64, from_start: f64, still: bool| {
+        let reach = if !still && exceeds_port(size, port) { (size.round() - port).max(0.0) } else { 0.0 };
         if from_start == 1.0 { [0.0, reach] } else { [-reach, 0.0] }
     };
-    Some([span(w, port_w, from_left), span(h, port_h, from_top)])
+    Some([span(w, port_w, from_left, still_x), span(h, port_h, from_top, still_y)])
 }
 // …how far that reaches, to no whole pixel.
 pub(crate) fn scroll_reach(arena: &RealmArena, id: NodeId) -> Option<[f64; 2]> {

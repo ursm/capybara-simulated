@@ -18,7 +18,7 @@ pub(crate) fn document_element(arena: &RealmArena, doc: NodeId) -> Option<NodeId
     arena.get(doc)?.children.iter().copied().find(|&c| arena.get(c).is_some_and(|n| n.kind == NodeKind::Element))
 }
 
-fn overflows(style: &ComputedValues) -> [Overflow; 2] {
+pub(crate) fn overflows(style: &ComputedValues) -> [Overflow; 2] {
     let b = style.get_box();
     [b.overflow_x, b.overflow_y]
 }

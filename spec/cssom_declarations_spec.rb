@@ -289,4 +289,28 @@ RSpec.describe 'CSSOM declaration blocks' do
     JS
     expect(got).to eq([false, false, false, true, true])
   end
+
+  # (Chrome 159 and Firefox 162 each know some of these; the text all of them)
+  it 'takes the highlight and cue pseudo-elements and the time pseudo-classes' do
+    got = page.evaluate_script(<<~'JS')
+      (() => {
+        const style = document.head.appendChild(document.createElement('style'));
+        style.textContent = 'p::target-text, p::spelling-error, p::grammar-error, p::search-text, video::cue, p:past, p:future { color: red }';
+        return style.sheet.cssRules[0]?.selectorText;
+      })()
+    JS
+    expect(got).to eq('p::target-text, p::spelling-error, p::grammar-error, p::search-text, video::cue, p:past, p:future')
+  end
+
+  # (Chrome 159)
+  it 'serializes an outline as its width, style and color, and the count of a steps() resolved' do
+    got = page.evaluate_script(<<~'JS')
+      (() => {
+        const p = document.body.appendChild(document.createElement('p'));
+        p.style.cssText = 'outline: blue dotted 2px; transition-timing-function: steps(calc(2 + sign(10em - 1px)))';
+        return [p.style.outline, getComputedStyle(p).outline, getComputedStyle(p).transitionTimingFunction];
+      })()
+    JS
+    expect(got).to eq(['2px dotted blue', '2px dotted rgb(0, 0, 255)', 'steps(3)'])
+  end
 end
