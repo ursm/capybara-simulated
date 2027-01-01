@@ -346,7 +346,7 @@
 - A `clip-path` of an SVG text takes a click away between characters that are placed apart.
 - `insertOrderedList` and `insertUnorderedList` in a list that holds no item (`<ul><p>`) make it one of the other kind.
 - `insertUnorderedList` and `outdent` keep the comments beside the items they take out in the list that stands, and drop them where none does;
-  a selection of a comment alone changes nothing.
+  a selection of a comment alone changes nothing. A comment beside what they, or `formatBlock`, put in a block stays where it is.
 
 ### Navigation
 

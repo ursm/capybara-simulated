@@ -325,19 +325,28 @@ impl<'s, 'a> Draft<'s, 'a> {
             if nodes.iter().all(|&n| !t.is_visible(n) && !t.is_html(n, &["br"])) {
                 return (Vec::new(), None, false);
             }
+            // (…without the comments at either end but in a list, which stay where they are: Chrome, Firefox)
+            if !t.parent_is_html(nodes[0], &crate::editing_blocks::LISTS) {
+                while t.is_comment(nodes[0]) {
+                    nodes.pop_front();
+                }
+                while t.is_comment(nodes[nodes.len() - 1]) {
+                    nodes.pop_back();
+                }
+            }
             let last = nodes[nodes.len() - 1];
             if let Some(br) = t.arena.sibling(last, 1).filter(|&n| t.is_html(n, &["br"])) {
                 if taken != Taken::Blanks && t.is_inline(last) && !t.is_html(last, &["br"]) {
                     nodes.push_back(br);
                 }
             }
-            // (…the white space round the items of a list left where it is, and that between blocks: Chrome, Firefox)
+            // (…the white space round the items of a list left where it is, and that between blocks, and a comment: Chrome, Firefox)
             let listed = t.parent_is_html(last, &crate::editing_blocks::LISTS);
             let left = listed || taken == Taken::LineEnd;
-            while let Some(before) = t.arena.sibling(nodes[0], -1).filter(|&n| !left && !t.is_visible(n) && !t.is_html(n, &["br"]) && !t.is_space_by_block(n, -1)) {
+            while let Some(before) = t.arena.sibling(nodes[0], -1).filter(|&n| !left && !t.is_visible(n) && !t.is_comment(n) && !t.is_html(n, &["br"]) && !t.is_space_by_block(n, -1)) {
                 nodes.push_front(before);
             }
-            while let Some(after) = t.arena.sibling(nodes[nodes.len() - 1], 1).filter(|&n| !left && !t.is_visible(n) && (taken == Taken::Around || !t.is_html(n, &["br"])) && !t.is_space_by_block(n, 1)) {
+            while let Some(after) = t.arena.sibling(nodes[nodes.len() - 1], 1).filter(|&n| !left && !t.is_visible(n) && !t.is_comment(n) && (taken == Taken::Around || !t.is_html(n, &["br"])) && !t.is_space_by_block(n, 1)) {
                 nodes.push_back(after);
             }
             let ends = [(nodes[0], -1), (nodes[nodes.len() - 1], 1)];

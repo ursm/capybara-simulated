@@ -1165,7 +1165,7 @@ impl Terms<'_> {
     pub(crate) fn is_between_items(&self, id: NodeId) -> bool {
         self.is_comment(id) || self.is_blank(id)
     }
-    fn is_comment(&self, id: NodeId) -> bool {
+    pub(crate) fn is_comment(&self, id: NodeId) -> bool {
         self.kind(id) == Some(NodeKind::Comment)
     }
     // Whether a text holds white space alone.

@@ -608,6 +608,15 @@ RSpec.describe "execCommand's draft algorithms" do
     ['<ul><!--a--><!--b--><li>[x]</li><!--c--><li>y</li></ul>', [%w[insertUnorderedList]], 'x<ul><!--a--><!--b--><!--c--><li>y</li></ul>', 'F']
   )
   shapes(
+    'leaves a comment beside what it puts in a block where it is',
+    ['<!--a--><p>[x]</p><!--b-->', [%w[insertUnorderedList]], '<!--a--><ul><li>x</li></ul><!--b-->', 'F'],
+    ['<!--a--><p>[x]</p><!--b--><p>y</p>', [%w[insertUnorderedList], %w[insertUnorderedList]], '<!--a-->x<!--b--><p>y</p>', 'F'],
+    ['<ol><li>y</li><li>[x]</li></ol><!--a-->', [%w[insertUnorderedList]], '<ol><li>y</li></ol><ul><li>x</li></ul><!--a-->', 'CF'],
+    ['<ol><li>p</li></ol><!--a-->[x]', [%w[insertUnorderedList]], '<ol><li>p</li></ol><!--a--><ul><li>x</li></ul>', 'CF'],
+    ['<!--a-->[x]', [%w[formatBlock h3]], '<!--a--><h3>x</h3>', 'CF'],
+    ['<p>[x]</p><!--a--><p>y</p>', [%w[formatBlock blockquote]], '<blockquote>x</blockquote><!--a--><p>y</p>', 'CF']
+  )
+  shapes(
     'leaves the comments round the items it takes in the list that stands, and a list none of whose items it is given as it is',
     ['<ul><li>x</li>{<!--a--><li>y]</li><li>z</li></ul>', [%w[insertUnorderedList]], '<ul><li>x</li><!--a--></ul>y<ul><li>z</li></ul>', 'F'],
     ['<ul><li>[x</li><!--a-->}<li>y</li></ul>', [%w[insertUnorderedList]], 'x<ul><!--a--><li>y</li></ul>', 'F'],
