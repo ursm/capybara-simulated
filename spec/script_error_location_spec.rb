@@ -48,6 +48,23 @@ RSpec.describe 'script error locations' do
     expect(s.evaluate_script('seen')).to eq(['http://www.example.com/js/a.js', 1, 29])
   end
 
+  # (Chrome, Firefox: the document's line, a syntax error's and an error's stack too)
+  it 'reports an inline module’s exception at the line of its document' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!DOCTYPE html><meta charset="utf-8">
+      <script>window.seen = []; addEventListener('error', (e) => seen.push([e.lineno, e.error.name, /:(\\d+):\\d+/.exec(e.error.stack)?.[1]]))</script>
+      <script type="module">
+        const here = 1;
+        missing();
+      </script>
+
+      <script type="module">let twice;
+        let twice;</script>
+    HTML
+    s.visit '/'
+    expect(s.evaluate_script('seen').sort).to eq([[5, 'ReferenceError', '5'], [9, 'SyntaxError', nil]])
+  end
+
   it 'reports a large external script’s exception and syntax error, and a lexical one’s, as a small one’s' do
     s = simulated_session(app)
     s.visit '/big'

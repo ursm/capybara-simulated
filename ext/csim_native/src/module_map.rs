@@ -404,6 +404,10 @@ pub(crate) fn begin_script(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: crate
         }
         (None, Some(source)) => {
             let base = arena.document_base_url(doc);
+            // (…compiled as far down its document as its text begins, where the parser made it, so that its errors name the
+            // lines they are on)
+            let above = arena.text_lines.remove(&el).unwrap_or(0).saturating_sub(1) as usize;
+            let source = format!("{}{source}", "\n".repeat(above));
             begin_inline(scope, cid, source, base, options, began)?
         }
         (None, None) => None,
