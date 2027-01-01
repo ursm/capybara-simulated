@@ -614,6 +614,28 @@ RSpec.describe 'painted boxes' do
     expect_pixels(shot(session), {[50, 30] => red, [110, 15] => lime, [150, 15] => blue, [110, 30] => blue})
   end
 
+  # (…as a hit on them has it: paint_order_spec.rb)
+  it 'draws the lines of a link after the block it is broken around over the text in that, and a text over the box before it' do
+    session = visit(<<~HTML, css: '* { font: 20px/20px Ahem; margin: 0 } a { background: lime; color: transparent } div { color: blue } i { background: red; color: transparent }')
+      <a href="#">X<div style="margin-bottom:-10px">XXX</div>X</a><p>X<i style="margin-right:-20px">XX</i>X</p>
+    HTML
+    expect_pixels(shot(session), {[10, 15] => lime, [10, 25] => blue, [10, 35] => lime, [30, 35] => blue, [30, 60] => red, [50, 60] => black})
+  end
+
+  it 'draws the lines of a link after the block it is broken around over those of the inline box it is in' do
+    session = visit(<<~HTML, css: 'body { margin: 0 } * { font: 20px/20px Ahem; color: transparent } span { background: red } a { background: lime }')
+      <span>X<a href="#">X<div>X</div>X</a>X</span>
+    HTML
+    expect_pixels(shot(session), {[10, 10] => red, [30, 10] => lime, [10, 50] => lime, [30, 50] => red})
+  end
+
+  it 'draws no background of an inline box behind a block it is broken around that is wider than where the two are' do
+    session = visit(<<~HTML, css: 'body { margin: 0 20px } * { font: 20px/20px Ahem } span { background: lime; color: blue } div { margin: 0 -10px; background: red }')
+      <span><div>XX</div>X</span>
+    HTML
+    expect_pixels(shot(session), {[15, 10] => blue, [30, 10] => blue, [100, 10] => red, [30, 30] => blue, [50, 30] => page})
+  end
+
   # `background-clip: border-area` (CSS Backgrounds 4 §2.4): what the borders cover, whatever their colour — a dash's gap and
   # the middle of a double one none of it — and the text besides, where it says both.
   it 'clips a background to the borders, and to the borders and the text' do

@@ -207,4 +207,21 @@ RSpec.describe 'click activation' do
     s.find('#b').click
     expect(s.evaluate_script('L')).to eq(%w[b:mousedown b:mouseup])
   end
+
+  # (…the summary of its UA shadow tree, HTML §15.5.5: a click of the user's on its line has the `<details>` for its target, and
+  # toggles it, where one on what it holds, or a script's, does not. Chrome 159, Firefox 162)
+  it 'opens and closes a details that has no summary by the line that stands in for one' do
+    s = simulated_session(->(_env) {
+      [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><style>body { margin: 0 }</style><details id=d><div style="height:200px">held</div></details>']]
+    })
+    s.visit '/'
+    opened = -> { s.evaluate_script("document.getElementById('d').open") }
+    s.find('#d').click
+    expect(opened.()).to be(true)
+    s.find('#d').click
+    s.execute_script("document.getElementById('d').click()")
+    expect(opened.()).to be(true)
+    s.find('#d').click(x: 0, y: -100)
+    expect(opened.()).to be(false)
+  end
 end

@@ -144,7 +144,8 @@ fn source_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     if !javascript_due_of(arena, cid, navigation) {
         return;
     }
-    let container = arena.live_container(cid).filter(|_| queued.framed);
+    let frame = arena.live_container(cid);
+    let container = frame.filter(|_| queued.framed);
     let asking = |scope: &mut v8::PinScope<'_, '_>, place: Option<crate::csp::Place>| {
         for r in [cid, queued.source] {
             if !realm(scope, cid).is_dropped(r) {

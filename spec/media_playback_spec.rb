@@ -225,8 +225,7 @@ RSpec.describe 'Media playback' do
       v.load();
       state();
       v.play().catch(() => {});
-      await null;
-      await null;
+      await new Promise((r) => v.addEventListener('loadstart', r, { once: true }));
       state();
       log('none', document.querySelectorAll(names.map((s) => 'p:' + s)).length);
     JS

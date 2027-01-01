@@ -69,18 +69,24 @@ impl CanvasFilter {
         self.reach() + region.clamp(0.0, PAST)
     }
     // The picture `rgba` of `size` px, its corner at `corner` of a canvas of `canvas` px, taken through it: whether an image
-    // that taints a canvas is in what comes out.
+    // that taints a canvas is in what comes out, or a colour made of `currentcolor` (Chrome 159 and Firefox 162).
     pub(crate) fn take(&self, scope: &mut v8::PinScope<'_, '_>, rgba: &mut [u8], corner: [f64; 2], size: [usize; 2], canvas: [usize; 2]) -> Result<bool, Oom> {
+        let mut colored = false;
         let steps: Vec<Step> = self.functions.iter().filter_map(|f| match f {
             Filter::Url(url) => {
                 let of = self.applied(scope, corner, size, canvas)?;
-                with_element(scope, &of, url, |engine, arena, filter| crate::svg_paint::filter_document(arena, engine, &of, filter, false).map(Step::Svg))
+                let (document, current) = with_element(scope, &of, url, |engine, arena, filter| {
+                    let document = crate::svg_paint::filter_document(arena, engine, &of, filter, false)?;
+                    Some((document, crate::svg_paint::shows_current_color(arena, filter)))
+                })?;
+                colored |= current;
+                Some(Step::Svg(document))
             }
             _ => function_step(f, &IDENTITY, &AbsoluteColor::BLACK),
         }).collect();
         filtered(scope, rgba, size[0], &steps, Edges::Held)?;
         let arena = &crate::dom::dom(scope).arena;
-        Ok(steps.iter().any(|step| step.images().iter().any(|image| match &image.of {
+        Ok(colored || steps.iter().any(|step| step.images().iter().any(|image| match &image.of {
             Source::Element(el) => arena.fe_image_taints(*el),
             Source::Held(held) => held.as_ref().is_some_and(|held| held.tainted),
         })))

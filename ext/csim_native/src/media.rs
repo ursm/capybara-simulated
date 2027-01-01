@@ -676,7 +676,9 @@ fn media_source_inserted(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
     let Some((_, resumed)) = crate::dom::dom(scope).arena.source_inserted(media, source) else { return };
     select_soon(scope, cid, media, host, resumed);
 }
-// …the rest of the algorithm awaiting the stable state (a microtask) under the current load — `resumed`, its children
+// …the rest of the algorithm awaiting the stable state — HTML has "the user agent must queue a microtask"; Chrome 159 and Firefox
+// 162 both select once the task is over, whatever checkpoints, scripts of the parser's and listeners are still to come in it
+// (media_state_spec.rb) — under the current load — `resumed`, its children
 // mode's search for the next candidate going on.
 fn select_soon(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, host: v8::Local<'_, v8::Function>, resumed: bool) {
     let load = crate::dom::dom(scope).arena.media(id).load;
@@ -690,7 +692,7 @@ fn select_soon(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, host: v8:
     ];
     let data = v8::Array::new_with_elements(scope, &items);
     let Some(step) = v8::Function::builder(run_select).data(data.into()).build(scope) else { return };
-    crate::dom::call_host_step(scope, "queueMicrotask", &[step.into()]);
+    crate::timers::queue_next(scope, cid, step);
 }
 fn run_select(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(data) = v8::Local::<v8::Array>::try_from(args.data()) else { return };

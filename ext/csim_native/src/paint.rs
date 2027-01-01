@@ -521,7 +521,7 @@ struct Painter<'a> {
     stencil: bool,
     // What the page's text is, by what asks for it, each found once: the boxes with some in each box whose background is
     // clipped to it (`texts_by_box`), and the baselines of the lines of each box that holds some itself (paint/text.rs).
-    texts_in: Option<FxHashMap<NodeId, Vec<NodeId>>>,
+    texts_in: Option<FxHashMap<NodeId, Vec<usize>>>,
     baselines: Option<FxHashMap<u64, Vec<f64>>>,
     // The block whose first line is being painted as one picture (`Faded`).
     on_line: Option<NodeId>,
@@ -786,7 +786,7 @@ impl Painter<'_> {
         self.keep_part(el, part, &mut pieces);
         let cells = if background { tables::cell_pieces(self.arena, el, &s, r, &map) } else { None };
         // (…all of them with the first piece)
-        let background = background && (cells.is_none() || !matches!(part, Some(Part::Piece(1..))));
+        let background = background && (cells.is_none() || !matches!(part, Some(Part::Piece(1..) | Part::Rest(true))));
         for (at, pieces) in self.clipped_apart(el, &pieces, cells.is_none()) {
             self.clipped_at(el, at, m, false, |p| {
                 if cast > 0.0 {
@@ -829,9 +829,16 @@ impl Painter<'_> {
     // Of the `pieces` of `el`, those in `part`.
     fn keep_part(&self, el: NodeId, part: Option<Part>, pieces: &mut Vec<edges::Piece>) {
         let first = self.arena.on_first_line.get(&el).copied().unwrap_or(0);
+        // (…how many of its lines' are before the last block it is broken around)
+        let rest = || {
+            let [before, _] = crate::hit_test::line_after_blocks(self.arena, el)?;
+            Some(edges::lines_and_block_runs(self.arena, el, before).0.len())
+        };
+        let rest = if matches!(part, Some(Part::Rest(_))) { rest().unwrap_or(usize::MAX) } else { usize::MAX };
         pieces.retain(|piece| match part {
             Some(Part::Line(on)) => (piece.place < first) == on,
             Some(Part::Piece(at)) => piece.place == at,
+            Some(Part::Rest(on)) => (piece.place >= rest) == on,
             None => true,
         });
     }
@@ -1054,7 +1061,7 @@ impl Painter<'_> {
     }
     // …layer `i`, each rectangle of it told to `reaches` — its text's no more than its lines', where that is `measured`.
     fn reached_by(&mut self, page: &Page<'_>, i: usize, everywhere: [f64; 4], measured: bool, reaches: &mut impl FnMut([f64; 4])) {
-        let (Layer::Box(el) | Layer::Content(el) | Layer::Outline(el) | Layer::Collapsed(el)) = page.layers[i] else { return };
+        let Some(el) = page.drawn_by(i) else { return };
         if self.root == Some(el) {
             reaches(everywhere);
         }
@@ -1062,16 +1069,16 @@ impl Painter<'_> {
             // (…its shadows, its border image and its outline with it)
             if let Some((r, s)) = crate::geometry::laid_out_box(self.arena, el).zip(crate::geometry::box_style(self.arena, el)) {
                 let ink = match page.layers[i] {
-                    Layer::Box(_) => around(shadows::shadowed(&s, r), grown(r, borders::image_reach(&s))),
+                    Layer::Box(_) | Layer::Rest(_) => around(shadows::shadowed(&s, r), grown(r, borders::image_reach(&s))),
                     Layer::Outline(_) => grown(r, borders::outline_reach(&s)),
                     _ => r,
                 };
                 reaches(self.bounds(ink, m));
             }
         }
-        let Some(content) = page.contents.get(&el).filter(|_| matches!(page.layers[i], Layer::Content(_))) else { return };
+        let Some(content) = page.content(i) else { return };
         if let Some(line) = page.faded.get(&el) {
-            let around = self.groups_of(page.layers[i]).len();
+            let around = self.groups_of(Some(el)).len();
             let groups = self.groups_in(page, &line.layers);
             self.reached(page, &line.layers, &groups, around).into_iter().for_each(&mut *reaches);
         }
@@ -1154,7 +1161,7 @@ impl Painter<'_> {
             let filters = (0..of.len()).filter(|&depth| *filtering.entry(of[depth]).or_insert_with_key(filters)).collect();
             Groups { of, filters }
         };
-        order.iter().map(|&i| self.groups_of(page.layers[i])).map(groups).collect()
+        order.iter().map(|&i| self.groups_of(page.drawn_by(i))).map(groups).collect()
     }
     // …each of the layers in the `groups` named for it, outermost first, the first `depth` of them being painted.
     fn paint_grouped(&mut self, page: &Page<'_>, order: &[usize], groups: &[Groups], depth: usize) {
@@ -1202,13 +1209,12 @@ impl Painter<'_> {
         }
         shown
     }
-    // The boxes drawn as one picture a layer is of, or in, outermost first — as many as nest: in more, the innermost follows
+    // The boxes drawn as one picture `el` is, or is in, outermost first — as many as nest: in more, the innermost follows
     // the outermost ones, and those between them are its opacity's (`opacity_within`), their other effects left out, and what
     // they draw themselves each a picture of its own.
-    fn groups_of(&mut self, layer: Layer) -> Vec<NodeId> {
-        let (Layer::Box(el) | Layer::Content(el) | Layer::Outline(el) | Layer::Collapsed(el)) = layer else { return Vec::new() };
+    fn groups_of(&mut self, el: Option<NodeId>) -> Vec<NodeId> {
         let mut out = Vec::new();
-        let mut at = Some(el);
+        let mut at = el;
         while let Some(group) = at.and_then(|el| self.grouped_by(el)) {
             out.push(group);
             at = crate::geometry::render_parent(self.arena, group);
@@ -1254,13 +1260,17 @@ impl Painter<'_> {
                     if self.root == Some(el) {
                         self.paint_root(page, el);
                     } else {
-                        self.paint_box(page, el, part);
+                        self.paint_box(page, el, part.or_else(|| page.rests.contains(&el).then_some(Part::Rest(false))));
                     }
                     // (…with the last piece of one broken over other columns, over all of them)
                     let pieces = page.pieces.get(&i).and_then(|_| crate::geometry::column_pieces(self.arena, el)).map_or(0, <[_]>::len);
                     if page.pieces.get(&i).is_none_or(|piece| piece + 1 == pieces) {
                         self.paint_column_rules(el);
                     }
+                    continue;
+                }
+                Layer::Rest(el) => {
+                    self.paint_box(page, el, Some(Part::Rest(true)));
                     continue;
                 }
                 Layer::Outline(el) => {
@@ -1275,10 +1285,10 @@ impl Painter<'_> {
                     self.paint_backdrop(el);
                     continue;
                 }
-                Layer::BlockRun(_) | Layer::Text(_) => continue,
-                Layer::Content(el) => el,
+                Layer::BlockRun(_) => continue,
+                Layer::Content(_) | Layer::Text(_) => page.drawn_by(i),
             };
-            let Some(c) = page.contents.get(&el) else { continue };
+            let Some((el, c)) = el.zip(page.content(i)) else { continue };
             match c.replaced {
                 Some(Replaced::Bitmap) => self.paint_bitmap(el),
                 Some(Replaced::Svg) => self.paint_svg(page, el),
@@ -1311,7 +1321,7 @@ impl Painter<'_> {
         match page.faded.get(&el) {
             Some(line) => self.group(line.opacity, self.everywhere(), |p| {
                 draw(p);
-                let around = p.groups_of(Layer::Content(el)).len();
+                let around = p.groups_of(Some(el)).len();
                 let groups = p.groups_in(page, &line.layers);
                 let outer = p.on_line.replace(el);
                 p.paint_grouped(page, &line.layers, &groups, around);
@@ -1342,8 +1352,8 @@ impl Painter<'_> {
         if self.texts_in.is_none() {
             self.texts_in = Some(self.texts_by_box(page));
         }
-        for id in self.texts_in.as_ref().and_then(|texts| texts.get(&el)).cloned().unwrap_or_default() {
-            if let Some(content) = page.contents.get(&id) {
+        for i in self.texts_in.as_ref().and_then(|texts| texts.get(&el)).cloned().unwrap_or_default() {
+            if let Some((id, content)) = page.drawn_by(i).zip(page.content(i)) {
                 let rows: Vec<_> = content.rows.iter().copied().filter(|(_, owner)| owner.first_line || !first_line).collect();
                 self.paint_runs(page.painted, &rows, id);
             }
@@ -1351,18 +1361,18 @@ impl Painter<'_> {
         self.list.clips(Vec::new());
         self.stencil = was;
     }
-    // The boxes with text in each box whose background, or its first line's, is clipped to it, in the order they paint.
-    fn texts_by_box(&mut self, page: &Page<'_>) -> FxHashMap<NodeId, Vec<NodeId>> {
+    // The layers of text in each box whose background, or its first line's, is clipped to it.
+    fn texts_by_box(&mut self, page: &Page<'_>) -> FxHashMap<NodeId, Vec<usize>> {
         let mut clips: FxHashMap<NodeId, bool> = FxHashMap::default();
-        let mut out: FxHashMap<NodeId, Vec<NodeId>> = FxHashMap::default();
-        for layer in &page.layers {
-            let Layer::Content(id) = *layer else { continue };
+        let mut out: FxHashMap<NodeId, Vec<usize>> = FxHashMap::default();
+        for i in 0..page.layers.len() {
+            let Some(id) = page.drawn_by(i).filter(|_| page.content(i).is_some()) else { continue };
             for at in std::iter::successors(Some(id), |&at| crate::geometry::render_parent(self.arena, at)) {
                 if *clips.entry(at).or_insert_with(|| {
                     let own = self.style(at, None);
                     own.is_some_and(|s| background::is_through_text(&s) || self.engine.first_line_around(self.arena, at, &s).is_some_and(|(_, first)| background::is_through_text(&first)))
                 }) {
-                    out.entry(at).or_default().push(id);
+                    out.entry(at).or_default().push(i);
                 }
             }
         }
@@ -1554,6 +1564,8 @@ struct Page<'a> {
     painted: &'a Painted,
     layers: Vec<Layer>,
     contents: FxHashMap<NodeId, Content>,
+    // …of a text drawn in its own turn, after the boxes before it (`Layer::Text`), the box it is in.
+    text_boxes: FxHashMap<NodeId, NodeId>,
     inside: FxHashMap<NodeId, Vec<usize>>,
     // The first lines an `opacity` of their `::first-line`'s fades, each by its block — and the layers some of which is on one of
     // those, painted once with it and once without.
@@ -1561,13 +1573,17 @@ struct Page<'a> {
     split: FxHashMap<usize, NodeId>,
     // The layers that are one piece of a box broken over columns, and which.
     pieces: FxHashMap<usize, usize>,
+    // The inline boxes what is after whose last block is a layer of its own (`Layer::Rest`).
+    rests: FxHashSet<NodeId>,
 }
 // What is drawn of a box in several pieces, in one turn: those on the first line it is split over, or those that are not
-// (`Page::split`), or one of those over columns (`Page::pieces`).
+// (`Page::split`), one of those over columns (`Page::pieces`), or those after the blocks it is broken around, or those before
+// (`Page::rests`).
 #[derive(Clone, Copy)]
 enum Part {
     Line(bool),
     Piece(usize),
+    Rest(bool),
 }
 // A first line drawn as one picture, all that is on it (CSS Pseudo-Elements 4 §2.1: a box around it) — Firefox's, where Chrome
 // leaves the opacity out: how opaque, and the layers on it but its block's own text, in the order they paint.
@@ -1585,9 +1601,20 @@ struct Content {
 }
 
 impl Page<'_> {
+    // The element layer `i` is drawn with, whose transforms, clips and effects it has: none for a backdrop's.
+    fn drawn_by(&self, i: usize) -> Option<NodeId> {
+        drawn_by(self.layers[i], &self.text_boxes)
+    }
+    // …and the content it draws, where it is one of content.
+    fn content(&self, i: usize) -> Option<&Content> {
+        match self.layers[i] {
+            Layer::Content(id) | Layer::Text(id) => self.contents.get(&id),
+            _ => None,
+        }
+    }
     // Whether layer `i` is painted in its own turn, some of it at least: what of it is on a faded first line is its line's.
     fn in_own_turn(&mut self, arena: &RealmArena, i: usize) -> bool {
-        let (Layer::Box(el) | Layer::Content(el) | Layer::Outline(el) | Layer::Collapsed(el)) = self.layers[i] else { return true };
+        let Some(el) = self.drawn_by(i) else { return true };
         // (…the outermost box around it, itself included, that is no inline one — an image is none — and whether that is part of a
         // line, whole: an atomic one on it, or a float or an out-of-flow one written on it, wherever it is)
         let mut holder: Option<(NodeId, bool)> = None;
@@ -1611,8 +1638,8 @@ impl Page<'_> {
                     let on = arena.get(holder).and_then(|n| crate::geometry::laid(arena, n)).is_some_and(|b| b.on_first_line);
                     (on, !on)
                 }
-                None if matches!(self.layers[i], Layer::Content(_)) => {
-                    let mut rows = self.contents.get(&el).into_iter().flat_map(|c| &c.rows).map(|(_, owner)| owner.first_line);
+                None if self.content(i).is_some() => {
+                    let mut rows = self.content(i).into_iter().flat_map(|c| &c.rows).map(|(_, owner)| owner.first_line);
                     (rows.clone().any(|first| first), rows.any(|first| !first))
                 }
                 None => {
@@ -1635,10 +1662,17 @@ impl Page<'_> {
     }
 }
 
+fn drawn_by(layer: Layer, text_boxes: &FxHashMap<NodeId, NodeId>) -> Option<NodeId> {
+    match layer {
+        Layer::Box(el) | Layer::Content(el) | Layer::Outline(el) | Layer::Collapsed(el) | Layer::Rest(el) => Some(el),
+        Layer::Text(text) => text_boxes.get(&text).copied(),
+        Layer::BlockRun(_) | Layer::Backdrop(_) => None,
+    }
+}
+
 // The `<foreignObject>` a layer's element is, or is inside — none for one in the top layer, which paints over the page.
-fn foreign_object_of(arena: &RealmArena, layer: Layer) -> Option<NodeId> {
-    let (Layer::Box(id) | Layer::Content(id) | Layer::Outline(id) | Layer::Collapsed(id)) = layer else { return None };
-    std::iter::successors(Some(id), |&at| crate::geometry::render_parent(arena, at))
+fn foreign_object_of(arena: &RealmArena, drawn_by: Option<NodeId>) -> Option<NodeId> {
+    std::iter::successors(drawn_by, |&at| crate::geometry::render_parent(arena, at))
         .find(|&at| arena.get(at).is_some_and(crate::svg_geometry::is_foreign_object))
 }
 
@@ -1652,7 +1686,7 @@ enum On {
 }
 
 // The display list of the document of realm `cid`, whose state `arena` holds, in the `view` it is painted in.
-fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted, highlights: Option<&Highlights>, cid: i32, view: View, on: On, now: f64) -> List {
+fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted, prior: Option<&crate::walk::Prior>, highlights: Option<&Highlights>, cid: i32, view: View, on: On, now: f64) -> List {
     let root = arena.realm_document(cid).and_then(|doc| arena.first_element_child(doc));
     let mut p = Painter { arena, engine, now, view, list: List::under(view.map), skipped: Default::default(), cid, root, propagated: None, grouped: Default::default(), isolated: Default::default(), boxes: Default::default(), within: None, cut: Vec::new(), blurs: HashMap::new(), stencil: false, texts_in: None, baselines: None, on_line: None, highlights, highlight_styles: HashMap::new() };
     p.paint_canvas(on);
@@ -1681,6 +1715,27 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
             content(&mut layers, &mut contents, box_owner).rows.push((row, owner));
         }
     }
+    // (…the text after a box in the one they are in over that, as a hit has it: each in its own turn — but of a block whose first
+    // line is drawn apart, or whose boxes are all a `<br>`'s, which draw nothing)
+    let drawn = |&c: &NodeId| !arena.get(c).is_some_and(|n| n.is_html_named("br") && crate::geometry::laid(arena, n).is_none());
+    let mut text_boxes = FxHashMap::default();
+    let mixed: Vec<NodeId> = contents.keys().copied().filter(|&el| crate::geometry::box_children(arena, el).iter().any(drawn) && painted.first_lines.iter().all(|line| line.block != el)).collect();
+    if !mixed.is_empty() {
+        let painting = crate::hit_test::Painting::new(arena, Some(&*p.engine));
+        arena.with_text(prior, |g| {
+            for el in mixed {
+                let rows = contents.get_mut(&el).map(|content| std::mem::take(&mut content.rows)).unwrap_or_default();
+                for row in rows {
+                    let text = painted.places(row.0).and_then(|(run, [from, _])| arena.text_of_run(g, run, from));
+                    let text = text.filter(|&text| painting.follows_a_box(text, el));
+                    if let Some(text) = text && text_boxes.insert(text, el).is_none() {
+                        layers.push(Layer::Text(text));
+                    }
+                    contents.entry(text.unwrap_or(el)).or_default().rows.push(row);
+                }
+            }
+        });
+    }
     let mut faded = FxHashMap::default();
     for &FirstLine { block, rect } in &painted.first_lines {
         let Some((_, style)) = p.style(block, None).and_then(|own| p.engine.first_line_around(p.arena, block, &own)) else { continue };
@@ -1695,6 +1750,7 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
         }
     }
     // (…and the boxes blended with what is behind them, those that show it filtered, and those drawn through a `<filter>`)
+    let mut rests = FxHashSet::default();
     let (mut blended, mut through, mut referring) = (Vec::new(), Vec::new(), Vec::new());
     if let Some(root) = root {
         // (…in tree order, a shadow tree before its host's children; the root's box is under them all: below)
@@ -1703,6 +1759,11 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
             if crate::geometry::laid_out_box(arena, n).is_some() {
                 if n != root {
                     layers.push(Layer::Box(n));
+                }
+                // (…but of one whose lines a faded `::first-line` splits)
+                if painted.first_lines.is_empty() && crate::hit_test::line_after_blocks(arena, n).is_some() {
+                    layers.push(Layer::Rest(n));
+                    rests.insert(n);
                 }
                 if let Some(s) = crate::geometry::box_style(arena, n) {
                     if borders::has_outline(&s) {
@@ -1778,7 +1839,7 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
         layers.push(Layer::Box(root));
     }
     if arena.foreign_laid {
-        own.retain(|&i| match foreign_object_of(arena, layers[i]) {
+        own.retain(|&i| match foreign_object_of(arena, drawn_by(layers[i], &text_boxes)) {
             Some(object) => {
                 inside.entry(object).or_default().push(i);
                 false
@@ -1786,7 +1847,7 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
             None => true,
         });
     }
-    let mut page = Page { painted, layers, contents, inside, faded, split: FxHashMap::default(), pieces };
+    let mut page = Page { painted, layers, contents, text_boxes, inside, faded, split: FxHashMap::default(), pieces, rests };
     if !page.faded.is_empty() {
         own.retain(|&i| page.in_own_turn(arena, i));
     }
@@ -1799,7 +1860,7 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
 // pixels, on nothing: the picture is transparent where it draws none.
 pub(crate) fn list_apart(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted, map: [f64; 6], [w, h]: [f64; 2]) -> List {
     let cid = arena.cur();
-    display_list(arena, engine, painted, None, cid, View::of(map, [w, h]), On::Nothing, 0.0)
+    display_list(arena, engine, painted, None, None, cid, View::of(map, [w, h]), On::Nothing, 0.0)
 }
 // Whether the box of the root `root` of such a document has more to it than a background colour.
 pub(crate) fn is_decorated(arena: &RealmArena, root: NodeId) -> bool {
@@ -1833,9 +1894,10 @@ fn list_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, view: View, on: On) -> Op
     for last in [false, true] {
         let d = crate::dom::dom(scope);
         let (engine, arena) = (d.styles.get_mut(&cid)?, d.arena.enter_known(cid)?);
+        let prior = d.walk_reuse.get(&cid).and_then(|r| r.last());
         // (…what the paint's own recording pass placed, taken: none where it laid nothing out)
         let painted = painted.get_or_insert_with(|| arena.painted.take().unwrap_or_default());
-        let mut list = crate::deep_stack::on_deep_stack(|| display_list(arena, engine, painted, highlights.as_ref(), cid, view, on, now));
+        let mut list = crate::deep_stack::on_deep_stack(|| display_list(arena, engine, painted, prior, highlights.as_ref(), cid, view, on, now));
         if last || !crate::font_resolve::teach_style_faces(scope, cid) {
             paint_frames(scope, &mut list);
             return Some(list);

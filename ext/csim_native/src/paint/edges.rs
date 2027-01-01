@@ -3,9 +3,7 @@
 // of its border edge that its backgrounds, borders, shadows and outline are of (CSS Backgrounds 3).
 
 use style::computed_values::box_decoration_break::T as BoxDecorationBreak;
-use style::computed_values::float::T as Float;
 use style::properties::ComputedValues;
-use style::values::specified::box_::DisplayOutside;
 
 use super::IDENTITY;
 use crate::canvas::Region;
@@ -14,7 +12,6 @@ use crate::clip_path::{border_radii, declared_radii, fitted};
 use crate::dom::{NodeId, RealmArena};
 use crate::geometry::BorderArea;
 use crate::svg_geometry::Shape;
-use crate::walk::WalkDisplay;
 
 // A rectangle `[x, y, w, h]` with rounded corners, their radii from the top left clockwise.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -259,11 +256,11 @@ pub(super) fn snapped([x, y, w, h]: [f64; 4], by: [f64; 2]) -> [f64; 4] {
     [left, top, far(left, x + w, by[0], w), far(top, y + h, by[1], h)]
 }
 
-// The fragments of the inline box `el` that are of lines, and those of the runs of blocks it is broken around.
-fn lines_and_block_runs(arena: &RealmArena, el: NodeId, fragments: &[[f64; 4]]) -> (Vec<[f64; 4]>, Vec<[f64; 4]>) {
-    let blocks = blocks_in(arena, el);
-    let of_line = |f: &[f64; 4]| !blocks.iter().any(|b| b[0] >= f[0] - 0.01 && b[1] >= f[1] - 0.01 && b[0] + b[2] <= f[0] + f[2] + 0.01 && b[1] + b[3] <= f[1] + f[3] + 0.01);
-    fragments.iter().copied().partition(of_line)
+// The fragments of the inline box `el` that are of lines, and those of the runs of blocks it is broken around, as the layout
+// has both in order.
+pub(super) fn lines_and_block_runs(arena: &RealmArena, el: NodeId, fragments: &[[f64; 4]]) -> (Vec<[f64; 4]>, Vec<[f64; 4]>) {
+    let mut runs = arena.block_runs.get(&el).into_iter().flatten().peekable();
+    fragments.iter().copied().partition(|fragment| runs.next_if(|&run| run == fragment).is_none())
 }
 // What a mask of the inline box `el` is placed in and shows of the runs of blocks it is broken around: each a box of its own,
 // with no border or padding (Chrome 159 and Firefox 162, 2026-12-30).
@@ -273,25 +270,4 @@ pub(super) fn block_runs(arena: &RealmArena, el: NodeId, s: &ComputedValues, map
     let [sx, sy] = crate::geometry::scroll_shift(arena, el);
     let placed = |[x, y, w, h]: [f64; 4]| Piece::unbroken(s, on_pixels([x - sx, y - sy, w, h], map), [0.0; 4], [0.0; 4]);
     lines_and_block_runs(arena, el, fragments).1.into_iter().map(placed).collect()
-}
-
-// The boxes of the block-level boxes an inline box holds, through the inline ones in it, where the layout placed them.
-fn blocks_in(arena: &RealmArena, el: NodeId) -> Vec<[f64; 4]> {
-    let mut out = Vec::new();
-    let mut stack = crate::geometry::box_children(arena, el);
-    while let Some(at) = stack.pop() {
-        let Some(node) = arena.get(at) else { continue };
-        if let Some(b) = crate::geometry::laid(arena, node) {
-            let in_flow_block = crate::geometry::box_style(arena, at).is_some_and(|s| {
-                let d = s.get_box().walk_display(node.rendering_tag());
-                b.out_of_flow == 0 && s.get_box().clone_float() == Float::None && !matches!(d.outside(), DisplayOutside::Inline)
-            });
-            if in_flow_block {
-                out.push([b.x, b.y, b.w, b.h]);
-            }
-        } else if crate::geometry::laid_frags(arena, node).is_some() {
-            stack.extend(crate::geometry::box_children(arena, at));
-        }
-    }
-    out
 }

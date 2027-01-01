@@ -202,6 +202,30 @@ RSpec.describe 'the filter of a canvas context' do
     JS
   end
 
+  # …and with a colour of `currentcolor`, which a visited link has one of its own of (Chrome 159 and Firefox 162).
+  it 'taints the canvas with what a filter draws in currentcolor' do
+    session = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!DOCTYPE html><meta charset=utf-8>
+      <svg width=20 height=20>
+        <filter id=flood><feFlood flood-color="color-mix(in srgb, currentColor 99%, transparent)" /></filter>
+        <filter id=shadow><feDropShadow flood-color=currentColor /></filter>
+        <filter id=light><feDiffuseLighting lighting-color=currentColor><feDistantLight /></feDiffuseLighting></filter>
+        <filter id=red><feFlood flood-color=red /></filter>
+        <filter id=unused><feFlood flood-color=currentColor result=it /><feFlood flood-color=red /></filter>
+        <filter id=hidden><feFlood flood-color=red /><feFlood flood-color=currentColor style="display: none" /></filter>
+      </svg>
+    HTML
+    session.visit '/'
+    expect(session.evaluate_script(<<~JS)).to eq(%w[SecurityError SecurityError SecurityError read read read])
+      ['flood', 'shadow', 'light', 'red', 'unused', 'hidden'].map(id => {
+        const context = document.createElement('canvas').getContext('2d');
+        context.filter = `url(#${id})`;
+        context.fillRect(0, 0, 40, 40);
+        try { context.getImageData(5, 5, 1, 1); return 'read'; } catch (error) { return error.name; }
+      })
+    JS
+  end
+
   # Filter Effects 1 §15.1 taints with a <feImage> that "fetches a resource with the fetching mode No-CORS", whatever came of
   # the fetch: a failed one of another origin taints in both engines (a refused connection in Chrome alone), and so does one with
   # a `crossorigin`, which the text leaves out. One of the page's own origin doesn't.

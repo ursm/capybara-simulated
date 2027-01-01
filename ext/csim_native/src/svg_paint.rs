@@ -1349,11 +1349,7 @@ impl<'a> Writer<'a> {
         const RESOLVED: [&str; 7] = ["id", "class", "style", "flood-color", "flood-opacity", "lighting-color", "color-interpolation-filters"];
         let arena = self.arena;
         let child = |&c: &NodeId| Some((c, arena.get(c).filter(|n| geometry::is_svg(n) && n.local_name.starts_with("fe") && n.local_name.bytes().all(|b| b.is_ascii_alphanumeric()))?));
-        let children = || n.children.iter().filter_map(child);
-        // (…one of `display: none` none of them — but a `<feMergeNode>` one still: Chrome, and Firefox but for what takes its
-        // result after it)
-        let displayed = |&(id, _): &(NodeId, &NodeData)| !geometry::style(arena, id).is_some_and(|s| s.get_box().clone_display().is_none());
-        let chain: Vec<_> = if of_filter { in_result(arena, children().filter(|(_, n)| is_primitive(n)).filter(displayed).collect()) } else { children().collect() };
+        let chain: Vec<_> = if of_filter { shown_primitives(arena, n) } else { n.children.iter().filter_map(child).collect() };
         let tainted = if of_filter { tainted(arena, &chain) } else { Vec::new() };
         for (at, &(id, n)) in chain.iter().enumerate() {
             let s = geometry::style(arena, id);
@@ -1676,6 +1672,13 @@ pub(crate) fn is_primitive(n: &NodeData) -> bool {
     ];
     geometry::is_svg(n) && PRIMITIVES.contains(&&*n.local_name)
 }
+// The primitives of the `<filter>` `n` its result is made of.
+// (…one of `display: none` none of them — but a `<feMergeNode>` one still: Chrome, and Firefox but for what takes its
+// result after it)
+fn shown_primitives<'a>(arena: &'a RealmArena, n: &'a NodeData) -> Vec<(NodeId, &'a NodeData)> {
+    let displayed = |id: NodeId| !geometry::style(arena, id).is_some_and(|s| s.get_box().clone_display().is_none());
+    in_result(arena, n.children.iter().filter_map(|&c| Some((c, arena.get(c)?))).filter(|&(c, n)| is_primitive(n) && displayed(c)).collect())
+}
 // Those of the `primitives` of a filter the last one's result is made of, itself with them: an image in another is in nothing
 // drawn. (…an `in` that names no result before it is of the one before, as an absent one is)
 fn in_result<'a>(arena: &'a RealmArena, primitives: Vec<(NodeId, &'a NodeData)>) -> Vec<(NodeId, &'a NodeData)> {
@@ -1710,21 +1713,31 @@ fn input(primitives: &[(NodeId, &NodeData)], at: usize, named: Option<&str>) -> 
     let result = named.and_then(|name| primitives[..at].iter().rposition(|(_, n)| n.shown_attr("result").is_some_and(|result| result.trim() == name.trim())));
     result.or(at.checked_sub(1))
 }
+// Whether the colour the filter primitive `id` is of is `currentcolor`, or made of it: a visited link's, for all a page is told.
+fn of_current_color(arena: &RealmArena, id: NodeId, n: &NodeData) -> bool {
+    let color: fn(&ComputedValues) -> &style::values::computed::Color = match &*n.local_name {
+        "feFlood" | "feDropShadow" => |s| &s.get_svg().flood_color,
+        "feDiffuseLighting" | "feSpecularLighting" => |s| &s.get_svg().lighting_color,
+        _ => return false,
+    };
+    geometry::style(arena, id).is_some_and(|s| !color(&s).is_absolute())
+}
+// …and whether one is that the result of the `<filter>` `filter` is made of.
+pub(crate) fn shows_current_color(arena: &RealmArena, filter: NodeId) -> bool {
+    arena.get(filter).is_some_and(|n| shown_primitives(arena, n).into_iter().any(|(id, n)| of_current_color(arena, id, n)))
+}
 // Whether each of a filter's `primitives` is "tainted" (Filter Effects 1 §15.1): of a colour that is of `currentcolor`, of an element of
 // the page, or of an image it may not read — one it may is not, whatever the text says (Chrome 159 and Firefox 162, 2026-12-30) — or
 // taking one that is, which the source graphic always is (Firefox; Chrome, only one of such a filter before it).
 fn tainted(arena: &RealmArena, primitives: &[(NodeId, &NodeData)]) -> Vec<bool> {
     let mut tainted: Vec<bool> = Vec::with_capacity(primitives.len());
     for (at, &(id, n)) in primitives.iter().enumerate() {
-        let current = |color: fn(&ComputedValues) -> &style::values::computed::Color| geometry::style(arena, id).is_some_and(|s| !color(&s).is_absolute());
         let takes = || inputs(arena, n).into_iter().any(|named| input(primitives, at, named).is_none_or(|from| tainted[from]));
         let own = match &*n.local_name {
-            "feFlood" => current(|s| &s.get_svg().flood_color),
+            "feFlood" => of_current_color(arena, id, n),
             "feImage" => n.shown_href().is_some_and(|href| geometry::own_fragment(arena, id, href).is_some()) || arena.fe_image_taints(id),
             "feTurbulence" => false,
-            "feDropShadow" => current(|s| &s.get_svg().flood_color) || takes(),
-            "feDiffuseLighting" | "feSpecularLighting" => current(|s| &s.get_svg().lighting_color) || takes(),
-            _ => takes(),
+            _ => of_current_color(arena, id, n) || takes(),
         };
         tainted.push(own);
     }

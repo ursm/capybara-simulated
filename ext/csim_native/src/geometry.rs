@@ -2082,28 +2082,31 @@ pub(crate) fn contained(arena: &RealmArena, id: NodeId) -> Vec<NodeId> {
 // layout gave a box or fragments.
 pub(crate) fn box_children(arena: &RealmArena, id: NodeId) -> Vec<NodeId> {
     let mut out = Vec::new();
-    push_box_children(arena, id, &mut out);
+    push_box_children(arena, id, false, &mut out);
     out
 }
-// …those its own scrolling moves: all but a fieldset's rendered legend (`scrolled_by`).
-pub(crate) fn scrolled_children(arena: &RealmArena, id: NodeId) -> Vec<NodeId> {
-    let mut out = box_children(arena, id);
-    out.retain(|&c| !arena.get(c).and_then(|n| laid(arena, n)).is_some_and(|b| b.legend));
+// …and its texts among them, in the order they come: what may be a scroll anchor (scroll_anchoring.rs).
+pub(crate) fn anchor_children(arena: &RealmArena, id: NodeId) -> Vec<NodeId> {
+    let mut out = Vec::new();
+    push_box_children(arena, id, true, &mut out);
     out
 }
-fn push_box_children(arena: &RealmArena, id: NodeId, out: &mut Vec<NodeId>) {
+fn push_box_children(arena: &RealmArena, id: NodeId, texts: bool, out: &mut Vec<NodeId>) {
     let Some(node) = arena.get(id) else { return };
     let of = |which: [usize; 4]| which.into_iter().filter_map(|which| node.pseudo_box(which));
     let (first, last) = (of([CHECKMARK, MARKER, BEFORE, FIRST_LETTER]), [AFTER, PICKER_ICON].into_iter().filter_map(|which| node.pseudo_box(which)));
     for c in first.chain(node.image_boxes(arena)).chain(flat_children(arena, node).iter().copied()).chain(last) {
         let Some(cn) = arena.get(c) else { continue };
         if cn.kind != NodeKind::Element {
+            if texts && cn.kind == NodeKind::Text {
+                out.push(c);
+            }
             continue;
         }
         if has_box(arena, c) {
             out.push(c);
         } else if (arena.foreign_laid && crate::svg_geometry::renders_children(cn)) || box_style(arena, c).is_some_and(|s| s.get_box().walk_display(cn.rendering_tag()).is_contents()) {
-            on_deep_stack(|| push_box_children(arena, c, out));
+            on_deep_stack(|| push_box_children(arena, c, texts, out));
         }
     }
 }

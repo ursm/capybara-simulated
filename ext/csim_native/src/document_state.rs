@@ -26,9 +26,6 @@ struct DocumentState {
     current_script: Option<NodeId>,
     // Its active parser (HTML §13.2): the number of the parse that is it, 0 for none (html_parse.rs `begin_parse`).
     parser: u32,
-    // Whether it will declaratively refresh (HTML: a `<meta http-equiv=refresh>` or a `Refresh` header said so already,
-    // which no later one undoes): the engine's alone, which no binding writes (declarative_refresh.rs).
-    will_refresh: bool,
     // An `execCommand` of its is running: another its events' listeners ask is refused (Chrome, Firefox).
     command_running: bool,
 }
@@ -45,7 +42,6 @@ impl Default for DocumentState {
             destructive_ignored: 0,
             current_script: None,
             parser: 0,
-            will_refresh: false,
             command_running: false,
         }
     }
@@ -216,13 +212,6 @@ impl DocumentStates {
     // number) pair names one document only, whatever Document object a freed one's id is reused for.
     pub(crate) fn next_generation(&mut self) -> u32 {
         LAST_GENERATION.fetch_add(1, std::sync::atomic::Ordering::AcqRel).wrapping_add(1)
-    }
-    // Whether `doc` will declaratively refresh, and that it will.
-    pub(crate) fn will_refresh(&self, doc: NodeId) -> bool {
-        self.0.get(&doc).is_some_and(|s| s.will_refresh)
-    }
-    pub(crate) fn set_will_refresh(&mut self, doc: NodeId, will: bool) {
-        self.0.entry(doc).or_default().will_refresh = will;
     }
     // The document freed: its state let go of with it.
     pub(crate) fn forget(&mut self, doc: NodeId) {

@@ -21,10 +21,6 @@
 FileAPI/url/sandboxed-iframe.html:
 - Blob URL fragment is implemented.
 - Blob URLs can be used in iframes, and are treated same origin
-IndexedDB/file_support.sub.html:
-- Composed slices of a file can be stored and retrieved from IndexedDB
-- Saves and loads back File objects from IndexedDB
-- Sliced file can be stored and retrieved from IndexedDB
 IndexedDB/keypath.any.js:
 - 'Key path conversion: a self-referential array exhausts the stack'
 - "[dedicatedworker] Key path conversion: a self-referential array exhausts the stack"
@@ -902,14 +898,6 @@ css/css-break/float-003.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-break/float-004.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/float-005.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/float-006.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/float-007.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/float-008.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
 css/css-break/float-010.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-break/float-013.html:
@@ -1435,10 +1423,6 @@ css/css-grid/parsing/grid-content-sized-columns-resolution.html:
   75px'
 - Element 'gridMinContentAndMaxContentFixed' grid-template-columns value computes
   to '60px 30px'
-css/css-highlight-api/custom-highlight-universal-deep-chain-001.html:
-- "== css/css-highlight-api/custom-highlight-universal-deep-chain-001-ref.html"
-css/css-highlight-api/custom-highlight-universal-inheritance-001.html:
-- "== css/css-highlight-api/custom-highlight-universal-inheritance-001-ref.html"
 css/css-highlight-api/highlight-image-currentcolor.html:
 - "== css/css-highlight-api/highlight-image-currentcolor-ref.html"
 css/css-highlight-api/highlight-image-stacked.html:
@@ -1449,8 +1433,6 @@ css/css-highlight-api/painting/custom-highlight-font-metrics-003.html:
 - "== css/css-highlight-api/painting/custom-highlight-font-metrics-003-ref.html"
 css/css-highlight-api/painting/custom-highlight-painting-020.html:
 - "== css/css-highlight-api/painting/custom-highlight-painting-020-ref.html"
-css/css-highlight-api/painting/custom-highlight-painting-021.html:
-- "== css/css-highlight-api/painting/custom-highlight-painting-021-ref.html"
 css/css-highlight-api/painting/custom-highlight-painting-below-grammar.html:
 - "== css/css-highlight-api/painting/custom-highlight-painting-below-grammar-ref.html"
 css/css-highlight-api/painting/custom-highlight-painting-below-target-text.html:
@@ -1459,10 +1441,6 @@ css/css-highlight-api/painting/custom-highlight-painting-glyph-overhang-001.html
 - "== css/css-highlight-api/painting/custom-highlight-painting-glyph-overhang-001-ref.html"
 css/css-highlight-api/painting/custom-highlight-painting-line-wrap-001.html:
 - "== css/css-highlight-api/painting/custom-highlight-painting-line-wrap-001-ref.html"
-css/css-highlight-api/painting/custom-highlight-painting-staticrange-002.html:
-- "== css/css-highlight-api/painting/custom-highlight-painting-001-ref.html"
-css/css-highlight-api/painting/custom-highlight-painting-text-decoration-fractional-001.html:
-- "== css/css-highlight-api/painting/custom-highlight-painting-text-decoration-fractional-001-ref.html"
 css/css-highlight-api/painting/custom-highlight-painting-text-decoration-fractional-002.html:
 - "== css/css-highlight-api/painting/custom-highlight-painting-text-decoration-fractional-002-ref.html"
 css/css-highlight-api/painting/custom-highlight-painting-vertical-writing-mode-001.html:
@@ -2267,19 +2245,9 @@ css/css-ruby/line-break-around-ruby-preserved-space.html:
 css/css-ruby/line-spacing.html:
 - Don't Consume half-leading of the next line with text-emphasis
 - Don't Consume half-leading of the previous line with text-emphasis
-css/css-scroll-anchoring/abspos-in-multicol-001.html:
-- Anchoring with text wrapping changes.
-css/css-scroll-anchoring/abspos-in-multicol-002.html:
-- Anchoring with text wrapping changes.
-css/css-scroll-anchoring/abspos-in-multicol-003.html:
-- Anchoring with text wrapping changes.
 css/css-scroll-anchoring/reading-scroll-forces-anchoring.html:
 - Reading scroll position forces scroll anchoring adjustment.
 - "[harness] ERROR"
-css/css-scroll-anchoring/text-anchor-in-vertical-rl.html:
-- Line at edge of scrollport shouldn't jump visually when content is inserted before
-css/css-scroll-anchoring/wrapped-text.html:
-- Anchoring with text wrapping changes.
 css/css-shadow/part/exportparts-layered.html:
 - "== css/css-shadow/part/exportparts-layered.ref.html"
 css/css-shadow/part/multiple-scopes.html:
@@ -3192,12 +3160,6 @@ css/css-view-transitions/navigation/old_vt_promises_bfcache.html:
 css/css-view-transitions/navigation/prerender-coop.https.html:
 - "[harness] ERROR"
 - "[harness] no subtests"
-css/css-view-transitions/navigation/raf-before-outbound-capture-subframe.html:
-- requestAnimationFrame callbacks run before the outbound cross-document view transition
-  capture (subframe)
-css/css-view-transitions/navigation/raf-before-outbound-capture.html:
-- requestAnimationFrame callbacks run before the outbound cross-document view transition
-  capture
 # No window is minimized here.
 css/css-view-transitions/transition-in-hidden-page.html:
 - A view transition should be immediately skipped if started when document is hidden
@@ -3379,11 +3341,6 @@ dom/events/scrolling/scrollend-event-fired-after-snap.html:
 - Tests that scrollend is fired after fling snap animation completion.
 - Tests that scrollend is fired after scroll snap animation completion.
 - "[harness] TIMEOUT"
-dom/events/scrolling/scrollend-event-fired-once-for-interrupted-smooth-scroll.html:
-- 'Document: scrollend fires once, at the final position, when a smooth scroll is
-  interrupted by another smooth scroll'
-- 'Element: scrollend fires once, at the final position, when a smooth scroll is interrupted
-  by another smooth scroll'
 dom/events/scrolling/scrollend-event-fires-on-visual-viewport.html:
 - "[harness] ERROR"
 - "[harness] no subtests"
@@ -3500,9 +3457,6 @@ dom/nodes/insertion-removing-steps/Node-appendChild-script-and-style.html:
   before its CSSStyleSheet is created
 - Earlier-inserted <script> (via a div) observes a later-inserted <link rel=stylesheet>
   before its CSSStyleSheet is created
-dom/nodes/moveBefore/css-transition-trigger.html:
-- Node.moveBefore should trigger CSS transition state (left) if needed
-- "[harness] TIMEOUT"
 dom/nodes/moveBefore/moveBefore-image-map.html:
 - An image moved into a shadow root uses a map in the shadow root
 - An image stops using a map that is moved into a shadow root
@@ -8083,10 +8037,6 @@ editing/other/end-key-with-wbr.html:
 - Home key moves from after a trailing wbr to the start of the line
 editing/other/insertparagraph-in-non-splittable-element.html:
 - insertParagraph in button of <div><button>abc</button></div>
-editing/other/inserttext-before-unnecessary-linebreak.html:
-- Replacing all text before unnecessary linefeed before a child block shouldn't cause
-  removing the linefeed
-- Replacing all text before unnecessary linefeed shouldn't cause removing the linefeed
 editing/other/link-boundaries-insertion.html:
 - Insert text into the selection at the beginning of a link
 - Insert text into the selection at the end of a link
@@ -11060,10 +11010,6 @@ html/canvas/element/manual/drawing-images-to-the-canvas/drawimage_css_image_valu
   (never ready to capture)"
 html/canvas/element/manual/drawing-text-to-the-canvas/canvas.2d.disconnected-font-size-math.html:
 - "== html/canvas/element/manual/drawing-text-to-the-canvas/canvas.2d.disconnected-font-size-math-ref.html"
-html/canvas/element/manual/filters/svg-diffuse-filter-visited-color-taints.html:
-- Tainting check for visited link in SVG diffuse lighting filter
-html/canvas/element/manual/filters/svg-drop-shadow-filter-visited-color-taints.html:
-- Tainting check for visited link in SVG drop shadowfilter
 html/canvas/element/manual/filters/svg-filter-feImage-cross-origin-taint.https.sub.html:
 - Tainting check for cross origin image in SVG feImage filter
 html/canvas/element/manual/filters/svg-filter-lh-rlh.html:
@@ -11083,10 +11029,6 @@ html/canvas/element/manual/filters/svg-filter-visited-link-color-taints.html:
 - feDropShadow with :visited color taints 2D canvas
 - feFlood with :visited color taints 2D canvas
 - feSpecularLighting with :visited color taints 2D canvas
-html/canvas/element/manual/filters/svg-flood-filter-visited-color-taints.html:
-- Tainting check for visited link in SVG flood filter
-html/canvas/element/manual/filters/svg-specular-filter-visited-color-taints.html:
-- Tainting check for visited link in SVG specular lighting filter
 html/canvas/element/manual/imagebitmap/canvas-createImageBitmap-resize.html:
 - createImageBitmap from a HTMLImageElement of svg with no specified size with resize
   option.
@@ -11193,8 +11135,6 @@ html/canvas/element/text/2d.text.draw.fontface.notinpage.html:
 - "@font-face fonts should work even if they are not used in the page"
 html/canvas/element/text/2d.text.fontVariantCaps.after.reset.font.html:
 - "== html/canvas/element/text/2d.text.fontVariantCaps.after.reset.font-expected.html"
-html/canvas/element/text/2d.text.measure.actualBoundingBox.combining-mark-offset.html:
-- measureText() bounding box ascent and descent include the offset of combining marks
 html/canvas/element/text/2d.text.measure.actualBoundingBox.small-font.html:
 - Testing that actualBoundingBox metrics are precise at small font sizes
 html/canvas/element/text/2d.text.measure.lang.html:
@@ -12115,9 +12055,6 @@ html/semantics/forms/the-select-element/customizable-select/select-popover-exit-
 html/semantics/forms/the-select-element/customizable-select/select-pseudo-open-size.html:
 - A select that becomes a list box because of multiple stops matching :open.
 - A select that becomes a list box because of size stops matching :open.
-html/semantics/forms/the-select-element/customizable-select/selectedcontent-custom-element-reactions.html:
-- The parser's clone of a custom element is upgraded and connected before the next
-  script runs
 html/semantics/forms/the-select-element/customizable-select/switch-picker-appearance.html:
 - Basic functionality of select picker with appearance:auto
 - Basic functionality of select picker with appearance:none
@@ -12132,8 +12069,6 @@ html/semantics/forms/the-select-element/select-pseudo-open-picker-hidden.html:
 - select should no longer match :open when it gets disabled.
 - select should no longer match :open when it gets removed from the DOM.
 - select should no longer match :open when it loses focus via blur().
-html/semantics/interactive-elements/the-details-element/details-toggle-source.html:
-- 'ToggleEvent.source on <details> elements: click details.'
 html/semantics/interactive-elements/the-dialog-element/dialog-light-dismiss-pointer-capture.html:
 - Light dismiss on dialog with touch input with pointer capture.
 html/semantics/interactive-elements/the-dialog-element/dialog-light-dismiss-touch.html:
@@ -12209,11 +12144,6 @@ html/semantics/popovers/popover-self-invoke.html:
 html/semantics/popovers/popover-toggle-source.html:
 - ToggleEvent.source stays retargeted to host when closed-shadow invoker is detached
   before queued toggle
-html/semantics/scripting-1/the-script-element/module/dynamic-import/concurrent-failed-imports.any.js:
-- "[dedicatedworker] A joined import is notified with its own fetch result even if
-  a sibling's rejection handler re-imports the same specifier"
-- "[dedicatedworker] Multiple concurrent imports of a failing module should all reject
-  but only fetch once"
 html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials-setTimeout.sub.html:
 - Cross-origin dynamic import from setTimeout(string) from classic script (crossOrigin=use-credentials)
 html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-of-promise-result.html:
@@ -13019,9 +12949,6 @@ html/semantics/scripting-1/the-template-element/template-for/template-for-unclos
 - Unclosed element in <template for> with <?start>/<?end> still removes markers (innerHTML)
 - Unclosed element in <template for> with <?start>/<?end> still removes markers (stream)
 - Unclosed element in <template for> with <?start>/<?end> still removes markers (template)
-html/webappapis/dynamic-markup-insertion/document-write/mutation-observer.html:
-- Mutation observer for async script element
-- Mutation observer for classic script element
 html/webappapis/dynamic-markup-insertion/document-write/write-active-document.html:
 - document.write only writes to active documents
 html/webappapis/dynamic-markup-insertion/html-unsafe-methods/setHTMLUnsafe-runScripts.html:
@@ -13046,16 +12973,6 @@ html/webappapis/dynamic-markup-insertion/html-unsafe-methods/setHTMLUnsafe-runSc
 - 'ShadowRoot: setHTMLUnsafe with runScripts & no shadowdom.'
 - 'ShadowRoot: setHTMLUnsafe with script inside declarative shadow DOM.'
 - "[harness] TIMEOUT"
-html/webappapis/dynamic-markup-insertion/opening-the-input-stream/abort-refresh-immediate.window.js:
-- "[harness] TIMEOUT"
-- document.open() aborts documents that are queued for navigation through <meta> refresh
-  with timeout 0 (XMLHttpRequest)
-- document.open() aborts documents that are queued for navigation through <meta> refresh
-  with timeout 0 (fetch())
-- document.open() aborts documents that are queued for navigation through Refresh
-  header with timeout 0 (XMLHttpRequest)
-- document.open() aborts documents that are queued for navigation through Refresh
-  header with timeout 0 (fetch())
 html/webappapis/dynamic-markup-insertion/opening-the-input-stream/event-listeners.window.js:
 - Standard event listeners are to be removed from Window for a non-active document
   that is the associated Document of a Window (frame is removed)
@@ -13240,8 +13157,6 @@ resize-observer/fragments.html:
 - Resizing all fragments
 resize-observer/scrollbars.html:
 - ResizeObserver content-box size and scrollbars
-resource-timing/TAO-port-mismatch-means-crossorigin.html:
-- An identical port must pass the TAO check
 resource-timing/cached-image-from-other-document.html:
 - An image loaded by another document and used several times must have one entry in
   the Performance Timeline
@@ -14918,13 +14833,6 @@ scroll-animations/css/scroll-timeline-on-pseudo-like-part.html:
 scroll-animations/responsive/repaint-after-finished.html:
 - "== scroll-animations/responsive/repaint-after-finished-ref.html (never ready to
   capture)"
-scroll-animations/scroll-timelines/pseudo-element-scroll-source.html:
-- "[harness] TIMEOUT"
-- scroll timeline on ::after with named scroller is active and tracks its scroll position
-- scroll timeline on ::after with self scroller is active and tracks its scroll position
-- scroll timeline on ::before with named scroller is active and tracks its scroll
-  position
-- scroll timeline on ::before with self scroller is active and tracks its scroll position
 scroll-animations/scroll-timelines/scroll-timeline-source-single-axis-inactive.html:
 - CSS anonymous ScrollTimeline falls back when no ancestor matches the axis
 scroll-animations/scroll-timelines/scroll-timeline-source-single-axis-outer.html:
@@ -15416,11 +15324,6 @@ trusted-types/idlharness.window.js:
 - 'TrustedTypePolicy interface: window.trustedTypes.createPolicy("SomeName", { createHTML:
   s => s }) must inherit property "createParserOptions(optional SetHTMLUnsafeOptions,
   any...)" with the proper type'
-trusted-types/navigate-to-javascript-url-009.html:
-- 'Removing the element from the default policy during the pre-navigation check of
-  its javascript: URL src should not fire a load event at it.'
-- 'Removing the element from the default policy during the pre-navigation check of
-  its javascript: URL src should not fire a load event at it.'
 url/IdnaTestV2.any.js:
 - "ToASCII(\"Ⴍ\U0003F8CDꡨ֮.Ⴞ\")"
 - "ToASCII(\"Ⴍ\U0003F8CDꡨ֮.ⴞ\")"
@@ -15637,8 +15540,6 @@ web-animations/timing-model/animations/setting-the-start-time-of-an-animation.ht
 - Validate different value types that can be used to set start time
 web-animations/timing-model/timelines/timelines.html:
 - Timeline time increases once per animation frame
-webmessaging/postMessage_CryptoKey_insecure.sub.html:
-- insecure context should not receive an object for secure contexts only
 websockets/Close-delayed.any.js:
 - Create WebSocket - Close the Connection - close should not emit until handshake
   completes - Connection should be closed

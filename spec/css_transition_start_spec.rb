@@ -335,4 +335,20 @@ RSpec.describe 'starting a transition' do
       ['b::before 0 1', 'c::before 0 1', 'd::before 0 1', 'e::before 0.3 1', 'f::marker rgb(0, 0, 0) rgb(0, 100, 0)', 'g::backdrop 0 1']
     ])
   end
+
+  # (…whose style before the move is what the one after it is measured against: DOM "move" keeps the element's state)
+  it 'starts one as moveBefore() takes an element where another rule matches it' do
+    s = page('<section id="a"><div id="item"></div></section><section id="b"></section>', <<~CSS)
+      section { position: relative }
+      #item   { width: 100px; height: 100px; position: absolute; left: 0; transition: left 10s }
+      #b #item { left: 400px }
+    CSS
+    expect(s.evaluate_script(<<~JS)).to eq([1, '0px'])
+      (() => {
+        item.getBoundingClientRect();
+        b.moveBefore(item, null);
+        return [item.getAnimations().length, getComputedStyle(item).left];
+      })()
+    JS
+  end
 end

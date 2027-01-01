@@ -326,4 +326,28 @@ RSpec.describe 'inserting in an editing host' do
     expect(typed.call('<div><table><tbody><tr><td>c</td></tr></tbody></table></div>')).to eq('<div><table><tbody><tr><td>c</td></tr></tbody></table>T</div>')
     expect(typed.call('<p><b>a<span contenteditable="false">r</span></b></p>')).to eq('<p><b>a<span contenteditable="false">r</span></b>T</p>')
   end
+
+  # …and the line feed that ends a text stays as the text before it is replaced, whatever else is selected of it (Chrome 159 and
+  # Firefox 162; of a feed selected too the two part: Chrome keeps it, Firefox, and the driver, doesn't)
+  it 'keeps the line feed that ends the text typed over' do
+    replaced = lambda {|html, from, to|
+      session.evaluate_script(<<~JS)
+        (() => {
+          const e = document.getElementById('e');
+          e.style.whiteSpace = 'pre-wrap';
+          e.innerHTML = #{html.to_json};
+          e.focus();
+          const t = e.firstChild.firstChild;
+          getSelection().setBaseAndExtent(t, #{from}, t, #{to});
+          document.execCommand('insertText', false, 'q');
+          return e.innerHTML;
+        })()
+      JS
+    }
+    expect([
+      replaced.call("<p>abc\n</p>", 0, 3),
+      replaced.call("<p>x\nabc\n</p>", 2, 5),
+      replaced.call("<div>abc\n<p>p</p></div>", 0, 3)
+    ]).to eq(["<p>q\n</p>", "<p>x\nq\n</p>", "<div>q\n<p>p</p></div>"])
+  end
 end

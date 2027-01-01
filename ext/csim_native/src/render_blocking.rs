@@ -19,6 +19,9 @@ pub(crate) struct RenderBlocking {
     expects: Vec<(NodeId, Vec<String>)>,
     // The script the parser stopped at last, whose ancestors are the elements it has open (HTML "stack of open elements").
     stopped_at: Option<NodeId>,
+    // The script the parser waits on ahead of the body, by the number of what was prepared (script_lists.rs): it holds rendering
+    // wherever its element goes meanwhile (Chrome 159 and Firefox 162).
+    awaited: Option<u32>,
 }
 
 struct Pending {
@@ -71,6 +74,9 @@ impl RealmArena {
         }
         self.realm_state(realm).is_some_and(|s| {
             let blocking = &s.render_blocking;
+            if self.document_states.lifecycle(doc).is_parsing() && blocking.awaited.is_some_and(|script| s.script_lists.has_prepared(script)) {
+                return true;
+            }
             // (…one whose `blocking` asks no more let go of, where HTML has no steps: Chrome 159, as WPT's
             // remove-attr-unblocks-rendering.optional.html asks; Firefox 162 holds on)
             blocking.pending.iter().any(|p| p.blocks && (p.implied || names_render(self, p.el)) && self.is_in(p.el, doc) && under_way(s, p.el))
@@ -100,6 +106,13 @@ impl RealmArena {
         match blocking.pending.iter_mut().find(|p| p.el == el) {
             Some(p) => (p.blocks, p.requested) = (true, true),
             None => blocking.pending.push(Pending { el, implied, blocks: true, requested: true }),
+        }
+    }
+    // …on the parser's script `el`, prepared as `script`, which it waits on ahead of the body: its element in the set, and the wait.
+    pub(crate) fn block_rendering_by_parser(&mut self, cid: i32, el: NodeId, script: u32) {
+        self.block_rendering(cid, el, true);
+        if let Some(s) = self.realm_state_mut(cid).filter(|s| s.render_blocking.pending.iter().any(|p| p.el == el && p.blocks)) {
+            s.render_blocking.awaited = Some(script);
         }
     }
     // The style sheet owner `el` the parser of realm `cid`'s document put in ahead of its body: in the set where its sheet is under

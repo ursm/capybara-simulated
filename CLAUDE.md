@@ -894,6 +894,13 @@ Firefox 162, but for those that give a date:
   value (`svg_animation_spec.rb`; 2027-01-01).
 - While an SVG animation gives an element its `href`, `href.baseVal` reads and writes the plain `href`, `''` with none, where SVG 2 has "the
   deprecated 'xlink:href' attribute being returned if it is present and the 'href' attribute is not" (`svg_animation_spec.rb`; 2027-01-01).
+- A media element selects its resource once the task is over, after every microtask of it and the scripts and listeners still to run in
+  it, where HTML has "the user agent must queue a microtask" (`media_state_spec.rb`; 2027-01-01).
+- Of two declarative refreshes due together the later one is followed, where HTML has "If document's will declaratively refresh is true,
+  then return" (`declarative_refresh_spec.rb`; 2027-01-01).
+- A parser-blocking script in the head holds rendering until it has run, though it is taken out or moved meanwhile, where HTML has
+  "Whenever a render-blocking element element becomes browsing-context disconnected, unblock rendering on element"
+  (`render_blocking_spec.rb`; 2027-01-01).
 - In quirks mode a list item's lines keep their strut, where Quirks §3.4 has "the element's line-height must be ignored" for any block
   container (`quirks_mode_layout_spec.rb`; 2027-01-01).
 - Setting a `style` attribute to the text it has does nothing: a `var()` in it keeps the base URL it was parsed at, and a policy the page

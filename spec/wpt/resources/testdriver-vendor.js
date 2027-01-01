@@ -138,7 +138,30 @@
     });
   }
 
+  // (…what it sends to a file input are the paths of the files chosen, one to a line: those of the vendored tree, which the
+  // server has too)
+  async function chooseFiles(element, paths) {
+    const { steps } = windowOf(element).RustyRacer;
+    const files = await Promise.all(paths.map(async (path) => {
+      const response = await fetch(path.replace(/^.*\/spec\/wpt(?=\/)/, ''));
+      return {
+        // (…its own bytes, as a file system names it)
+        path: new TextEncoder().encode(path),
+        name: path.replace(/^.*\//, ''),
+        size: (await response.arrayBuffer()).byteLength,
+        type: (response.headers.get('content-type') || '').replace(/;.*/, ''),
+        lastModified: Date.parse(response.headers.get('last-modified')) || 0
+      };
+    }));
+    await backendTask(() => {
+      const h = steps.registerNode(element);
+      steps.setFiles(h, files);
+      steps.setValue(h, files[0].name);
+    });
+  }
+
   window.test_driver.send_keys = function (element, keys) {
+    if (element.localName === 'input' && element.type === 'file') return chooseFiles(element, String(keys).split('\n'));
     const w = windowOf(element);
     // (…WebDriver runs the focusing steps for the element, which the body, no focusable area, leaves undone: its keys
     // go to what is focused)

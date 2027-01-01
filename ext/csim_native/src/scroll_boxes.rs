@@ -107,7 +107,7 @@ fn propagated_overflow(arena: &RealmArena, id: NodeId, style: &ComputedValues) -
 // Whether a user scrolls the box `id` along each axis, as its keys do: `overflow: auto` or `scroll`, and the viewport, the
 // root's, but where the overflow propagated to it hides or clips.
 pub(crate) fn user_scrolls(arena: &RealmArena, id: NodeId) -> [bool; 2] {
-    let Some(style) = primary_style(arena, id) else { return [false; 2] };
+    let Some(style) = crate::geometry::box_style(arena, id) else { return [false; 2] };
     if arena.layout_root != Some(id) {
         return propagated_overflow(arena, id, &style).map(|o| matches!(o, Overflow::Auto | Overflow::Scroll));
     }
@@ -201,7 +201,9 @@ fn move_offset(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, to: [Opti
     if to == from {
         return false;
     }
-    let Some(doc) = crate::dom::node_document(scope, id) else { return false };
+    // (…a pseudo-element's box told of as its element's: Chrome and Firefox)
+    let element = crate::geometry::originating_element(arena, id);
+    let Some(doc) = crate::dom::node_document(scope, element) else { return false };
     let arena = crate::dom::realm(scope, cid);
     let viewport = document_element(arena, doc) == Some(id)
         || (arena.document_mode(Some(doc)).0
@@ -212,7 +214,7 @@ fn move_offset(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, to: [Opti
         node.scroll = to;
         arena.note_scrolled_node(id, to != [0.0; 2]);
     }
-    let target = if viewport { doc } else { id };
+    let target = if viewport { doc } else { element };
     if by_layout {
         arena.queue_layout_scroll_events(doc, target, from, to);
     } else {

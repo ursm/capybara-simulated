@@ -441,4 +441,55 @@ RSpec.describe 'scroll anchoring' do
     }
     expect(tops).to eq([100, 150] * 12)
   end
+
+  # A text that starts above the scrollport is an anchor of its own, held by its first piece that is shown: §2.1 has an anchor be
+  # "an element" or "an anonymous box", and Chrome 159 and Firefox 162 take the lines of a paragraph for one. Each `[page, what
+  # grows, where it is scrolled to and then is]`.
+  {
+    'the line shown of a paragraph' => [
+      '<div id=p>aaaaaaaaaa <span id=i>b</span> cccccccccc<br>dddddddddd<br><b>eeeeeeeeee</b> ffffffffff gggggggggg hhhhhhhhhh</div>',
+      'i.textContent = "bbbbbb bbbbbb bbbb"', 90, 110
+    ],
+
+    'text beside a box that grows' => [
+      '<div id=t></div><div style="display:contents">aaaa bbbbbbbbbb cccccccccc dddddddddd eeeeeeeeee ffffffffff</div>',
+      't.style.height = "40px"', 30, 70
+    ],
+
+    'text in a box moved relatively' => [
+      '<div><span>a</span><span id=r style="position:relative;top:0"> cccccccccc dddddddddd eeeeeeeeee ffffffffff</span></div>',
+      'r.style.top = "40px"', 30, 30
+    ]
+  }.each do |what, (content, grows, from, to)|
+    it "keeps in place #{what}" do
+      s = simulated_session(page_app(%(<div id=s style="height:100px;overflow:auto;width:200px;font:20px/20px Ahem">#{content}<div style="height:500px"></div></div>)))
+      s.visit '/'
+      expect(s.evaluate_script("(() => { s.scrollTop = #{from}; s.scrollTop; #{grows}; return s.scrollTop; })()")).to eq(to)
+    end
+  end
+
+  # …and a text emptied, or left with white space on no line, is an anchor no more: what comes after it is (Chrome 159, Firefox 162).
+  ['', ' '].each do |left|
+    it "goes on to the next anchor as a text is left #{left.inspect}" do
+      s = simulated_session(page_app(<<~HTML))
+        <div id=s style="height:60px;overflow:auto;width:200px;font:20px/20px Ahem"><p style="margin:0">aaaa</p>bb<p style="margin:0">cccc</p>dd<p style="margin:0">eeee</p>ff<p style="margin:0">gggg</p>hh<p style="margin:0">iiii</p>jj<p style="margin:0">kkkk</p></div>
+      HTML
+      s.visit '/'
+      expect(s.evaluate_script("(() => { s.scrollTop = 65; s.scrollTop; s.childNodes[3].data = #{left.inspect}; return s.scrollTop; })()")).to eq(45)
+    end
+  end
+
+  it 'keeps the line shown in place across a vertical scroller' do
+    s = simulated_session(page_app(<<~HTML))
+      <div id=s style="writing-mode:vertical-rl;overflow:auto;width:300px;height:300px">
+        <div style="width:300px"></div>
+        <div style="width:400px;font-size:16px;line-height:25px">
+          <span id=more style="display:none">a<br>b<br>c<br>d<br></span>
+          line<br>
+        </div>
+      </div>
+    HTML
+    s.visit '/'
+    expect(s.evaluate_script('(() => { s.scrollLeft = -300; s.scrollLeft; more.style.display = "inline"; return s.scrollLeft; })()')).to eq(-400)
+  end
 end

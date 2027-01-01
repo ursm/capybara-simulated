@@ -1148,9 +1148,10 @@ pub(crate) fn line(text: &str, set: &Set, place: Option<&Placement>) -> Option<L
     };
     match place {
         None => {
-            // (…its ascent and descent to the nearest pixel: Chrome's come off hinted outlines, which these are not)
+            // (…its ascent and descent to the nearest pixel, a zero with no sign: Chrome's come off hinted outlines, which
+            // these are not)
             let [_, top, _, bottom] = reach(&inks[0]);
-            line.ink = inks[0].edges.map_or([0.0; 4], |(l, r)| [l, r, (-top).round(), bottom.round()]);
+            line.ink = inks[0].edges.map_or([0.0; 4], |(l, r)| [l, r, (-top).round() + 0.0, bottom.round() + 0.0]);
         }
         Some(place) => {
             for ink in &inks {

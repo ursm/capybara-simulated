@@ -54,6 +54,21 @@ impl RealmArena {
     pub(crate) fn details_content(&self, details: NodeId) -> Option<NodeId> {
         self.get(details)?.pseudo_box(DETAILS_CONTENT)
     }
+    // Is `id` a details element with no summary child, whose summary is the one its UA shadow tree holds?
+    pub(crate) fn lacks_summary(&self, id: NodeId) -> bool {
+        self.get(id).is_some_and(|n| n.is_html_named("details") && !n.children.iter().any(|&c| self.get(c).is_some_and(|c| c.is_html_named("summary"))))
+    }
+    // …and is the viewport point (`x`, `y`) on that summary: in what its content box has beside its `::details-content`?
+    pub(crate) fn on_missing_summary(&self, id: NodeId, [x, y]: [f64; 2]) -> bool {
+        if !self.lacks_summary(id) {
+            return false;
+        }
+        let holds = |[left, top, w, h]: [f64; 4]| x >= left && x < left + w && y >= top && y < top + h;
+        let Some(b) = crate::geometry::rendered_box(self, id) else { return false };
+        let [pt, pr, pb, pl, bt, br, bb, bl, ..] = crate::geometry::edges(self, id).unwrap_or([0.0; 12]);
+        let inner = crate::scroll_into_view::inset(b, [pt + bt, pr + br, pb + bb, pl + bl]);
+        holds(inner) && !self.details_content(id).and_then(|content| crate::geometry::rendered_box(self, content)).is_some_and(holds)
+    }
     pub(crate) fn make_details_content(&mut self, details: NodeId) {
         self.link_generated(details, DETAILS_CONTENT);
         self.assign_details(details);

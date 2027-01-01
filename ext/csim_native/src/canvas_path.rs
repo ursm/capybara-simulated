@@ -724,40 +724,37 @@ impl Path {
         subs.map(|pts| pts.iter().map(|&(x, y)| placed(&self.ctm, x, y)).collect()).collect()
     }
 
-    // The rings a stroke with `pen` covers, in device space, every one wound the same way so their nonzero fill is
+    // The rings a stroke with `pen` covers, in device space, wound the same way (`Covered`) so their nonzero fill is
     // their union (a translucent stroke darkens no corner). The pen works in user space — a non-uniform CTM gives an
     // elliptical pen — so a baked path's points go back through the CTM inverted first: the pen is the CURRENT
     // transform's, whatever the path was built under. A singular CTM strokes nothing.
     pub(crate) fn stroke_rings(&self, pen: &Pen) -> Vec<Ring> {
-        let mut rings = Vec::new();
+        let mut rings = Covered(Vec::new());
         let back = if self.baked {
-            let Some(inv) = invert(&self.ctm) else { return rings };
+            let Some(inv) = invert(&self.ctm) else { return rings.0 };
             Some(inv)
         } else {
             None
         };
-        let stroker = Stroker { m: self.ctm, half: pen.width / 2.0, pen };
+        let stroker = Stroker::new(self.ctm, pen);
         for Subpath { closed, points, in_curve } in &self.subs {
             // (…nor one scaled past what a number holds: Chrome and Firefox)
             if points.len() < 2 || self.baked && points.iter().any(|&(x, y)| x.abs().max(y.abs()) >= FAR) {
                 continue;
             }
             let in_curve = in_curve.iter().copied().chain(std::iter::repeat(false));
-            let pts: Vec<Vertex> = points.iter().zip(in_curve).map(|(&(x, y), in_curve)| Vertex { at: back.map_or((x, y), |inv| apply(&inv, x, y)), in_curve }).collect();
+            let mut pts: Vec<Vertex> = points.iter().zip(in_curve).map(|(&(x, y), in_curve)| Vertex { at: back.map_or((x, y), |inv| apply(&inv, x, y)), in_curve, along: 0.0 }).collect();
+            let length = if pen.dash.is_empty() { 0.0 } else { lengths(&mut pts, *closed) };
+            stroker.smooth(&mut pts, *closed);
             if pen.dash.is_empty() {
                 stroker.polyline(&mut rings, &pts, *closed);
             } else {
-                for (piece, piece_closed) in dash_polyline(&pts, *closed, &pen.dash, pen.dash_offset) {
+                for (piece, piece_closed) in dash_polyline(&pts, length, *closed, &pen.dash, pen.dash_offset, stroker.half) {
                     stroker.polyline(&mut rings, &piece, piece_closed);
                 }
             }
         }
-        for ring in &mut rings {
-            if signed_area(ring) < 0.0 {
-                ring.reverse();
-            }
-        }
-        rings
+        rings.0
     }
 
     pub(crate) fn singular(&self) -> bool {
@@ -826,14 +823,29 @@ impl Pen {
 // How far from the outline a corner of a glyph's stroke reaches, in half widths.
 pub(crate) const LETTERING_MITER: f64 = 4.0;
 
-// How many sides the circle of a round pen is drawn with.
-const DISC_SIDES: usize = 24;
+// How many sides the circle of a round pen is drawn with at the least, and at the most; and how far inside the circle one of
+// them may be, in device pixels.
+const DISC_SIDES: [f64; 2] = [24.0, 256.0];
+const DISC_FLAT: f64 = 0.05;
 
 // A point of a line to stroke, and whether it is inside a curve rather than a corner.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Vertex {
     at: (f64, f64),
     in_curve: bool,
+    // How far along the line it is, as the path was flattened (`lengths`), whatever is between two of its points since (`smooth`):
+    // what a dash pattern goes by.
+    along: f64,
+}
+
+// …of each point of `pts`, and of its whole length.
+fn lengths(pts: &mut [Vertex], closed: bool) -> f64 {
+    let apart = |a: Vertex, b: Vertex| (b.at.0 - a.at.0).hypot(b.at.1 - a.at.1);
+    for i in 1..pts.len() {
+        pts[i].along = pts[i - 1].along + apart(pts[i - 1], pts[i]);
+    }
+    let last = pts[pts.len() - 1];
+    last.along + if closed { apart(last, pts[0]) } else { 0.0 }
 }
 
 struct Seg {
@@ -860,34 +872,133 @@ impl Seg {
 // past its centre, its stroke wider than it is.
 type CurveTurn = ((f64, f64), f64);
 
+// The rings a stroke covers, all wound one way, but for what the offset of a curve past its centre crosses over itself to: that is
+// wound the other way, and where a curve turns so far that it comes round over its own outer side a hole is left — Chrome 159 and
+// Firefox 162, whose strokes are their outlines, filled.
+struct Covered(Vec<Ring>);
+impl Covered {
+    fn push(&mut self, ring: Ring) {
+        self.wound(ring, 1.0);
+    }
+    fn push_crossed(&mut self, ring: Ring) {
+        self.wound(ring, -1.0);
+    }
+    fn wound(&mut self, mut ring: Ring, way: f64) {
+        if signed_area(&ring) * way < 0.0 {
+            ring.reverse();
+        }
+        self.0.push(ring);
+    }
+}
+
 // Thickening polylines into rings: an offset quad per segment, a join at each inner (and a closed one's closing)
 // vertex, a cap at each end of an open one — offsets in user space, mapped to device by `m`.
 struct Stroker<'a> {
     m: Matrix,
     half: f64,
     pen: &'a Pen,
+    // The most the transform scales a length by.
+    scale: f64,
+    // How many sides its circle has.
+    sides: f64,
 }
 
-impl Stroker<'_> {
+impl<'a> Stroker<'a> {
+    fn new(m: Matrix, pen: &'a Pen) -> Stroker<'a> {
+        let half = pen.width / 2.0;
+        let scale = m[0].hypot(m[1]).max(m[2].hypot(m[3]));
+        let radius = half * scale;
+        let sides = if radius > DISC_FLAT { PI / (1.0 - DISC_FLAT / radius).acos() } else { 0.0 };
+        Stroker { m, half, pen, scale, sides: sides.ceil().clamp(DISC_SIDES[0], DISC_SIDES[1]) }
+    }
     fn tx(&self, x: f64, y: f64) -> (f64, f64) {
         apply(&self.m, x, y)
     }
-    // A user-space circle of the pen's radius, in device space.
-    fn disc(&self, cx: f64, cy: f64) -> Ring {
-        (0..DISC_SIDES)
-            .map(|k| {
-                let a = k as f64 / DISC_SIDES as f64 * 2.0 * PI;
-                self.tx(cx + a.cos() * self.half, cy + a.sin() * self.half)
-            })
-            .collect()
+    // The curves of a line, flattened before its pen was known, with the points between that the pen's edge needs to be round
+    // (`DISC_FLAT`): each segment of one an arc between the tangents at its ends, which are those of the circle through the
+    // points beside.
+    fn smooth(&self, pts: &mut Vec<Vertex>, closed: bool) {
+        // (…no more of them between two than make a half turn round, and a few where there are many points already; none at a turn
+        // sharper than a curve has)
+        const MOST: [f64; 2] = [3.0, 64.0];
+        const MORE: f64 = 4096.0;
+        const SHARPEST: f64 = 0.8;
+        const AT_END: f64 = 1e-3;
+        const THIN: f64 = 1.0;
+        let n = pts.len();
+        // (…its edges as near to it as a thin pen's are to what the curve was flattened to)
+        if self.half * self.scale <= THIN || !pts.iter().any(|p| p.in_curve) {
+            return;
+        }
+        let side = |i: usize| {
+            let (a, b) = (pts[i % n].at, pts[(i + 1) % n].at);
+            (b.0 - a.0, b.1 - a.1)
+        };
+        // The turn at point `i`, between the segment before it and the one after: None for a corner.
+        let turn = |i: usize| {
+            let (a, b) = (side((i + n - 1) % n), side(i));
+            let (cos, sin) = (a.0 * b.0 + a.1 * b.1, a.0 * b.1 - a.1 * b.0);
+            let lengths = [a.0.hypot(a.1), b.0.hypot(b.1)];
+            (pts[i % n].in_curve && cos > SHARPEST * lengths[0] * lengths[1]).then(|| (sin.atan2(cos), lengths[0] / (lengths[0] + lengths[1])))
+        };
+        let most = (MORE / n as f64).clamp(MOST[0], MOST[1]);
+        let mut out = Vec::with_capacity(n);
+        for i in 0..if closed { n } else { n - 1 } {
+            let (start, d) = (pts[i], side(i));
+            out.push(start);
+            // (…how far the tangent is from the segment: the turn's share of it, and at an end that is the curve's own as the
+            // curvature goes on to there)
+            let ends = [turn(i).map(|(turn, before)| turn * (1.0 - before)), turn(i + 1).map(|(turn, before)| turn * before)];
+            let length = |i: usize| {
+                let d = side(i);
+                d.0.hypot(d.1)
+            };
+            let on = |beside: f64, next: usize, further: usize, turns: [usize; 2]| {
+                let inside = closed || further < n - 1;
+                let [Some((first, _)), Some((second, _))] = turns.map(|at| turn(at).filter(|_| inside)) else { return beside };
+                let [a, b, c] = [i, next, further].map(length);
+                let curved = [2.0 * first / (a + b), 2.0 * second / (b + c)];
+                let by = 1.0 - (curved[1] / curved[0] - 1.0) * (2.0 * a + b) / (a + 2.0 * b + c);
+                if first == 0.0 { beside } else { beside * by.clamp(0.5, 1.5) }
+            };
+            let [from, to] = match ends {
+                [Some(from), Some(to)] => [from, to],
+                [None, Some(to)] => [on(to, (i + 1) % n, (i + 2) % n, [i + 1, i + 2]), to],
+                [Some(from), None] => [from, on(from, (i + n - 1) % n, (i + n - 2) % n, [i, i + n - 1])],
+                [None, None] => continue,
+            };
+            let (len, bend) = (d.0.hypot(d.1), from.abs().max(to.abs()));
+            let off = (len * bend / 4.0 + self.half * bend * bend / 2.0) * self.scale;
+            let pieces = (off / DISC_FLAT).sqrt().ceil().min(most) as usize;
+            let handle = |turned: f64| {
+                let (sin, cos) = turned.sin_cos();
+                let by = 2.0 / (3.0 * (1.0 + cos));
+                ((d.0 * cos - d.1 * sin) * by, (d.0 * sin + d.1 * cos) * by)
+            };
+            let (h1, h2) = (handle(-from), handle(to));
+            // (…and one right at an end of the curve, which the line goes the way of there)
+            let first = ends[0].is_none().then_some(AT_END);
+            let last = ends[1].is_none().then_some(1.0 - AT_END);
+            let between = (1..pieces).map(|k| k as f64 / pieces as f64);
+            out.extend(first.into_iter().chain(between).chain(last).filter(|_| pieces > 1).map(|t| {
+                let (u, b) = (1.0 - t, 3.0 * t * (1.0 - t));
+                let (c1, c2, whole) = (b * u, b * t, b * t + t * t * t);
+                let at = (start.at.0 + c1 * h1.0 + whole * d.0 - c2 * h2.0, start.at.1 + c1 * h1.1 + whole * d.1 - c2 * h2.1);
+                Vertex { at, in_curve: true, along: start.along + t * len }
+            }));
+        }
+        if !closed {
+            out.push(pts[n - 1]);
+        }
+        *pts = out;
     }
 
-    fn polyline(&self, rings: &mut Vec<Ring>, pts: &[Vertex], closed: bool) {
+    fn polyline(&self, rings: &mut Covered, pts: &[Vertex], closed: bool) {
         let n = pts.len();
         let count = if closed { n } else { n - 1 };
         let mut segs = Vec::new();
         for i in 0..count {
-            let (Vertex { at: p1, .. }, Vertex { at: p2, in_curve: curves_on }) = (pts[i], pts[(i + 1) % n]);
+            let (Vertex { at: p1, .. }, Vertex { at: p2, in_curve: curves_on, .. }) = (pts[i], pts[(i + 1) % n]);
             let (dx, dy) = (p2.0 - p1.0, p2.1 - p1.1);
             let len = dx.hypot(dy);
             // (…a repeated point is no segment)
@@ -935,7 +1046,7 @@ impl Stroker<'_> {
         })
     }
     // What the pen covers along `seg`, which starts and ends at a turn of a curve or at none.
-    fn thicken(&self, rings: &mut Vec<Ring>, seg: &Seg, curves: [Option<CurveTurn>; 2]) {
+    fn thicken(&self, rings: &mut Covered, seg: &Seg, curves: [Option<CurveTurn>; 2]) {
         let ends = [seg.p1, seg.p2];
         if curves == [None; 2] {
             let [[a, d], [b, c]] = ends.map(|p| [1.0, -1.0].map(|side| seg.beside(p, side)));
@@ -953,13 +1064,15 @@ impl Stroker<'_> {
             if along.0 * seg.ux + along.1 * seg.uy >= 0.0 {
                 rings.push([ends[0], a, b, ends[1]].map(|(x, y)| self.tx(x, y)).to_vec());
             } else if let Some(at) = line_intersect(ends[0], way(ends[0], a), ends[1], way(ends[1], b)) {
-                rings.extend([[ends[0], at, ends[1]], [a, at, b]].map(|ring| ring.map(|(x, y)| self.tx(x, y)).to_vec()));
+                let [near, past] = [[ends[0], at, ends[1]], [a, at, b]].map(|ring| ring.map(|(x, y)| self.tx(x, y)).to_vec());
+                rings.push(near);
+                rings.push_crossed(past);
             }
         }
     }
 
     // The wedge at the vertex between `a` and `b`, on the outer side of the turn — one on a curve no join of the pen's.
-    fn join(&self, rings: &mut Vec<Ring>, a: &Seg, b: &Seg, on_curve: bool) {
+    fn join(&self, rings: &mut Covered, a: &Seg, b: &Seg, on_curve: bool) {
         let v = a.p2;
         let cross = a.ux * b.uy - a.uy * b.ux;
         // (…half a circle one way or the other, where the line turns back)
@@ -967,7 +1080,7 @@ impl Stroker<'_> {
         let s = if turn < 0.0 { 1.0 } else { -1.0 };
         if self.pen.join == Join::Round && !on_curve {
             // (…a sector of the pen's circle)
-            let steps = (turn.abs() / (2.0 * PI / DISC_SIDES as f64)).ceil() as usize;
+            let steps = (turn.abs() / (2.0 * PI / self.sides)).ceil() as usize;
             if steps > 0 {
                 let arc = (0..=steps).map(|k| {
                     let (sin, cos) = (turn * k as f64 / steps as f64).sin_cos();
@@ -996,13 +1109,21 @@ impl Stroker<'_> {
     }
 
     // The cap at `seg`'s start (`at_start`) or end.
-    fn cap(&self, rings: &mut Vec<Ring>, seg: &Seg, at_start: bool) {
+    fn cap(&self, rings: &mut Covered, seg: &Seg, at_start: bool) {
         let p = if at_start { seg.p1 } else { seg.p2 };
         let sign = if at_start { -1.0 } else { 1.0 };
         let (ux, uy) = (sign * seg.ux * self.half, sign * seg.uy * self.half);
         match self.pen.cap {
             Cap::Butt => {}
-            Cap::Round => rings.push(self.disc(p.0, p.1)),
+            // (…half the pen's circle)
+            Cap::Round => {
+                let steps = (self.sides / 2.0).ceil();
+                let round = (0..=steps as usize).map(|k| {
+                    let (sin, cos) = (-sign * PI * k as f64 / steps).sin_cos();
+                    self.tx(p.0 + seg.nx * cos - seg.ny * sin, p.1 + seg.nx * sin + seg.ny * cos)
+                });
+                rings.push(round.collect());
+            }
             Cap::Square => {
                 let (c1, c2) = ((p.0 + seg.nx, p.1 + seg.ny), (p.0 - seg.nx, p.1 - seg.ny));
                 rings.push(vec![self.tx(c1.0, c1.1), self.tx(c1.0 + ux, c1.1 + uy), self.tx(c2.0 + ux, c2.1 + uy), self.tx(c2.0, c2.1)]);
@@ -1054,52 +1175,55 @@ fn signed_area(ring: &[(f64, f64)]) -> f64 {
 
 const MAX_DASHES: f64 = 1_000_000.0;
 
-// A polyline cut into the "on" pieces of a dash pattern (`dashes`, on / off lengths, shifted by `offset`), each with
-// whether it is closed. A closed polyline includes its closing edge, and a dash across its start is one piece (a join
-// there, not two caps) — the whole loop, closed, where it is one "on" run. A zero-length "on" run is dropped.
-fn dash_polyline(pts: &[Vertex], closed: bool, dashes: &[f64], offset: f64) -> Vec<(Vec<Vertex>, bool)> {
+// A polyline of `length` cut into the "on" pieces of a dash pattern (`dashes`, on / off lengths, shifted by `offset`), for a pen of `half` its
+// width, each with whether it is closed. A closed polyline includes its closing edge, and a dash across its start is one piece (a
+// join there, not two caps) — the whole loop, closed, where it is one "on" run. An "on" run of no length is a piece just long enough
+// to have the direction of the line there, which its caps alone show: Chrome 159 and Firefox 162.
+fn dash_polyline(pts: &[Vertex], length: f64, closed: bool, dashes: &[f64], offset: f64, half: f64) -> Vec<(Vec<Vertex>, bool)> {
     let pattern: f64 = dashes.iter().sum();
     let mut verts = pts.to_vec();
     if closed {
-        verts.push(pts[0]);
+        verts.push(Vertex { along: length, ..pts[0] });
     }
+    let tiny = half * 1e-9;
     // (…and a pattern so fine the path would break into more than a million dashes is stroked whole, as Skia
     // refuses one too — rather than grow the pieces until the process runs out of memory)
-    let length: f64 = verts.windows(2).map(|w| (w[1].at.0 - w[0].at.0).hypot(w[1].at.1 - w[0].at.1)).sum();
-    if pattern <= 0.0 || !(length / pattern * dashes.len() as f64 <= MAX_DASHES) {
+    if pattern <= tiny * dashes.len() as f64 || !(length / pattern * dashes.len() as f64 <= MAX_DASHES) {
         return vec![(verts, closed)];
     }
-    let mut phase = (offset % pattern + pattern) % pattern;
+    let mut phase = offset % pattern;
+    if phase < 0.0 {
+        phase += pattern;
+    }
     let mut di = 0;
-    while phase >= dashes[di] {
-        phase -= dashes[di];
+    while phase > tiny && phase >= dashes[di] - tiny {
+        phase = (phase - dashes[di]).max(0.0);
         di = (di + 1) % dashes.len();
     }
-    let start_on = di % 2 == 0;
-    let (mut on, mut remain) = (start_on, dashes[di] - phase);
+    let (mut on, mut remain) = (di % 2 == 0, dashes[di] - phase);
+    // (…a dot at the start is no dash to go on with from the end)
+    let start_on = on && remain > tiny;
     let mut pieces: Vec<(Vec<Vertex>, bool)> = Vec::new();
     let mut cur: Option<Vec<Vertex>> = on.then(|| vec![verts[0]]);
     for s in 0..verts.len() - 1 {
-        let (Vertex { at: (ax, ay), .. }, Vertex { at: (bx, by), in_curve }) = (verts[s], verts[s + 1]);
-        let len = (bx - ax).hypot(by - ay);
-        if len == 0.0 {
+        let (Vertex { at: (ax, ay), along: from, .. }, Vertex { at: (bx, by), in_curve, along: to }) = (verts[s], verts[s + 1]);
+        let len = to - from;
+        if len <= 0.0 {
             continue;
         }
         let (ux, uy) = ((bx - ax) / len, (by - ay) / len);
         let mut t = 0.0;
-        while len - t > 1e-9 {
-            let step = remain.min(len - t);
-            t += step;
-            remain -= step;
-            let p = Vertex { at: (ax + ux * t, ay + uy * t), in_curve: in_curve && len - t <= 1e-9 };
-            if on {
-                if let Some(c) = cur.as_mut() {
-                    c.push(p);
-                }
-            }
-            if remain <= 1e-9 {
-                if on {
-                    if let Some(c) = cur.take().filter(|c| c.len() >= 2) {
+        loop {
+            let ends = len - t <= tiny;
+            while remain <= tiny {
+                let p = Vertex { at: (ax + ux * t, ay + uy * t), in_curve: in_curve && ends, along: from + t };
+                if let Some(mut c) = cur.take() {
+                    // (…none at the very end of the line)
+                    if c.len() == 1 && !(ends && to >= length) {
+                        let dot = (half * 1e-6).max(ax.abs().max(ay.abs()) * 1e-12);
+                        c.push(Vertex { at: (p.at.0 + ux * dot, p.at.1 + uy * dot), in_curve: false, along: p.along + dot });
+                    }
+                    if c.len() >= 2 {
                         pieces.push((c, false));
                     }
                 }
@@ -1107,6 +1231,15 @@ fn dash_polyline(pts: &[Vertex], closed: bool, dashes: &[f64], offset: f64) -> V
                 on = !on;
                 remain = dashes[di];
                 cur = on.then(|| vec![p]);
+            }
+            if ends {
+                break;
+            }
+            let step = remain.min(len - t);
+            t += step;
+            remain -= step;
+            if let Some(c) = cur.as_mut() {
+                c.push(Vertex { at: (ax + ux * t, ay + uy * t), in_curve: in_curve && len - t <= tiny, along: from + t });
             }
         }
     }
@@ -1391,13 +1524,69 @@ mod tests {
         assert_eq!(svg_path("M0 0 Z 5 5"), vec![0.0, 0.0, 0.0, 2.0]);
     }
 
+    fn corner(at: (f64, f64)) -> Vertex {
+        Vertex { at, in_curve: false, along: 0.0 }
+    }
+    fn dashed(pts: &[Vertex], closed: bool, dashes: &[f64], offset: f64, half: f64) -> Vec<(Vec<Vertex>, bool)> {
+        let mut pts = pts.to_vec();
+        let length = lengths(&mut pts, closed);
+        dash_polyline(&pts, length, closed, dashes, offset, half)
+    }
+
     #[test]
     fn dashes_a_closed_square_across_its_seam() {
-        let sq = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)].map(|at| Vertex { at, in_curve: false });
-        let pieces = dash_polyline(&sq, true, &[3.0, 1.0], 1.0);
+        let sq = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)].map(corner);
+        let pieces = dashed(&sq, true, &[3.0, 1.0], 1.0, 1.0);
         // The run that reaches the seam (15..16, up the left side) and the one that leaves it (0..2) are one piece.
         assert_eq!(pieces[0].0.first().map(|v| v.at), Some((0.0, 1.0)));
         assert_eq!(pieces[0].0.last().map(|v| v.at), Some((2.0, 0.0)));
+    }
+
+    #[test]
+    fn an_on_dash_of_no_length_is_a_dot() {
+        let line = [(0.0, 0.0), (10.0, 0.0)].map(corner);
+        let pieces = dashed(&line, false, &[0.0, 4.0], 0.0, 1.0);
+        let starts: Vec<f64> = pieces.iter().map(|(p, _)| p[0].at.0.round()).collect();
+        assert_eq!(starts, [0.0, 4.0, 8.0]);
+        assert!(pieces.iter().all(|(p, closed)| p.len() == 2 && p[1].at.0 > p[0].at.0 && !closed));
+        // (…none at the end of the line, and one at a corner on the side the line came from)
+        let turned = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0)].map(corner);
+        let pieces = dashed(&turned, false, &[0.0, 4.0], 0.0, 1.0);
+        assert_eq!(pieces.len(), 2);
+        assert!(pieces[1].0.iter().all(|v| v.at.1 == 0.0));
+    }
+
+    // A curve that turns by more than half a circle under a pen wider than it is round leaves a hole at its centre, and one that
+    // turns by less none.
+    #[test]
+    fn a_tight_curve_leaves_a_hole() {
+        let stroked = |to: f64| {
+            let path = Path::of(&built(None, &[(OP_ARC, &[0.0, 0.0, 20.0, 0.0, to, 0.0])]), [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], false).unwrap();
+            path.stroke_rings(&Pen { width: 60.0, cap: Cap::Butt, join: Join::Miter, miter_limit: 10.0, dash: Vec::new(), dash_offset: 0.0 })
+        };
+        let (whole, half) = (stroked(TAU), stroked(3.0));
+        // (…at no angle a piece of the curve ends at, whose edge is in it: `contains`)
+        assert!(!contains(&whole, 1.1, 0.7, false));
+        assert!(contains(&whole, 15.0, 0.0, false));
+        assert!(contains(&half, 1.1, 0.7, false));
+    }
+
+    // The points a pen adds to a curve are on it, a wide pen's more than a thin one's; none to a line with corners alone.
+    #[test]
+    fn a_curve_is_smoothed_for_its_pen() {
+        let arc = |k: i32| (20.0 * (f64::from(k) * PI / 12.0).cos(), 20.0 * (f64::from(k) * PI / 12.0).sin());
+        let smoothed = |width: f64, in_curve: bool| {
+            let pen = Pen { width, cap: Cap::Butt, join: Join::Miter, miter_limit: 10.0, dash: Vec::new(), dash_offset: 0.0 };
+            let mut pts: Vec<Vertex> = (0..=6).map(|k| Vertex { at: arc(k), in_curve: in_curve && k % 6 != 0, along: 0.0 }).collect();
+            Stroker::new([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], &pen).smooth(&mut pts, false);
+            pts
+        };
+        assert_eq!(smoothed(150.0, false).len(), 7);
+        let (thin, wide) = (smoothed(10.0, true), smoothed(150.0, true));
+        assert_eq!(smoothed(2.0, true).len(), 7);
+        assert!(7 < thin.len() && thin.len() < wide.len());
+        assert_eq!((wide[0].at, wide[wide.len() - 1].at), (arc(0), arc(6)));
+        assert!(wide.iter().all(|p| (p.at.0.hypot(p.at.1) - 20.0).abs() < 0.01));
     }
 
     #[test]

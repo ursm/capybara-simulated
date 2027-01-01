@@ -647,6 +647,27 @@ RSpec.describe 'View transitions' do
       end
     end
 
+    # css-view-transitions-2 §12.5.1, "update the rendering" in HTML: the capture after the callbacks.
+    context "with an animation frame callback of the old page's `pageswap`" do
+      let(:in_one) { '<script>var also = (e) => { if (e.type === "pageswap") requestAnimationFrame(() => { a.style.width = "300px"; }); }</script>' }
+      let(:in_two) do
+        <<~HTML
+          <style>::view-transition-group(foo) { animation-play-state: paused }</style>
+          <script>
+            var also = async (e) => {
+              await e.viewTransition.ready;
+              log('from', getComputedStyle(document.documentElement, '::view-transition-group(foo)').width);
+              e.viewTransition.skipTransition();
+            }
+          </script>
+        HTML
+      end
+
+      it 'captures what it left' do
+        expect(log { session.click_link 'two' }).to include('from 300px')
+      end
+    end
+
     context 'with a name twice in the old page' do
       let(:in_one) { '<p style="view-transition-name: foo">' }
 

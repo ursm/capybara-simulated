@@ -238,21 +238,37 @@ fn retarget_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 
 // A click's activation target (DOM dispatch): along the path it is dispatched on — none where it is not dispatched at
 // all, nor past where the path is pruned (element_state.rs `activation_target_along`).
-fn activation_target(arena: &RealmArena, target: NodeId, related: Related, bubbles: bool, composed: bool) -> Option<NodeId> {
-    activation_along(arena, &path(arena, target, related, composed), bubbles)
+fn activation_target(arena: &RealmArena, target: NodeId, related: Related, bubbles: bool, composed: bool, at: Option<[f64; 2]>) -> Option<NodeId> {
+    activation_along(arena, &path(arena, target, related, composed), bubbles, at)
 }
-fn activation_along(arena: &RealmArena, steps: &[Step], bubbles: bool) -> Option<NodeId> {
+// (…`at` the point a user clicked at: where that is on the summary a details element lacks, the details element is)
+fn activation_along(arena: &RealmArena, steps: &[Step], bubbles: bool, at: Option<[f64; 2]>) -> Option<NodeId> {
+    if let (Some(at), Some(target)) = (at.filter(|_| arena.details_elements > 0), steps.first()) {
+        if arena.on_missing_summary(target.node, at) {
+            return Some(target.node);
+        }
+    }
     arena.activation_target_along(steps.iter().map(|s| (s.node, s.flags & STEP_AT_TARGET != 0)), bubbles)
 }
+// The point arguments at `i` and `i + 1`, none where they are no numbers.
+fn point_arg(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, i: i32) -> Option<[f64; 2]> {
+    let (x, y) = (args.get(i), args.get(i + 1));
+    if !x.is_number() || !y.is_number() {
+        return None;
+    }
+    Some([x.number_value(scope)?, y.number_value(scope)?])
+}
 
-// __dom.activationTarget(targetNid, relatedNid, relatedOther, bubbles, composed) -> the activation target of a click at
-// the node (its relatedTarget as `eventPath` takes it), as `node_value` answers it — null for none.
+// __dom.activationTarget(targetNid, relatedNid, relatedOther, bubbles, composed, x, y) -> the activation target of a click
+// at the node (its relatedTarget as `eventPath` takes it), a user's at the viewport point (x, y), as `node_value` answers it
+// — null for none.
 fn activation_target_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(target) = nid_arg(scope, &args, 0) else { return rv.set_null() };
     let related = related_arg(scope, &args, 1);
     let (bubbles, composed) = (args.get(3).is_true(), args.get(4).is_true());
+    let at = point_arg(scope, &args, 5);
     let cid = realm_id(scope);
-    let found = activation_target(crate::dom::realm(scope, cid), target, related, bubbles, composed);
+    let found = activation_target(crate::dom::realm(scope, cid), target, related, bubbles, composed, at);
     rv.set(crate::dom::node_value(scope, found));
 }
 
@@ -292,16 +308,15 @@ fn passive_target(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     rv.set_bool(passive && arena.is_document(root));
 }
 
-// __dom.eventPath(targetNid, relatedNid, relatedOther, composed, formStop, activation, bubbles, touchNids) -> [nodes,
-// steps, plan]: the event path from
-// the target (the relatedTarget a node `relatedNid`, else none, or with `relatedOther` something no retargeting moves).
+// __dom.eventPath(targetNid, relatedNid, relatedOther, composed, formStop, activation, bubbles, touchNids, x, y) ->
+// [nodes, steps, plan]: the event path from the target (the relatedTarget a node `relatedNid`, else none, or with `relatedOther` something no retargeting moves).
 // `nodes` are the nodes it names, as `nodes_value` answers them; `steps` four numbers a step: its node, the target its
 // listeners see, its relatedTarget (an index into `nodes`; -1 none, -2 the event's own), and its `STEP_*` flags. `plan`
 // five numbers: `path_plan`'s bubbling end and Window (1 or 0); DOM "clearTargets" (1 or 0) — the last step its own
 // target, that target, its relatedTarget or a touch target (`touchNids`, a TouchEvent's touches' nodes) retargeted
 // against it in a shadow tree; the relatedTarget the Window sees, retargeted out of
-// every shadow tree (as a step's); and, for a click (`activation`, the click bubbling or not), its activation target
-// (`activation_target`: an index into `nodes`, -1 none). Steps empty, where the event is not dispatched.
+// every shadow tree (as a step's); and, for a click (`activation`, the click bubbling or not, a user's at (x, y)), its activation
+// target (`activation_target`: an index into `nodes`, -1 none). Steps empty, where the event is not dispatched.
 fn event_path(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(target) = nid_arg(scope, &args, 0) else { return };
     let related = related_arg(scope, &args, 1);
@@ -309,6 +324,7 @@ fn event_path(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     let form_stop = args.get(4).is_true();
     let (activation, bubbles) = (args.get(5).is_true(), args.get(6).is_true());
     let touches = crate::dom::nids_arg(scope, args.get(7));
+    let at = point_arg(scope, &args, 8);
     let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     let steps = path(arena, target, related, composed);
@@ -319,7 +335,7 @@ fn event_path(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
             || touches.iter().any(|&t| in_shadow(retarget_node(arena, t, s.node)))
     });
     let (end, window) = path_plan(arena, steps.iter().map(|s| s.node), form_stop);
-    let activation_target = if activation { activation_along(arena, &steps, bubbles) } else { None };
+    let activation_target = if activation { activation_along(arena, &steps, bubbles, at) } else { None };
     let window_related = match related {
         Related::Node(r) => Related::Node(retarget_out(arena, r)),
         other => other,

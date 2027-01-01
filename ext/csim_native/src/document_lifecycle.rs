@@ -280,7 +280,7 @@ fn renew_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
 // __dom.docLoadBegin(docNid, subresources) -> the number of the document the calling realm's Document object begins to
 // load (its `Lifecycle::begin`): what the last document loaded into it had let go of — the realm's load delay, its load
 // gates (their elements belong to a document being replaced: left in, they would pile up one dead gate per navigation),
-// its preloads, its declarative refresh (it refreshes no more as its last did, and may again), its
+// its preloads, its declarative refresh, its
 // throw-on-dynamic-markup-insertion counter (a write() that V8 termination aborted skips the finally that brings it
 // down, and every later write() of a reused document would throw), the scroll offset its root kept (a full document
 // load resets it, as a new tab is), its hovered element (a stale one would keep matching `:hover` against detached
@@ -297,13 +297,12 @@ fn load_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         Some(state) => {
             state.load_delay = 0;
             state.load_gates.forget();
-            state.refresh_pending = None;
+            state.refresh = None;
             std::mem::take(&mut state.pending_document)
         }
         None => PendingDocument::default(),
     };
     arena.forget_preloads(doc);
-    arena.document_states.set_will_refresh(doc, false);
     if let Some(root) = crate::scroll_boxes::document_element(arena, doc) {
         crate::geometry::unscroll(arena, root);
     }
@@ -807,7 +806,7 @@ fn set_load_delay(scope: &mut v8::PinScope<'_, '_>, cid: i32, delay: u8) {
 }
 
 // __dom.docFinishLoading(docNid) -> the document completely loaded (HTML "completely finish loading"): the declarative
-// refresh that waited for it, `[delayMs, url]`, its delay beginning now (declarative_refresh.rs) — or null for none.
+// refresh that waited for it, `[delayMs, number]`, its delay beginning now (declarative_refresh.rs) — or null for none.
 fn finish_loading(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
     let Some(doc) = nid_arg(scope, &args, 0) else { return };
@@ -817,8 +816,8 @@ fn finish_loading(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     if arena.realm_document(cid) != Some(doc) {
         return;
     }
-    if let Some(due) = arena.realm_state_mut(cid).and_then(|state| state.refresh_pending.take()) {
-        rv.set(crate::declarative_refresh::refresh_value(scope, due));
+    if let Some(begun) = arena.begin_refresh(cid) {
+        rv.set(crate::declarative_refresh::refresh_value(scope, begun));
     }
 }
 

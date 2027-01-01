@@ -126,8 +126,9 @@ module Capybara
           rescue StandardError
             nil
           end
-          # (…how long its server took: `fetch_import`'s fifth, the sleeps it counted — what the module lands after)
-          @fetched[id] && @fetched[id][4].to_f
+          # (…how long its server took: `fetch_import`'s fifth, the sleeps it counted — what the module lands after, or its
+          # failure, which every import of it made meanwhile is told of)
+          @fetched[id]&.at(4).to_f
         })
         @ctx.attach('@moduleFetchTake', ->(r) {
           source, base, content_type, policy = @fetched.delete(r['id'].to_i)

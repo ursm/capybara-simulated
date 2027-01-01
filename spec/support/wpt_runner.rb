@@ -646,6 +646,8 @@ module WptRunner
       when /\Aheader_or_default\(\s*([^,\s]+)\s*,\s*(.*?)\s*\)\z/
         escape.(headers["HTTP_#{Regexp.last_match(1).upcase.tr('-', '_')}"] || Regexp.last_match(2))
       when 'uuid()'                    then SecureRandom.uuid
+      # …and `{{fs_path(file)}}` where the file, from the test's directory, is on the disk
+      when /\Afs_path\(([^)]+)\)\z/     then File.expand_path(Regexp.last_match(1), File.join(ROOT, File.dirname(req_path)))
       end
       next whole unless value
 
@@ -1615,7 +1617,8 @@ module WptRunner
     nil
   end
   # …the files that need wptserve's origin with no substitution to say so: two take `http://www.example.com` for an origin
-  # that is not their own, and five their URL — or one their worker's script compares — for one that names a port.
+  # that is not their own, and five their URL — or one their worker's script compares — for one that names a port, and one
+  # has its server put a port to the host of its Origin.
   SUB_ORIGIN_FILES = %w[
     content-security-policy/securitypolicyviolation/inside-dedicated-worker.html
     content-security-policy/securitypolicyviolation/inside-shared-worker.html
@@ -1624,6 +1627,7 @@ module WptRunner
     html/browsers/history/the-location-interface/location_port.html
     navigation-timing/nav2-test-attributes-values.html
     navigation-timing/nav2-test-instance-accessors.html
+    resource-timing/TAO-port-mismatch-means-crossorigin.html
   ].freeze
 
   # Full per-file reset — what Capybara runs between tests, which this long-lived

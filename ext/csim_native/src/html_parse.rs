@@ -1059,6 +1059,11 @@ fn html_run_built(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     });
 }
 
+// Whether the parser put `el`, of its last batch, in ahead of its body: `before_body` and `body` the parse's.
+fn ahead_of_body(arena: &crate::dom::RealmArena, (before_body, body): (bool, Option<crate::dom::NodeId>), el: crate::dom::NodeId) -> bool {
+    before_body && body.is_none_or(|body| !arena.shadow_including_inclusive_ancestor(body, el))
+}
+
 // __dom.htmlSheetsInserted(id, host): the `<link>`s and `<style>`s the parse's last batch inserted begin what the parser
 // begins for them as each comes in, before their connection steps: one whose style sheet blocks scripts blocks them from
 // now (script_lists.rs `sheet_begins`), and a preload's fetch is planned, under the policy the parse noted as it inserted
@@ -1068,14 +1073,14 @@ fn html_sheets_inserted(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     let id = parse_id(scope, &args);
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return };
     let cid = crate::dom::realm_id(scope);
-    let (owners, before_body, body) = parses(scope).live.get_mut(&id).map_or((Vec::new(), false, None), |p| (std::mem::take(&mut p.sheet_owners), p.before_body, p.body));
+    let (owners, parsed_body) = parses(scope).live.get_mut(&id).map_or((Vec::new(), (false, None)), |p| (std::mem::take(&mut p.sheet_owners), (p.before_body, p.body)));
     if let Some(state) = crate::dom::realm(scope, cid).realm_state_mut(cid) {
         state.script_lists.sheets_parsed = true;
     }
     for el in owners {
         let Ok(blocks) = crate::sheet_feed::blocks_scripts(scope, cid, host, el) else { return };
         let arena = crate::dom::realm(scope, cid);
-        let ahead_of_body = before_body && body.is_none_or(|body| !arena.shadow_including_inclusive_ancestor(body, el));
+        let ahead_of_body = ahead_of_body(arena, parsed_body, el);
         if blocks {
             crate::script_lists::sheet_begins(arena, cid, el);
         }
@@ -1138,13 +1143,15 @@ fn html_script_end(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
         if prepared == 0 {
             return;
         }
-        let (realm, nested, doc, script) = (p.realm, !p.set_aside.is_empty(), p.doc, p.stopped_at);
+        let (realm, nested, doc, script, parsed_body) = (p.realm, !p.set_aside.is_empty(), p.doc, p.stopped_at, (p.before_body && !p.script_created, p.body));
         let arena = crate::dom::realm(scope, realm);
         let ready = crate::script_lists::prepared_ready(arena, realm, prepared, nested);
         if !ready {
-            // (…which blocks rendering whatever its `blocking` says: HTML "implicitly potentially render-blocking")
-            if let Some(el) = script.filter(|_| arena.allows_render_blocking(doc)) {
-                arena.block_rendering(realm, el, true);
+            // (…which blocks rendering whatever its `blocking` says: HTML "implicitly potentially render-blocking" — one
+            // ahead of the body too where a script, a mutation observer's callback at its end tag, has made one since, but in a
+            // document a script opened)
+            if let Some(el) = script.filter(|&el| arena.allows_render_blocking(doc) || ahead_of_body(arena, parsed_body, el)) {
+                arena.block_rendering_by_parser(realm, el, prepared);
             }
             if let Some(p) = parses(scope).live.get_mut(&id) {
                 p.pending_script = Some(prepared);

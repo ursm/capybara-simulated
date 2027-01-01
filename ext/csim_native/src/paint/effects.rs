@@ -25,7 +25,6 @@ use crate::canvas_path::Ring;
 use crate::canvas_state::{CanvasStateHandle, Color};
 use crate::dom::{NodeId, RealmArena};
 use crate::geometry::{box_style, laid_out_box, render_parent};
-use crate::hit_test::Layer;
 use crate::svg_paint::{Applied, BOX_FILTER};
 
 // How far past the page, each way, a filter's picture goes at most — or as far as the page is long, where that is less.
@@ -301,8 +300,8 @@ impl Painter<'_> {
             return;
         }
         let mut layers: FxHashMap<NodeId, Vec<(usize, Vec<NodeId>)>> = referring.iter().map(|&el| (el, Vec::new())).collect();
-        for (i, &layer) in page.layers.iter().enumerate() {
-            let groups = self.groups_of(layer);
+        for i in 0..page.layers.len() {
+            let groups = self.groups_of(page.drawn_by(i));
             for (depth, el) in groups.iter().enumerate() {
                 if let Some(layers) = layers.get_mut(el) {
                     layers.push((i, groups[depth + 1..].to_vec()));
@@ -319,10 +318,10 @@ impl Painter<'_> {
             self.within = Some(el);
             let mut bbox = [0.0, 0.0, w, h];
             for (i, groups) in layers.remove(&el).unwrap_or_default() {
-                let (Layer::Box(at) | Layer::Content(at) | Layer::Outline(at) | Layer::Collapsed(at)) = page.layers[i] else { continue };
+                let Some(at) = page.drawn_by(i) else { continue };
                 let mut inked = Vec::new();
                 self.reached_by(page, i, bbox, true, &mut |b| inked.push(b));
-                let clips = self.clip_chain(at, None, matches!(page.layers[i], Layer::Content(_)));
+                let clips = self.clip_chain(at, None, page.content(i).is_some());
                 for [x, y, w, h] in inked.into_iter().filter(|r| r[2] > 0.0 && r[3] > 0.0) {
                     let Some([left, top, right, bottom]) = left_by(&clips, [x, y, x + w, y + h]) else { continue };
                     let ink = [left, top, right - left, bottom - top];

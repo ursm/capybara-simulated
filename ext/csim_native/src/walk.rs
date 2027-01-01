@@ -5266,7 +5266,14 @@ impl<'a> Walk<'a> {
         Ok(())
     }
     fn summary_line(&mut self, id: NodeId, parent: i32, style: &ComputedValues) -> Step {
-        self.anonymous_block(Input { keeps_line: KEEPS_LINE_BOX, ..self.anonymous_flow(id, parent, style) }, &[], style)
+        // (…what is on it told by its width alone, the marker, which takes no spacing, and the label Chrome 159 and Firefox 162
+        // give it, in English)
+        let text = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
+        let font = self.font_info(style, style)?;
+        let marker = self.measure(&FontInfo { ls: 0.0, ws: 0.0, ..font }, &text("\u{25B8} "));
+        let width = marker + self.line_width(&font, &self.cased(id, style, text("Details")), style)?;
+        let contain_size = if style.writing_mode.is_vertical() { [f64::NAN, width] } else { [width, f64::NAN] };
+        self.anonymous_block(Input { keeps_line: KEEPS_LINE_BOX, contain_size, ..self.anonymous_flow(id, parent, style) }, &[], style)
     }
     fn anonymous_block(&mut self, rec: Input, kids: &[NodeId], style: &ComputedValues) -> Step {
         let at = self.inputs.len() as i32;
@@ -5275,7 +5282,7 @@ impl<'a> Walk<'a> {
     }
     // Is `id` a `<details>` with no `<summary>` child, whose UA one is a line above what it has? (…a ruby's is on the line of that)
     fn lacks_summary(&self, id: NodeId) -> bool {
-        self.node(id).is_html_named("details") && !self.node(id).children.iter().any(|&c| self.arena.get(c).is_some_and(|c| c.is_html_named("summary"))) && !self.is_ruby(id)
+        self.arena.lacks_summary(id) && !self.is_ruby(id)
     }
     // …and the one with no box of its own (`display: contents`) whose `::details-content` box `c` is: its summary's line is in
     // the flow `c` is in.

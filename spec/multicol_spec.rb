@@ -529,6 +529,14 @@ RSpec.describe 'multi-column layout' do
         [[[0, 0, 400, 100]], [[0, 0, 120, 40]], [[0, 40, 120, 60], [140, 0, 120, 20]], [[0, 40, 50, 60], [140, 0, 50, 20]], [[280, 0, 120, 20]]],
       columns(filled, box(40) + box(80, 'float:left;width:50px') + box(20, 'break-before:column;clear:left')) =>
         [[[0, 0, 400, 100]], [[0, 0, 120, 40]], [[0, 40, 50, 60], [140, 0, 50, 20]], [[280, 0, 120, 20]]],
+      # (…one after the box before comes ahead of the wait for the float: Firefox too)
+      columns(filled, box(120, 'float:left;width:50px') + box(40, 'break-after:column') + box(20, 'clear:left') + box(10)) =>
+        [[[0, 0, 400, 100]], [[0, 0, 50, 100], [140, 0, 50, 20]], [[0, 0, 120, 40]], [[140, 20, 120, 20]], [[140, 40, 120, 10]]],
+      columns(filled, box(250, 'float:left;width:50px') + box(40, 'break-after:column') + box(20, 'clear:left') + box(10)) =>
+        [[[0, 0, 400, 100]], [[0, 0, 50, 100], [140, 0, 50, 100], [280, 0, 50, 50]], [[0, 0, 120, 40]], [[280, 50, 120, 20]], [[280, 70, 120, 10]]],
+      # (…and one a new block formatting context waits for, as wide as leaves it no room beside)
+      columns(filled, box(120, 'float:left;width:50px') + box(40, 'break-after:column') + box(20, 'overflow:hidden;width:100px') + box(10)) =>
+        [[[0, 0, 400, 100]], [[0, 0, 50, 100], [140, 0, 50, 20]], [[0, 0, 120, 40]], [[140, 20, 100, 20]], [[140, 40, 120, 10]]],
       columns(fill, within('display:table;width:50px', row.(20), row.(20, 'break-before:column'))) =>
         [[[0, 0, 400, 100]], [[0, 0, 50, 100], [210, 0, 50, 20]], [[0, 0, 50, 20]], [[0, 0, 50, 20]], [[0, 0, 50, 20]], [[210, 0, 50, 20]], [[210, 0, 50, 20]], [[210, 0, 50, 20]]],
       columns(fill, within('display:table;width:50px', row.(20, 'break-after:column'), row.(20))) =>

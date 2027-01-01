@@ -1568,9 +1568,10 @@ pub(crate) struct RealmState {
     pub(crate) script_lists: crate::script_lists::ScriptLists,
     // Its module map, import map and resolved module set, and the module graphs its scripts fetch (module_map.rs).
     pub(crate) modules: crate::module_map::ModuleMap,
-    // Its document's declarative refresh, `(delay ms, url)`, waiting for it to have completely loaded — a `Refresh` header's
-    // told before the parse begins, let go of as its next document begins (declarative_refresh.rs).
-    pub(crate) refresh_pending: Option<(f64, String)>,
+    // Its document's declarative refresh, to come — let go of as its next document begins — and how many it has had
+    // (declarative_refresh.rs).
+    pub(crate) refresh: Option<crate::declarative_refresh::Refresh>,
+    pub(crate) refreshes: u32,
     // What the document about to load into it begins with, told before it loads and taken as it does
     // (document_lifecycle.rs `pend_document`, `docLoadBegin`).
     pub(crate) pending_document: crate::document_lifecycle::PendingDocument,
