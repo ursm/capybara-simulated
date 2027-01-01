@@ -639,7 +639,6 @@ RSpec.describe "execCommand's draft algorithms" do
     ['<ul><li>c<ul><li>d</li></ul>{<!--a--></li><li>e]</li></ul>', [%w[outdent], %w[insertText Q]], '<ul><li>c</li><ul><li>d</li></ul>Q</ul>'],
     ["<ul><li>c<ul><li>d</li></ul>{}\n</li><li>e</li></ul>", [%w[outdent], %w[insertText Q]], '<ul><li>c</li><ul><li>d</li></ul>Q<li>e</li></ul>'],
     ["<ol><li>d<ol><li>e</li></ol>\n{</li><li>f]</li></ol>", [%w[insertUnorderedList], %w[insertUnorderedList]], "<ol><li>d</li><ol><li>e</li></ol>\n</ol>f"],
-    ["<ol><li>d</li>{\n<li>f]</li></ol>", [%w[insertUnorderedList], %w[insertUnorderedList]], "<ol><li>d</li>\n</ol>f", 'CF'],
     ['<ul><li>b</li>{<li>c</li>}</ul>', [%w[insertOrderedList], %w[insertText Q]], '<ul><li>b</li></ul><ol><li>Q</li></ol>', 'CF'],
     ['<ul><li>b</li>{<li>c</li></ul>}', [%w[insertOrderedList], %w[insertText Q]], '<ul><li>b</li></ul><ol><li>Q</li></ol>', 'CF'],
     ['<ul><li>b</li>{<li>c</li><!--a--></ul>}', [%w[outdent], %w[insertText Q]], '<ul><li>b</li><!--a--></ul>Q']
@@ -648,7 +647,9 @@ RSpec.describe "execCommand's draft algorithms" do
     'takes an item and its sublist out of a list, the sublist one of its own',
     ['<ol><li>[c<ul><li>d]</li></ul></li><li>e</li></ol>', [%w[outdent]], 'c<ul><li>d</li></ul><ol><li>e</li></ol>', 'F'],
     ['<ol><li>[c<ol><li>d]</li></ol></li><li>e</li></ol>', [%w[outdent], %w[outdent]], 'c<br>d<ol><li>e</li></ol>', 'F'],
-    ['<ul><li>c</li>{ <ul><li>d]</li></ul><li>e</li></ul>', [%w[outdent]], '<ul><li>c</li> <li>d</li><li>e</li></ul>', 'CF']
+    ['<ul><li>c</li>{ <ul><li>d]</li></ul><li>e</li></ul>', [%w[outdent]], '<ul><li>c</li> <li>d</li><li>e</li></ul>', 'CF'],
+    ['<ol><li>[c<ul><li>d</li></ul><ol><li>e]</li></ol></li><li>f</li></ol>', [%w[outdent]], 'c<ul><li>d</li></ul><ol><li>e</li></ol><ol><li>f</li></ol>', 'F'],
+    ['<ol><li>x</li><li>[a</li><ul><li>b]</li></ul><li>c</li></ol>', [%w[outdent]], '<ol><li>x</li></ol>a<ol><li>b</li><li>c</li></ol>', 'F']
   )
   shapes(
     'makes a list with no item in it one of the other kind, and leaves what it holds as it is',

@@ -108,11 +108,12 @@ impl Draft<'_, '_> {
     // ── lists ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
     // "To normalize sublists in a node item, …": a list an `li` holds put after it, what followed it there in an `li` of its
-    // own.
-    fn normalize_sublists(&mut self, scope: &mut Scope<'_, '_>, item: NodeId) -> Option<()> {
+    // own. The lists put there.
+    fn normalize_sublists(&mut self, scope: &mut Scope<'_, '_>, item: NodeId) -> Option<Vec<NodeId>> {
         let applies = self.ask(scope, |t| t.is_html(item, &["li"]) && t.is_editable(item) && t.arena.parent_of(item).is_some_and(|p| t.is_editable(p)));
+        let mut moved = Vec::new();
         if !applies {
-            return Some(());
+            return Some(moved);
         }
         let mut made: Option<NodeId> = None;
         while self.children(scope, item).iter().any(|&c| self.is_html(scope, c, &LISTS)) {
@@ -132,6 +133,7 @@ impl Draft<'_, '_> {
                 made = None;
                 let (parent, index) = (self.parent(scope, item)?, self.index(scope, item) + 1);
                 self.move_to(scope, child, parent, index)?;
+                moved.push(child);
                 continue;
             }
             let holder = match made {
@@ -145,11 +147,11 @@ impl Draft<'_, '_> {
             };
             self.move_to(scope, child, holder, 0)?;
         }
-        Some(())
+        Some(moved)
     }
     // …in every `li` the selection's ends are in — `kept`: but those it is in one sublist of, which stays there (Chrome,
     // Firefox, where the draft moves every one out).
-    fn normalize_items(&mut self, scope: &mut Scope<'_, '_>, kept: bool) -> Option<()> {
+    fn normalize_items(&mut self, scope: &mut Scope<'_, '_>, kept: bool) -> Option<Vec<NodeId>> {
         let (start, end) = self.range();
         let items = self.ask(scope, |t| {
             let mut items: Vec<NodeId> = Vec::new();
@@ -162,7 +164,11 @@ impl Draft<'_, '_> {
             items.retain(|&item| !kept || !sublist(t, item));
             items
         });
-        items.into_iter().try_for_each(|item| self.normalize_sublists(scope, item))
+        let mut moved = Vec::new();
+        for item in items {
+            moved.extend(self.normalize_sublists(scope, item)?);
+        }
+        Some(moved)
     }
     // "To toggle lists, given a string tag name (either "ol" or "ul"), …"
     pub(crate) fn toggle_lists(&mut self, scope: &mut Scope<'_, '_>, tag: &'static str) -> Option<()> {
@@ -531,7 +537,7 @@ impl Draft<'_, '_> {
     }
     // "outdent"
     pub(crate) fn outdent(&mut self, scope: &mut Scope<'_, '_>) -> Option<()> {
-        self.normalize_items(scope, false)?;
+        let sublists = self.normalize_items(scope, false)?;
         let (range, host) = (self.range(), self.edit.host);
         let nodes = self.ask(scope, |t| {
             let extended = t.block_extend(range);
@@ -556,13 +562,8 @@ impl Draft<'_, '_> {
             }
             let items = self.run(scope, &mut nodes, |d, scope, _, next| !d.is_html(scope, next, &LISTS));
             self.take_out(scope, &items)?;
-            if self.trimmed(scope, &items).is_empty() {
-                continue;
-            }
-            // (…and a sublist right after them, as it is: Firefox)
-            let sublist = nodes.front().copied().filter(|&n| self.is_html(scope, n, &LISTS) && self.parent(scope, n).is_some_and(|p| self.is_html(scope, p, &LISTS)));
-            if let Some(sublist) = sublist {
-                nodes.pop_front();
+            // (…and the sublists an item held, as they are: Firefox)
+            while let Some(sublist) = nodes.pop_front_if(|n| sublists.contains(n)) {
                 self.split_parent(scope, &[sublist])?;
             }
         }
