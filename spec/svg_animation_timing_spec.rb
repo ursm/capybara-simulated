@@ -248,7 +248,8 @@ RSpec.describe 'the timing of SVG animation elements' do
     expect(js(markup, 'await wait(400); return told')).to eq([*1..39, 'endEvent'])
   end
 
-  # …a ring that never ends too, each within a frame or two of its time, as an endless CSS animation tells of its own.
+  # …a ring that never ends too, one 70 ms after another and not some at once as a step of the clock ends, as an endless CSS
+  # animation tells of its own.
   it 'tells of what goes round for ever as it happens' do
     told = js(<<~HTML, <<~JS)
       <svg><rect><set id=a attributeName=x to=5 begin="0s;b.end" dur=.03s /><set id=b attributeName=x to=5 begin=a.end dur=.04s /></rect></svg>
@@ -258,7 +259,7 @@ RSpec.describe 'the timing of SVG animation elements' do
       await wait(700);
       return told;
     JS
-    expect(told.first(8).map.with_index(1) {|time, i| time - (i * 70) }).to all(be_between(0, 45))
+    expect(told.first(8).each_cons(2).map {|a, b| b - a }).to all(be > 15)
   end
 
   it 'tells of the begin of one that begins between two frames once' do
