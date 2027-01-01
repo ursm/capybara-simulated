@@ -3305,7 +3305,7 @@ fn lay_lines<'a>(
         if floats.borrow().is_empty() {
             0.0
         } else {
-            line_band(&floats.borrow(), top + t, line_tall(), cl, cr).0 - cl
+            line_left(&floats.borrow(), top + t, line_tall(), cl, cr, line_rtl.get()) - cl
         }
     };
     // …less, for what is to go on it, the closing edges each open box that takes its edges on every line puts at the line's end
@@ -5919,8 +5919,13 @@ fn lay_lines<'a>(
     // (Chrome and Firefox: the middle of a centred block).
     // — a line of no height, beside no float below its top.
     let empty = {
-        let (left, right) = if floats.borrow().is_empty() { (cl, cl + content_w) } else { line_band(&floats.borrow(), top + total, 0.0, cl, cr) };
-        left - cl - raw_band_l(total) + align_shift(align.last, line_rtl.get(), right - left - indent_now.get())
+        let (left, room) = if floats.borrow().is_empty() {
+            (cl, content_w)
+        } else {
+            let (l, r) = line_band(&floats.borrow(), top + total, 0.0, cl, cr);
+            (line_left(&floats.borrow(), top + total, 0.0, cl, cr, line_rtl.get()), r - l)
+        };
+        left - cl - raw_band_l(total) + align_shift(align.last, line_rtl.get(), room - indent_now.get())
     };
     for (ci, x, rx, y, ..) in line_oofs.drain(..) {
         oofs.push((ci, x + empty + rx, y, 0.0, false));
@@ -7010,11 +7015,20 @@ fn float_band(items: &[FloatItem], y: f64, h: f64, left: f64, right: f64) -> (f6
 }
 // …and a line, which goes up to a float's shape (float_shapes.rs).
 fn line_band(items: &[FloatItem], y: f64, h: f64, left: f64, right: f64) -> (f64, f64) {
-    let (l, r) = edges_beside(items, y, h, left, right, |f, y, bottom| match &f.shape {
+    let (l, r) = line_edges(items, y, h, left, right);
+    (l, r.max(l))
+}
+// …whose left edge, where the floats leave it no room, is the one a line starts from: in an rtl paragraph (`from_right`) the
+// right one.
+fn line_left(items: &[FloatItem], y: f64, h: f64, left: f64, right: f64, from_right: bool) -> f64 {
+    let (l, r) = line_edges(items, y, h, left, right);
+    if from_right { l.min(r) } else { l }
+}
+fn line_edges(items: &[FloatItem], y: f64, h: f64, left: f64, right: f64) -> (f64, f64) {
+    edges_beside(items, y, h, left, right, |f, y, bottom| match &f.shape {
         None => Some([f.left, f.right]),
         Some(area) => area.as_ref()?.between(y - f.top, bottom - f.top).map(|[l, r]| [f.left + l, f.left + r]),
-    });
-    (l, r.max(l))
+    })
 }
 // …or none where the floats leave less than nothing: those of the two sides overlap over it, or one is wider than the box
 // itself. (Firefox; Chrome leaves a box beside one such float alone, 0 wide past the edge, and none beside two.)
@@ -9004,8 +9018,8 @@ fn measure_contents(
                 content_left_rel + if rtl { content_w } else { 0.0 }
             } else {
                 let indent = if !has_child != n.indent_hanging { bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w) } else { 0.0 };
-                let (left, right) = line_band(&ctx.items, at, 0.0, cl, cr);
-                left + if rtl { 0.0 } else { indent } + align_shift(n.text_align.last, rtl, right - left - indent)
+                let (l, r) = line_band(&ctx.items, at, 0.0, cl, cr);
+                line_left(&ctx.items, at, 0.0, cl, cr, rtl) + if rtl { 0.0 } else { indent } + align_shift(n.text_align.last, rtl, r - l - indent)
             };
             boxes[c].y = at;
             continue;
