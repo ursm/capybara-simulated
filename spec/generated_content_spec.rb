@@ -195,6 +195,30 @@ RSpec.describe 'generated content', engine_global: true do
     expect(s.evaluate_script("document.getElementById('t').getBoundingClientRect().x")).to eq(0)
   end
 
+  # CSS Values 5 "substitute an arbitrary substitution function": its arguments are substituted before they are parsed.
+  # (Firefox's figures; Chrome refuses a function there)
+  it 'takes the name and the type of an attr() from a var()' do
+    _, _, s = measure(%q(<div id=t n=10px data-w=5 style="--n: n; --t: type(<length>); --all: n type(<length>), 7px; --w: data-w"></div>), '')
+    width = ->(value) { s.evaluate_script("(() => { t.style.width = '1px'; t.style.width = #{value.to_json}; return getComputedStyle(t).width; })()") }
+    {
+      'attr(var(--n) type(<length>))'           => '10px',
+      'attr(n var(--t))'                        => '10px',
+      'attr(var(--none, n) type(<length>))'     => '10px',
+      'attr({n type(<length>)})'                => '10px',
+      'attr(var(--all), 3px)'                   => '3px',
+      'attr(var(--none) type(<length>), 3px)'   => '3px',
+      'calc(attr(var(--n) type(<length>)) * 2)' => '20px',
+      'attr({n} type(<length>))'                => '1px',
+      'attr(var(--w) px)'                       => '5px'
+    }.each do |value, used|
+      expect([value, width.call(value)]).to eq([value, used])
+    end
+    s.execute_script "t.setAttribute('data-w', '8')"
+    expect(s.evaluate_script('getComputedStyle(t).width')).to eq('8px')
+    s.execute_script "t.style.setProperty('--w', 'data-z'); t.setAttribute('data-z', '11')"
+    expect(s.evaluate_script('getComputedStyle(t).width')).to eq('11px')
+  end
+
   it 'follows an attr() it reads, and a custom property it substitutes' do
     _, w, s = measure('<div class=w><span id=h data-x="d" style="--c: \'ab\'"><span id=t>T</span></span></div>',
                       '#h::before { content: attr(data-x) } #h::after { content: var(--c) }')

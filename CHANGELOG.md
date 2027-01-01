@@ -215,6 +215,7 @@
   computes its count; and `outline` is written as its width, style and colour.
 - A container unit (`cqw`) in an SVG length is of its container.
 - A legend with a ruby `display` has the width of its box.
+- `attr(var(--name))`: an `attr()` takes its name and type from another function, or in braces, as in Firefox.
 
 ### Canvas
 
