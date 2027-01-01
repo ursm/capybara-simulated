@@ -1,8 +1,8 @@
 // The Sanitizer API (HTML "HTML sanitization"): a sanitizer's configuration — which elements, attributes, comments and
 // `javascript:` URLs of a markup stay — its built-in ones, the changes a Sanitizer's methods make to one, and the parse
 // it governs. The page side holds a configuration as its canonical JSON text (sanitizer.js), "default" for the built-in
-// safe default one, and hands it back to the ops here and to the parser's (html_parse.rs), which sanitizes as it parses:
-// html_sanitize.rs takes the parser's steps and gives those that build the tree without what the configuration takes out.
+// safe default one, and hands it back to the ops here and to the parser's (html_parse.rs), which sanitizes as it inserts
+// (html_sanitize.rs).
 //
 // (…an HTML parse makes no processing instruction, html5ever's `<?…>` a comment, so the two lists of them are kept and
 // answered, and name nothing a parse makes)

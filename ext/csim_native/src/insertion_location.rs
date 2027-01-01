@@ -20,10 +20,12 @@ pub(crate) struct Location {
 pub(crate) struct Redirections(FxHashMap<NodeId, Location>);
 
 impl Redirections {
-    // (…written by no one yet)
-    #[allow(dead_code)]
     pub(crate) fn redirect(&mut self, node: NodeId, to: Location) {
         self.0.insert(node, to);
+    }
+    // `node` taken from where it was: nothing goes there for it any more.
+    pub(crate) fn forget(&mut self, node: NodeId) {
+        self.0.remove(&node);
     }
     // Where the location `at` is redirected to, its reference child one it had as the entry was made; none where its parent
     // is no key. (An entry leads to a location adjusted already, so no chain of them is followed.)
