@@ -275,4 +275,30 @@ RSpec.describe 'custom element reaction timing' do
     JS
     expect(told).to eq(%w[style returned])
   end
+
+  # DOM's "insert" enqueues the connectedCallback of every element it puts in before the post-connection steps of any, a
+  # script's run among them (Chrome 159 and Firefox 162).
+  it 'calls connectedCallback of what a script inserted with it takes out, before disconnectedCallback' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><body>']] })
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        window.log = [];
+        customElements.define('x-e', class extends HTMLElement {
+          connectedCallback() { log.push('c ' + this.id); }
+          disconnectedCallback() { log.push('d ' + this.id); }
+        });
+        const make = (name, id, textContent = '') => Object.assign(document.createElement(name), { id, textContent });
+        const script = () => make('script', '', "log.push('s'); one.remove()");
+        const logged = (insert) => { log.length = 0; insert(); return log.join(); };
+        const into = (...nodes) => { const div = document.createElement('div'); div.append(...nodes); return div; };
+        return [
+          logged(() => document.body.append(into(script(), make('x-e', 'one'), make('x-e', 'two')))),
+          logged(() => document.body.append(script(), make('x-e', 'one'), make('x-e', 'three'))),
+          logged(() => document.body.append(into(make('script', '', "log.push('s'); four.append(document.createElement('x-e'))"), make('div', 'four'), make('script', '', "log.push('t')"))))
+        ];
+      })()
+    JS
+    expect(got).to eq(['s,c one,d one,c two', 's,c one,d one,c three', 's,c ,t'])
+  end
 end
