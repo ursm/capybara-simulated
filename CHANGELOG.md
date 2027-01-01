@@ -126,6 +126,7 @@
 - A `position: sticky` box sticks along each axis to the nearest box that scrolls in it: one that scrolls across alone does not hold
   it down the page.
 - A `<fieldset>` of `display: inline` has the width and height it declares.
+- A range input of a percentage height shrinks in a flex column, as in Chrome and Firefox.
 
 ### Styles
 

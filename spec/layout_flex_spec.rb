@@ -738,4 +738,17 @@ RSpec.describe 'flex sizing' do
     HTML
     expect(boxes.map {|b| b[2] }).to eq([60, 40])
   end
+
+  # CSS Sizing 3 §5.2.2: the percentage height of a range input counts for nothing in what it asks for least, so a column
+  # shrinks it. Chrome's and Firefox's figures, as they are of a `height` in pixels, which does no more than bound it.
+  it 'shrinks a range input of a percentage height in a column' do
+    expect_boxes(
+      ['height:100%', 'height:50px'].to_h {|height|
+        [
+          %(<div class="m" style="display:flex;flex-direction:column;height:60px;width:100px"><div class="m" style="height:40px;flex:none"></div><input class="m" type="range" style="#{height};margin:0"></div>),
+          [[0, 0, 100, 60], [0, 0, 100, 40], [0, 40, 100, 20]]
+        ]
+      }
+    )
+  end
 end

@@ -10164,6 +10164,9 @@ fn flex_column_sizes(
             let k = item(p);
             auto_min[p] = Some(if k.scrolls_y {
                 0.0
+            } else if k.compressible[1] && k.form_control {
+                // (…a control's is that of its percentage against zero alone, as along a row)
+                compressed_height(&k, 0.0) + k.edges_y()
             } else {
                 let m = if inputs[kids[p]].get().orthogonal && !k.replaced {
                     inline_sizes(p, width)?.0
