@@ -118,9 +118,14 @@ impl Draft<'_, '_> {
         while self.children(scope, item).iter().any(|&c| self.is_html(scope, c, &LISTS)) {
             let child = *self.children(scope, item).last()?;
             let hidden = self.ask(scope, |t| t.is_between_items(child));
-            // (…an end of the selection beside that list, and not what is after it)
+            // (…an end of the selection beside that list, and not what is after it, where that is no start after it of more)
             if made.is_none() && hidden {
+                let start = self.points[0];
+                let starts_after = start != self.points[1] && start == (item, self.length(scope, item));
                 self.put_beside(scope, child, item, 1)?;
+                if starts_after {
+                    self.points[0] = (self.parent(scope, child)?, self.index(scope, child) + 1);
+                }
                 continue;
             }
             if self.is_html(scope, child, &LISTS) {
@@ -551,6 +556,15 @@ impl Draft<'_, '_> {
             }
             let items = self.run(scope, &mut nodes, |d, scope, _, next| !d.is_html(scope, next, &LISTS));
             self.take_out(scope, &items)?;
+            if self.trimmed(scope, &items).is_empty() {
+                continue;
+            }
+            // (…and a sublist right after them, as it is: Firefox)
+            let sublist = nodes.front().copied().filter(|&n| self.is_html(scope, n, &LISTS) && self.parent(scope, n).is_some_and(|p| self.is_html(scope, p, &LISTS)));
+            if let Some(sublist) = sublist {
+                nodes.pop_front();
+                self.split_parent(scope, &[sublist])?;
+            }
         }
         Some(())
     }

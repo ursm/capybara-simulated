@@ -829,7 +829,12 @@ impl Terms<'_> {
             true,
         );
         // (…a list of lists alone the lists it holds: what a command makes of it, Chrome's and Firefox's answer)
-        let nodes: Vec<NodeId> = nodes.into_iter().flat_map(|n| self.lists_of(n)).collect();
+        let mut nodes: Vec<NodeId> = nodes.into_iter().flat_map(|n| self.lists_of(n)).collect();
+        // (…and what is between the items of a list only where there is nothing else)
+        let is_between = |n: NodeId| self.parent_is_html(n, &crate::editing_blocks::LISTS) && self.is_between_items(n);
+        if !nodes.iter().all(|&n| is_between(n)) {
+            nodes.retain(|&n| !is_between(n));
+        }
         if nodes.is_empty() {
             return "none";
         }

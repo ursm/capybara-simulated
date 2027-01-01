@@ -348,6 +348,7 @@
 - `insertUnorderedList` and `outdent` keep the comments beside the items they take out in the list that stands, and drop them where none does;
   a selection of a comment alone changes nothing. A comment beside what they make a list of stays outside it.
   The selection stays on the items it was on, one that ended right after the list too, and a comment before a `<br>` makes no empty item.
+  An item that `outdent` takes out with its sublist leaves the items after it in a list of their own: they went on with the sublist.
 
 ### Navigation
 
