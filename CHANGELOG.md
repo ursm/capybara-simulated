@@ -131,6 +131,8 @@
 - An item of a percentage size in an intrinsic grid track is aligned by the baseline of its text, as in Chrome and Firefox.
 - **`flex-wrap: balance`** and `flex-line-count` (CSS Flexbox 2) even out the lines of a wrapping flex container, as in Chrome.
 - A right-to-left line beside a float wider than the block starts at the float's edge, as in Chrome and Firefox.
+- An `<svg>` or a `<use>` whose `width` or `height` a script sets negative (`svg.width.baseVal.value = -7`) has a size of 0, as in Chrome and
+  Firefox.
 
 ### Styles
 

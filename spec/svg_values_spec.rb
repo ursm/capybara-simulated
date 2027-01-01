@@ -75,6 +75,29 @@ RSpec.describe 'SVG DOM values' do
       JS
     end
 
+    # (…where the attribute's is ignored as the error it is, Firefox's and the spec's; a percentage is of an outer `<svg>` too)
+    it "gives an `<svg>` and a `<use>` no size where a script sets a negative one" do
+      expect(js(<<~JS)).to eq([[0, 20], [50, 0], [0, 20], [300, 20], [300, 20], [300, 20], [9, 20], [0, 0], [0, 0], [0, 0]])
+        const root = (markup) => { document.body.innerHTML = markup; return document.body.firstChild; };
+        const svg = (width) => root(`<svg width="${width}" height="20"></svg>`);
+        const size = (e) => { const { width, height } = e.getBoundingClientRect(); return [width, height]; };
+        const out = [], set = (e, name, number) => { e[name].baseVal.valueInSpecifiedUnits = number; return e; };
+        out.push(size(set(svg('50'), 'width', -7)), size(set(svg('50'), 'height', -7)));
+        const s = set(svg('5em'), 'width', -7);
+        s.setAttribute('class', 'c');
+        out.push(size(s), size(s.parentNode.appendChild(s.cloneNode())), size(set(svg('50%'), 'width', -7)), size(svg('-7')));
+        s.setAttribute('width', '9');
+        document.body.append(s);
+        out.push(size(s));
+        for (const inner of ['<svg width="50" height="20"><rect width="100%" height="100%"/></svg>', '<svg width="50%" height="20"><rect width="100%" height="100%"/></svg>',
+                             '<use width="50" height="20" href="#y"/><symbol id="y"><rect width="100%" height="100%"/></symbol>']) {
+          const { width, height } = set(root(`<svg>${inner}</svg>`).firstChild, 'width', -7).getBBox();
+          out.push([width, height]);
+        }
+        return out;
+      JS
+    end
+
     # (…Firefox's and the spec's: Chrome keeps a negative one. One a script sets both keep, where SVG 2 §4.3.7 has "the
     # reflecting object is synchronized accordingly", to the initial value, but for one set as a string, where they part)
     it 'takes no attribute that is not of its grammar, nor a negative size, but the number it is set to' do

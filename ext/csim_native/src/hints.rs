@@ -468,7 +468,9 @@ fn svg_presentation_attributes(node: &NodeData, out: &mut Vec<Hint>) {
             // (…which is for what the attribute has, read where it is drawn and not once more as a style: `svg_geometry::own_data`)
             out.push(("d", String::new()));
         } else if let Some(name) = name {
-            out.push((name, value.clone()));
+            // (…but a percentage, which an outer `<svg>` takes as the attribute's all the same)
+            let is_zero = tag == "svg" && node.is_written_negative(name) && !value.ends_with('%');
+            out.push((name, if is_zero { "0".to_owned() } else { value.clone() }));
         }
     }
 }

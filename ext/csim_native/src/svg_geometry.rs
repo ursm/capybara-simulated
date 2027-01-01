@@ -658,7 +658,7 @@ fn content_box_in(arena: &RealmArena, svg: NodeId, frame: Frame) -> Option<[f64;
     Some([x + e[7] + e[3], y + e[4] + e[0], (w - e[5] - e[7] - e[1] - e[3]).max(0.0), (h - e[4] - e[6] - e[0] - e[2]).max(0.0)])
 }
 // An inner `<svg>`'s viewport, in its parent's user space — or a `<symbol>`'s in its `<use>`'s: its `x`, `y`, `width` and
-// `height` (the whole parent viewport's size where it has none, or a negative one: an error) — its attributes', whatever CSS
+// `height` (the whole parent viewport's size where it has none, or a negative one: an error, but 0 of a script's) — its attributes', whatever CSS
 // says of the properties (Chrome and Firefox).
 pub(crate) fn inner_viewport(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> [f64; 4] {
     let place = |name: &str, basis: f64| attr_length(arena, n, s, name, basis).unwrap_or(0.0);
@@ -667,7 +667,10 @@ pub(crate) fn inner_viewport(arena: &RealmArena, n: &NodeData, s: Option<&Comput
 }
 // …the `width` and `height` it is given, by it or by the `<use>` of it.
 pub(crate) fn viewport_size(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> [Option<f64>; 2] {
-    [("width", vp[0]), ("height", vp[1])].map(|(name, basis)| attr_length(arena, n, s, name, basis).filter(|&v| v >= 0.0))
+    [("width", vp[0]), ("height", vp[1])].map(|(name, basis)| {
+        let given = attr_length(arena, n, s, name, basis)?;
+        (given >= 0.0 || n.is_written_negative(name)).then_some(given.max(0.0))
+    })
 }
 
 // The map from `id`'s user space — its own transform applied — to its outer `<svg>`'s content box, and the size of the

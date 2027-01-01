@@ -120,6 +120,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "svgStrings", strings_op);
     register(scope, ns, "svgUnitText", unit_text_op);
     register(scope, ns, "svgUnitPx", unit_px_op);
+    register(scope, ns, "svgNegativeLength", negative_length_op);
     register(scope, ns, "svgMathText", math_text_op);
     register(scope, ns, "svgMathPx", math_px_op);
     register(scope, ns, "svgAngle", angle_op);
@@ -209,6 +210,17 @@ fn unit_text_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     let at = args.get(0).uint32_value(scope).unwrap_or(0) as usize;
     set_text(scope, &mut rv, UNITS.get(at).copied().unwrap_or_default());
 }
+// __dom.svgNegativeLength(element, name, text): a script set the length the attribute `name` of `element` is to a negative one,
+// which is about to be written there as `text` (dom.rs `write_negative`).
+fn negative_length_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(id) = crate::node_handle::node_arg(scope, args.get(0)) else { return };
+    let (name, text) = (args.get(1).to_rust_string_lossy(scope), args.get(2).to_rust_string_lossy(scope));
+    let cid = realm_id(scope);
+    if let Some(node) = realm(scope, cid).get_mut_quietly(id) {
+        node.write_negative(&name, text);
+    }
+}
+
 // __dom.svgUnitPx(element, unit, axis) -> how many user units one of `unit` is for a length of `element` along `axis` (0
 // horizontal, 1 vertical, 2 neither: a circle's `r`); NaN for one relative to an element there is none of, or that is in no
 // document. The page is brought up to what that takes and no further: laid out for a percentage, styled for a font's or the
