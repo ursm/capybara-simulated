@@ -227,20 +227,30 @@ impl Draft<'_, '_> {
         self.take_out(scope, &list)
     }
     // The nodes of a list, items and what is between them, out of it.
-    // (…without the comments beside them that would be all a list there holds, which go: Chrome, Firefox)
+    // (…and the comments beside them that would be all a list there holds into the list that stands on the other side —
+    // Firefox; Chrome has them in a list of their own — or, where none does, gone: Chrome, Firefox)
     fn take_out(&mut self, scope: &mut Scope<'_, '_>, nodes: &[NodeId]) -> Option<()> {
         let items = self.trimmed(scope, nodes);
-        for (end, step) in items.first().map(|&n| (n, -1)).into_iter().chain(items.last().map(|&n| (n, 1))) {
-            let left = self.ask(scope, |t| {
+        let (Some(&first), Some(&last)) = (items.first(), items.last()) else { return Some(()) };
+        let list = self.parent(scope, first)?;
+        // (…none where something else is on that side, nearest first)
+        let [before, after] = self.ask(scope, |t| {
+            [(first, -1), (last, 1)].map(|(end, step)| {
                 let beside: Vec<NodeId> = std::iter::successors(t.arena.sibling(end, step), |&n| t.arena.sibling(n, step).filter(|_| t.is_comment(n))).collect();
                 beside.iter().all(|&n| t.is_comment(n)).then_some(beside)
-            });
-            for node in left.into_iter().flatten() {
-                self.remove(scope, node)?;
-            }
-        }
-        if items.is_empty() {
-            return Some(());
+            })
+        });
+        match (before, after) {
+            (Some(before), Some(after)) => before.into_iter().chain(after).try_for_each(|n| self.remove(scope, n))?,
+            (Some(before), None) => before.into_iter().try_for_each(|n| {
+                let index = self.index(scope, last) + 1;
+                self.move_to(scope, n, list, index)
+            })?,
+            (None, Some(after)) => after.into_iter().try_for_each(|n| {
+                let index = self.index(scope, first);
+                self.move_to(scope, n, list, index)
+            })?,
+            (None, None) => {}
         }
         let values = self.record_values(scope, items);
         self.split_parent(scope, items)?;

@@ -597,12 +597,15 @@ RSpec.describe "execCommand's draft algorithms" do
     ['<ul><!--c--><li>[x</li><!--d--><li>a]</li><!--e--></ul>', [%w[insertOrderedList]], '<ol><!--c--><li>x</li><!--d--><li>a</li><!--e--></ol>', 'F']
   )
   shapes(
-    'drops a comment that would be all a list beside the items it takes out holds',
+    'keeps the comments beside the items it takes out in a list that stands, and drops them where none does',
     ['<ul><!--a--><li>[x]</li></ul>', [%w[insertUnorderedList]], 'x', 'CF'],
     ['<ul><li>[x]</li><!--b--></ul>', [%w[outdent]], 'x', 'CF'],
     ['<ul><li>[x]</li><!--b--></ul>q', [%w[insertUnorderedList]], 'x<br>q', 'CF'],
     ["<ul>\n<li>[x]</li>\n</ul>", [%w[insertUnorderedList]], "<ul>\n</ul>x<ul>\n</ul>", 'F'],
-    ['<ul><li>a</li><!--c--><li>[x]</li><!--d--><li>b</li></ul>', [%w[insertUnorderedList]], '<ul><li>a</li><!--c--></ul>x<ul><!--d--><li>b</li></ul>', 'F']
+    ['<ul><li>a</li><!--c--><li>[x]</li><!--d--><li>b</li></ul>', [%w[insertUnorderedList]], '<ul><li>a</li><!--c--></ul>x<ul><!--d--><li>b</li></ul>', 'F'],
+    ['<ul><!--a--><li>x</li><li>[y]</li><!--b--></ul>', [%w[insertUnorderedList]], '<ul><!--a--><li>x</li><!--b--></ul>y', 'F'],
+    ['<ul><li>a</li><!--c--><!--d--><li>[x]</li><!--e--><!--f--></ul>q', [%w[outdent]], '<ul><li>a</li><!--c--><!--d--><!--e--><!--f--></ul>x<br>q', 'F'],
+    ['<ul><!--a--><!--b--><li>[x]</li><!--c--><li>y</li></ul>', [%w[insertUnorderedList]], 'x<ul><!--a--><!--b--><!--c--><li>y</li></ul>', 'F']
   )
   shapes(
     'leaves the comments round the items it takes in the list that stands, and a list none of whose items it is given as it is',
