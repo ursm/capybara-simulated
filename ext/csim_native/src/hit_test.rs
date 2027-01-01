@@ -848,7 +848,7 @@ impl<'a> Painting<'a> {
                     let key = self.key(Layer::Text(id));
                     self.offer(&mut found, Layer::Text(id), key, all);
                 }
-                if !self.hits(id, x, y, &mut clipped) {
+                if !self.hits(id, topmost, x, y, &mut clipped) {
                     continue;
                 }
                 let layer = match self.arena.block_runs.get(&id) {
@@ -962,9 +962,12 @@ impl<'a> Painting<'a> {
     // Whether the viewport point is in an ANONYMOUS ITEM of the flex or grid container `id`, the box round text right in it: over
     // the block backgrounds as any item is, and hit for the container (Chrome and Firefox).
     fn in_anonymous_item(&self, id: NodeId, x: f64, y: f64) -> bool {
+        self.in_anonymous_box(id, x, y) && self.style(id).is_some_and(|s| self.display(id, &s).is_item_container())
+    }
+    // …in an anonymous box right in `id`, of whatever kind.
+    fn in_anonymous_box(&self, id: NodeId, x: f64, y: f64) -> bool {
         let Some(boxes) = self.arena.get(id).filter(|n| laid(self.arena, n).is_some()).and_then(|n| n.anon_boxes.as_deref()) else { return false };
-        self.style(id).is_some_and(|s| self.display(id, &s).is_item_container())
-            && self.arena.point_in(id, x, y).is_some_and(|[px, py]| boxes.iter().any(|&[bx, by, bw, bh]| px >= bx && px < bx + bw && py >= by && py < by + bh))
+        self.arena.point_in(id, x, y).is_some_and(|[px, py]| boxes.iter().any(|&[bx, by, bw, bh]| px >= bx && px < bx + bw && py >= by && py < by + bh))
     }
     // The places in `preorder` of box `id` and what is under it.
     fn subtree(&self, id: NodeId) -> Option<std::ops::Range<usize>> {
@@ -1123,15 +1126,17 @@ impl<'a> Painting<'a> {
         self.unseen.borrow_mut().extend(passed.into_iter().map(|state| (state, unseen)));
         unseen
     }
-    fn hits(&self, id: NodeId, x: f64, y: f64, clipped: &mut ClippedOff) -> bool {
+    // Whether the box of `id` is hit at the viewport point — by a hit that asks for what is `topmost` there, or one that lists all.
+    fn hits(&self, id: NodeId, topmost: bool, x: f64, y: f64, clipped: &mut ClippedOff) -> bool {
         // (…first what most boxes of a page fail: to be around the point)
         if !contains_point(self.arena, id, x, y) || self.unseen(id) {
             return false;
         }
         let Some(s) = self.style(id).filter(|s| self.takes_hits(id, s)) else { return false };
-        // (…of a table, its cells, its captions and its own box alone: Chrome and Firefox)
+        // (…of a table, its cells, its captions and its own box alone: Chrome and Firefox — an anonymous cell hit for the row or
+        // the group it is right in, which Firefox lists too and Chrome doesn't)
         let part = matches!(self.display(id, &s).inside(), DisplayInside::TableColumn | DisplayInside::TableColumnGroup | DisplayInside::TableRow | DisplayInside::TableRowGroup | DisplayInside::TableHeaderGroup | DisplayInside::TableFooterGroup);
-        !part && !crate::clip_path::rounded_off(self.arena, id, &s, x, y) && self.unclipped(id, x, y, clipped)
+        (!part || topmost && self.in_anonymous_box(id, x, y)) && !crate::clip_path::rounded_off(self.arena, id, &s, x, y) && self.unclipped(id, x, y, clipped)
     }
     // Whether an element of style `s` takes a hit where it is drawn: one is visible, its `pointer-events` not `none`, and not inert —
     // as if absent to a hit, HTML §6.6.2.

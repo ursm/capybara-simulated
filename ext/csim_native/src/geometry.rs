@@ -642,7 +642,8 @@ pub(crate) fn store_layout(arena: &mut RealmArena, laid: &crate::layout::Laid, i
     arena.transform_laid = transforms;
     let element_around = |record: usize| std::iter::successors(inputs.get(record), |r| inputs.get(r.parent as usize)).find_map(|r| nid(r.nid));
     let mut anonymous: Vec<(NodeId, [f64; 4])> = Vec::new();
-    for (record, b) in laid.boxes.iter().enumerate().filter(|(_, b)| b.nid < 0.0) {
+    // (…but a table's anonymous rows, no more of it than the cells in them and the space between)
+    for (record, b) in laid.boxes.iter().enumerate().filter(|&(record, b)| b.nid < 0.0 && inputs[record].display != crate::layout::DISPLAY_TABLE_ROW) {
         if let Some(container) = element_around(record) {
             anonymous.push((container, [b.x, b.y, b.w, b.h]));
             // (…and its lines, as far as they reach past it)

@@ -133,6 +133,22 @@ RSpec.describe 'hit testing texts and shapes' do
     expect(hits(format(table, 'visibility:hidden'), [80, 15])).to eq(['tb: tb'])
   end
 
+  # …but the anonymous cell round what is no cell in a row is hit for the row, one round what is no row in a group for the
+  # group. (Chrome and Firefox; which Firefox lists too.)
+  it 'hits a row, or a row group, for an anonymous cell right in it' do
+    table = lambda {|part, inner|
+      "<div id='t' style='display:table;width:100px;border-spacing:10px'><div id='p' style='display:#{part}'>#{inner}</div></div>"
+    }
+    block = "<div id='b' style='width:20px;height:20px'></div>"
+    cells = "<div id='c' style='display:table-cell;width:20px;height:40px'></div><div id='d' style='display:table-cell'></div>"
+
+    expect(hits(table.('table-row', block), [21, 15], [70, 15], [5, 15])).to eq(['b: b t', 'p: t', 't: t'])
+    expect(hits(table.('table-row-group', block), [21, 15], [70, 15], [5, 15])).to eq(['b: b t', 'p: t', 't: t'])
+    expect(hits(table.('table-row', 'x'), [70, 15])).to eq(['p: t'])
+    expect(hits(table.('table-row-group', cells), [5, 15], [15, 15])).to eq(['t: t', 'c: c t'])
+    expect(hits(table.('table-row;pointer-events:none', block), [70, 15])).to eq(['t: t'])
+  end
+
   describe 'of an <svg>' do
     def svg(style, content = '<rect id="r" width="200" height="20"/>')
       "<div id='b' style='height:30px'></div><svg id='s' width='50' height='20' style='display:block;#{style}'>#{content}</svg><div id='z' style='height:60px'></div>"
