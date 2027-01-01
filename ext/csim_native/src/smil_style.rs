@@ -16,17 +16,18 @@ use style::values::generics::svg::GenericSVGPaintKind as SVGPaintKind;
 
 use crate::animations::Target;
 use crate::dom::{NodeId, RealmArena};
-use crate::smil::StyledBy;
+use crate::smil::{StyledBy, WithCopies};
 use crate::smil_values::Domain;
 use crate::style::{animation_value, StyleEngine, primary_style, same_style};
 
 // The rule of an element, and what it was made of.
 pub(crate) struct Rule {
-    pub(crate) block: Arc<Locked<PropertyDeclarationBlock>>,
-    by: StyledBy,
+    pub(crate) blocks: WithCopies<Arc<Locked<PropertyDeclarationBlock>>>,
+    by: WithCopies<StyledBy>,
     on: Option<Ground>,
 }
-// What the values of an element's animations may refer to: its style, its parent's (`inherit`), the root's (`rem`) and the viewport.
+// What the values of an element's properties' animations may refer to: its style, its parent's (`inherit`), the root's (`rem`) and the
+// viewport.
 struct Ground {
     styles: [Option<Arc<ComputedValues>>; 3],
     viewport: euclid::Size2D<f32, style_traits::CSSPixel>,
@@ -34,6 +35,18 @@ struct Ground {
 impl PartialEq for Ground {
     fn eq(&self, other: &Ground) -> bool {
         self.viewport == other.viewport && self.styles.iter().zip(&other.styles).all(|(a, b)| same_style(a, b))
+    }
+}
+
+impl Ground {
+    // Whether it says what `before` did, the element styled since by its own rule and no more: its font and its custom properties
+    // are all its animations see of that.
+    fn restyled(&self, before: &Ground) -> bool {
+        let ([Some(own), around @ ..], [Some(was), was_around @ ..]) = (&self.styles, &before.styles) else { return false };
+        self.viewport == before.viewport
+            && around.iter().zip(was_around).all(|(a, b)| same_style(a, b))
+            && own.get_font() == was.get_font()
+            && own.custom_properties() == was.custom_properties()
     }
 }
 
@@ -104,11 +117,11 @@ impl StyleEngine {
             return false;
         }
         // (…what has not moved since, as most of a page's has not at a flush, makes the same)
-        let root = self.doc.and_then(|doc| crate::scroll_boxes::document_element(arena, doc)).and_then(|root| primary_style(arena, root));
+        let root = self.doc.and_then(|doc| crate::scroll_boxes::document_element(arena, doc));
         let ground = |engine: &StyleEngine, id| {
             let target = Target { node: id, pseudo: None };
             let style = engine.effect_target_style(arena, &target)?;
-            let styles = [Some(style), engine.target_parent_style(arena, &target), root.clone()];
+            let styles = [Some(style), engine.target_parent_style(arena, &target), root.and_then(|root| primary_style(arena, root))];
             Some(Ground { styles, viewport: engine.viewport_size() })
         };
         let mut moved: Vec<NodeId> = self.smil_rules.keys().filter(|id| !styled.contains_key(id)).copied().collect();
@@ -116,20 +129,31 @@ impl StyleEngine {
             self.smil_rules.remove(id);
         }
         for (&id, by) in styled {
-            let on = ground(self, id);
-            if self.smil_rules.get(&id).is_some_and(|rule| on.is_some() && rule.on == on && rule.by == *by) {
+            // (…attributes alone say what they do wherever they are)
+            let refers = !by.all(|by| by.properties.is_empty());
+            let on = if refers { ground(self, id) } else { None };
+            if self.smil_rules.get(&id).is_some_and(|rule| (on.is_some() || !refers) && rule.on == on && rule.by == *by) {
                 continue;
             }
-            let Some(block) = self.smil_block(arena, id, by) else { continue };
-            let same = self.smil_rules.get(&id).map(|rule| &rule.block).filter(|rule| rule.read_with(&self.lock.read()).declarations() == block.declarations());
-            let block = same.cloned().unwrap_or_else(|| {
-                moved.push(id);
-                Arc::new(self.lock.wrap(block))
+            let blocks = by.map(|by| self.smil_block(arena, id, by).unwrap_or_default());
+            let same = self.smil_rules.get(&id).map(|rule| &rule.blocks).filter(|was| {
+                let lock = self.lock.read();
+                was.map(|block| block.read_with(&lock).declarations()) == blocks.map(|block| block.declarations())
             });
-            self.smil_rules.insert(id, Rule { block, by: by.clone(), on });
+            let blocks = same.cloned().unwrap_or_else(|| {
+                moved.push(id);
+                blocks.map(|block| Arc::new(self.lock.wrap(block.clone())))
+            });
+            self.smil_rules.insert(id, Rule { blocks, by: by.clone(), on });
         }
         let Some(doc) = self.doc.filter(|_| !moved.is_empty()) else { return false };
         self.traverse_animated(arena, doc, &moved);
+        for &id in &moved {
+            let Some(was) = self.smil_rules.get(&id).and_then(|rule| rule.on.as_ref()) else { continue };
+            if let Some(on) = ground(self, id).filter(|on| on.restyled(was)) {
+                self.smil_rules.entry(id).and_modify(|rule| rule.on = Some(on));
+            }
+        }
         arena.mark_retargeted(&moved);
         true
     }

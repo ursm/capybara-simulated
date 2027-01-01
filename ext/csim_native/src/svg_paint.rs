@@ -1698,7 +1698,7 @@ fn in_result<'a>(arena: &'a RealmArena, primitives: Vec<(NodeId, &'a NodeData)>)
 fn inputs<'a>(arena: &'a RealmArena, n: &'a NodeData) -> Vec<Option<&'a str>> {
     match &*n.local_name {
         "feMerge" => n.children.iter().filter_map(|&c| arena.get(c)).map(|node| node.shown_attr("in")).collect(),
-        "feBlend" | "feComposite" | "feDisplacementMap" => vec![n.shown_attr("in"), n.plain_attr("in2")],
+        "feBlend" | "feComposite" | "feDisplacementMap" => vec![n.shown_attr("in"), n.shown_attr("in2")],
         _ => vec![n.shown_attr("in")],
     }
 }

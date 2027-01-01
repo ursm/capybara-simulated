@@ -509,7 +509,7 @@ pub(crate) fn element_transform(arena: &RealmArena, id: NodeId, n: &NodeData, s:
 pub(crate) fn declared_transform(arena: &RealmArena, id: NodeId, n: &NodeData, s: &ComputedValues, vp: [f64; 2]) -> Affine {
     let own = if crate::geometry::has_transform(s.get_box()) { styled_transform(arena, id, n, s, vp) } else { IDENTITY };
     // (…what an `<animateMotion>` moves it by about that: SVG Animations §4.4 "the supplemental transformation matrix")
-    n.shown.as_ref().and_then(|shown| shown.motion).map_or(own, |motion| then(&motion, &own))
+    n.shown().and_then(|shown| shown.motion).map_or(own, |motion| then(&motion, &own))
 }
 fn styled_transform(arena: &RealmArena, id: NodeId, n: &NodeData, s: &ComputedValues, vp: [f64; 2]) -> Affine {
     let b = s.get_box();
@@ -1329,6 +1329,10 @@ struct Expansion {
 }
 pub(crate) fn in_use_instance() -> bool {
     EXPANDING.with_borrow(|stack| !stack.is_empty())
+}
+// The element a copy of which, a `<use>`'s, is being taken: none while a resource's content, which is in place, is.
+pub(crate) fn copied_from() -> Option<NodeId> {
+    EXPANDING.with_borrow(|stack| stack.last().filter(|e| e.by.is_some() || e.inherits.is_some()).map(|e| e.root))
 }
 pub(crate) fn expanding(root: NodeId) -> bool {
     EXPANDING.with_borrow(|stack| stack.iter().any(|e| e.root == root))

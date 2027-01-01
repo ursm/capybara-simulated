@@ -342,7 +342,7 @@ pub(crate) struct NodeData {
     // parse of it (cssom_decl.rs: the text rounds what the write said).
     pub(crate) written_style: Option<Box<crate::cssom_decl::WrittenStyle>>,
     // What SVG's animation elements show of an element, over its attributes (smil.rs).
-    pub(crate) shown: Option<Box<crate::smil::Shown>>,
+    pub(crate) shown: Option<Box<crate::smil::WithCopies<crate::smil::Shown>>>,
     // The layout epoch (`RealmArena::layout_epoch`) at which this node's FLAT SUBTREE — it, or anything the flat tree
     // puts under it — last changed in a way a layout walk reads: its data, children, attributes, state or style. A
     // subtree stamped no later than the epoch the last walk began at is built as that walk built it (`walk_reuse`).
@@ -572,21 +572,25 @@ impl NodeData {
     pub(crate) fn hyperlink_href(&self) -> Option<&str> {
         if self.ns == ns!(svg) { self.shown_href() } else { self.plain_attr("href") }
     }
+    // What its animation elements show of it, or of the copy of it being taken.
+    pub(crate) fn shown(&self) -> Option<&crate::smil::Shown> {
+        self.shown.as_ref().map(|shown| shown.here())
+    }
     // …the value it shows: the one an animation element gives it, or its own.
     pub(crate) fn shown_attr(&self, local: &str) -> Option<&str> {
-        self.shown.as_ref().and_then(|shown| shown.attribute(local)).or_else(|| self.plain_attr(local))
+        self.shown().and_then(|shown| shown.attribute(local)).or_else(|| self.plain_attr(local))
     }
     // …each it has or is given, by its key.
     pub(crate) fn shown_attributes(&self) -> impl Iterator<Item = (&str, &str)> {
-        let given = self.shown.iter().flat_map(|shown| &shown.attributes).filter(|(name, _)| self.plain_attr(name).is_none());
+        let given = self.shown().into_iter().flat_map(|shown| &shown.attributes).filter(|(name, _)| self.plain_attr(name).is_none());
         let own = self.attributes.iter().map(|(key, value)| {
-            let given = self.shown.as_ref().and_then(|shown| shown.attribute(key)).filter(|_| self.attr_ns.iter().all(|(k, _, _)| k != key));
+            let given = self.shown().and_then(|shown| shown.attribute(key)).filter(|_| self.attr_ns.iter().all(|(k, _, _)| k != key));
             (key.as_str(), given.unwrap_or(value))
         });
         own.chain(given.map(|(name, value)| (name.as_str(), value.as_str())))
     }
     pub(crate) fn shown_href(&self) -> Option<&str> {
-        self.shown.as_ref().and_then(|shown| shown.attribute("href")).or_else(|| self.svg_href())
+        self.shown().and_then(|shown| shown.attribute("href")).or_else(|| self.svg_href())
     }
     // SVG 2's URL reference attribute, of an SVG element that has one: its `href`, even an empty one, else its XLink
     // `href`.
@@ -1954,6 +1958,7 @@ impl RealmArena {
         sheets.reset();
         faces.with(|f| *f = Default::default());
         self.state = RealmState { faces, sheets, state_epoch: state_epoch + 1, ..RealmState::default() };
+        self.forget_timing_events();
         self.observers.drop_realm(cid);
         self.free_realm_nodes(cid);
         if cid == 0 {
@@ -2046,6 +2051,7 @@ impl RealmArena {
         if self.cur == cid {
             self.state = RealmState::default();
         }
+        self.forget_timing_events();
         self.observers.drop_realm(cid);
         self.free_realm_nodes(cid);
         self.forget_image_fetches_of(cid);
@@ -2347,19 +2353,19 @@ impl RealmArena {
     }
     // What its animation elements show of the element `id` is `shown` from now on: each attribute of it that moved as one
     // written is — of the elements that name it by a class, with the engine told ahead.
-    pub(crate) fn show_animated(&mut self, engine: Option<&mut crate::style::StyleEngine>, id: NodeId, shown: Option<crate::smil::Shown>) {
+    pub(crate) fn show_animated(&mut self, engine: Option<&mut crate::style::StyleEngine>, id: NodeId, shown: Option<crate::smil::WithCopies<crate::smil::Shown>>) {
         let Some(n) = self.get(id) else { return };
         if n.shown.as_deref() == shown.as_ref() {
             return;
         }
         let was = n.shown.as_deref().cloned().unwrap_or_default();
         let is = shown.clone().unwrap_or_default();
-        let names = was.attributes.iter().chain(&is.attributes).map(|(name, _)| name.as_str());
-        let mut moved: Vec<&str> = names.filter(|name| was.attribute(name) != is.attribute(name)).collect();
+        let names = was.own.attributes.iter().chain(&is.own.attributes).map(|(name, _)| name.as_str());
+        let mut moved: Vec<&str> = names.filter(|name| was.map(|shown| shown.attribute(name)) != is.map(|shown| shown.attribute(name))).collect();
         moved.sort_unstable();
         moved.dedup();
         // (…a motion drawn by as a `transform`)
-        if was.motion != is.motion && !moved.contains(&"transform") {
+        if was.map(|shown| shown.motion) != is.map(|shown| shown.motion) && !moved.contains(&"transform") {
             moved.push("transform");
         }
         if moved.contains(&"class") {

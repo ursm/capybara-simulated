@@ -276,6 +276,33 @@ RSpec.describe 'what SVG animation elements show' do
   end
 
   # Conditional processing (SVG 2 §5.6): of the element as it is now, of what it is in as it was inserted.
+  # …what some of its animations are not in is copied without them (SVG 2 §5.6: the copy of an animation goes by its `href` in the tree
+  # of the copies).
+  describe "a <use>'s copy" do
+    {
+      'the animations in what it copies'           => ['<rect id=r width=20 height=9><set attributeName=width to=40 /></rect>', [40, 40]],
+      'none that is elsewhere'                     => ['<rect id=r width=20 height=9></rect><set href=#r attributeName=width to=40 />', [40, 20]],
+      'the one in it, under one that is elsewhere' => ['<rect id=r width=20 height=9><set attributeName=width to=40 /></rect><set href=#r attributeName=width to=80 />', [80, 40]],
+      'none of its class that is elsewhere'        => ['<style>.a { width: 30px } .b { width: 50px }</style><rect id=r class=a height=9></rect><set href=#r attributeName=class to=b />', [50, 30]],
+      'none of its points that is elsewhere'       => ['<polygon id=r points="0,0 10,0 10,9" /><set href=#r attributeName=points to="0,0 50,0 50,9" />', [50, 10]],
+      'none of its display that is elsewhere'      => ['<rect id=r width=20 height=9></rect><set href=#r attributeName=display to=none />', [0, 20]]
+    }.each do |what, (shapes, widths)|
+      it "has #{what}" do
+        expect(js("<svg id=s>#{shapes}<use id=u href=#r y=60 /></svg>", 'await wait(50); return [r, u].map((el) => el.getBoundingClientRect().width)')).to eq(widths)
+      end
+    end
+
+    it 'is where the original was, but for a transform or a motion in what it copies' do
+      moves = ['<animateTransform href=#r attributeName=transform type=translate from=30 to=30 dur=9s />', '<animateMotion href=#r from="30,0" to="30,0" dur=9s />']
+      moves.each do |move|
+        expect(js("<svg id=s><g id=g><rect id=r width=20 height=9></rect>#{move}</g><use id=u href=#r y=60 /><use id=v href=#g y=60 /></svg>", <<~JS)).to eq([30, 0, 30])
+          await wait(50);
+          return [r, u, v].map((el) => el.getBoundingClientRect().x);
+        JS
+      end
+    end
+  end
+
   it 'does nothing in what is not processed' do
     expect(js(<<~HTML, <<~JS)).to eq([0, 2, 0, 0])
       <svg id=s><rect id=r /><g id=g systemLanguage=xx><set href="#r" attributeName=x to=1 /></g>

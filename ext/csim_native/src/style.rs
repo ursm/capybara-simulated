@@ -265,9 +265,12 @@ impl StyleSlot {
     }
 
     // `node`'s class names (`node` the element this slot is of), as atoms.
-    fn classes(&self, node: &crate::dom::NodeData) -> &[Atom] {
+    fn classes<'a>(&'a self, node: &'a crate::dom::NodeData) -> &'a [Atom] {
+        if let Some(shown) = node.shown().filter(|shown| shown.attribute("class").is_some()) {
+            return &shown.classes;
+        }
         // SAFETY: no traversal writes the cell while a read of it is held — it is emptied only between traversals.
-        unsafe { &*self.classes.get() }.get_or_init(|| node.shown_attr("class").unwrap_or("").split_ascii_whitespace().map(Atom::from).collect())
+        unsafe { &*self.classes.get() }.get_or_init(|| node.plain_attr("class").unwrap_or("").split_ascii_whitespace().map(Atom::from).collect())
     }
     // …and its attributes' local names — not the keys they are stored under, which carry a prefix (`xlink:href`) or a
     // suffix that keeps two of one name apart: an attribute selector is filed in the rule hash and the bloom filter by
@@ -1038,8 +1041,8 @@ impl StyleEngine {
         }
     }
 
-    // The block of `hints` for the hint level, or None when none of them is a declaration of its property. Equal hints are one block, which the style-sharing cache needs (it compares blocks by
-    // identity).
+    // The block of `hints` for the hint level, or None when none of them is a declaration of its property. Equal hints are one
+    // block, which the style-sharing cache needs (it compares blocks by identity).
     fn hint_block(&self, hints: &[crate::hints::Hint], svg: bool) -> Option<Arc<Locked<PropertyDeclarationBlock>>> {
         if hints.is_empty() {
             return None;
@@ -6441,7 +6444,7 @@ impl<'a> TElement for StyleNode<'a> {
         self.engine().web_animations.has_css_transitions(&self.animated_as(pseudo))
     }
     fn smil_override(&self) -> Option<ArcBorrow<'_, Locked<PropertyDeclarationBlock>>> {
-        self.engine().smil_rules.get(&self.id).map(|rule| rule.block.borrow_arc())
+        self.engine().smil_rules.get(&self.id).map(|rule| rule.blocks.here().borrow_arc())
     }
     // Its animations' values, composited in composite order (web-animations §5.4.2): its CSS transitions in the
     // transitions origin, every other in the animations origin.

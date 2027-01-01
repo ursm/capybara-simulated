@@ -27,6 +27,8 @@ pub(crate) fn is_animation_element(n: &crate::dom::NodeData) -> bool {
 #[derive(Clone, PartialEq, Debug, Default)]
 pub(crate) struct Shown {
     pub(crate) attributes: Vec<(String, String)>,
+    // …the names of a `class` among them.
+    pub(crate) classes: Vec<stylo_atoms::Atom>,
     pub(crate) motion: Option<Affine>,
 }
 impl Shown {
@@ -40,6 +42,27 @@ impl Shown {
 pub(crate) struct StyledBy {
     pub(crate) attributes: Vec<Hint>,
     pub(crate) properties: Vec<(&'static str, Vec<(Rc<Function>, Sample)>)>,
+}
+
+// What animations come to on an element; and on its copy in the instance a `<use>` makes of an element some of them are not in,
+// with the elements they are so short of: a copy has the animations that were copied with it (Chrome and Firefox).
+#[derive(Clone, PartialEq, Debug, Default)]
+pub(crate) struct WithCopies<T> {
+    pub(crate) own: T,
+    pub(crate) copies: Vec<(Vec<NodeId>, T)>,
+}
+impl<T> WithCopies<T> {
+    // …the one that is asked about: a copy's while its `<use>`'s instance is taken.
+    pub(crate) fn here(&self) -> &T {
+        let root = if self.copies.is_empty() { None } else { crate::svg_geometry::copied_from() };
+        root.and_then(|root| self.copies.iter().find(|(roots, _)| roots.contains(&root))).map_or(&self.own, |(_, copy)| copy)
+    }
+    pub(crate) fn all(&self, mut is: impl FnMut(&T) -> bool) -> bool {
+        is(&self.own) && self.copies.iter().all(|(_, copy)| is(copy))
+    }
+    pub(crate) fn map<'a, U>(&'a self, mut f: impl FnMut(&'a T) -> U) -> WithCopies<U> {
+        WithCopies { own: f(&self.own), copies: self.copies.iter().map(|(roots, copy)| (roots.clone(), f(copy))).collect() }
+    }
 }
 
 struct Element {
@@ -69,7 +92,7 @@ pub(crate) struct Smil {
     events: Vec<(NodeId, Happening)>,
     // The elements that show something of an animation, and the styles some have by one.
     shown: FxHashSet<NodeId>,
-    styled: FxHashMap<NodeId, StyledBy>,
+    styled: FxHashMap<NodeId, WithCopies<StyledBy>>,
 }
 
 // The element an animation element is of (SVG Animations §4.2): the one its `href` names, or, with none, its parent. (One it names
@@ -91,7 +114,7 @@ impl Smil {
         self.elements.push(Element { id, attributes: Vec::new(), along_path: false, spec: Spec::parse(|_| None), function: None, target: None, processed });
         self.synced = None;
     }
-    pub(crate) fn styled(&self) -> &FxHashMap<NodeId, StyledBy> {
+    pub(crate) fn styled(&self) -> &FxHashMap<NodeId, WithCopies<StyledBy>> {
         &self.styled
     }
     // Everything looked at again as `sync` next comes: a timeline was paused, seeked, or given an instance time.
@@ -204,11 +227,13 @@ impl Smil {
         let mut shown = FxHashSet::default();
         for (target, mut layers) in targets {
             self.stack(&mut layers);
-            let (shows, by) = self.shown_on(arena, target, &layers);
-            if by != StyledBy::default() {
+            let layers = WithCopies { copies: self.copied_layers(arena, target, &layers), own: layers };
+            let on = layers.map(|layers| self.shown_on(arena, target, layers));
+            let (shows, by) = (on.map(|(shows, _)| shows.clone()), on.map(|(_, by)| by.clone()));
+            if by.own != StyledBy::default() {
                 styled.insert(target, by);
             }
-            if shows != Shown::default() {
+            if shows.own != Shown::default() {
                 shown.insert(target);
                 arena.show_animated(engine.as_deref_mut(), target, Some(shows));
             }
@@ -223,6 +248,21 @@ impl Smil {
             self.styled = styled;
             arena.mutations += 1;
         }
+    }
+    // …those of them that are in each element round `target` which not all are in, one that a `<use>` may copy.
+    fn copied_layers(&self, arena: &RealmArena, target: NodeId, layers: &[(usize, Sample)]) -> Vec<(Vec<NodeId>, Vec<(usize, Sample)>)> {
+        let mut copies: Vec<(Vec<NodeId>, Vec<(usize, Sample)>)> = Vec::new();
+        for root in std::iter::successors(Some(target), |&id| arena.get(id)?.parent) {
+            let copied: Vec<_> = layers.iter().filter(|(at, _)| arena.shadow_including_inclusive_ancestor(root, self.elements[*at].id)).copied().collect();
+            if copied.len() == layers.len() {
+                break;
+            }
+            match copies.last_mut().filter(|(_, last)| last.len() == copied.len()) {
+                Some((roots, _)) => roots.push(root),
+                None => copies.push((vec![root], copied)),
+            }
+        }
+        copies
     }
     // The layers of a target, in the document's order, put in the sandwich's.
     fn stack(&self, layers: &mut [(usize, Sample)]) {
@@ -315,6 +355,9 @@ impl Smil {
             let text = Attribute { kind, px: &|_, _| None }.text(&value);
             if let Some(property) = crate::hints::geometry_property(tag, &name) {
                 styled.attributes.push((property, text.clone()));
+            }
+            if name == "class" {
+                shown.classes = text.split_ascii_whitespace().map(stylo_atoms::Atom::from).collect();
             }
             shown.attributes.push((name, text));
         }
@@ -522,6 +565,13 @@ impl RealmArena {
         }
         self.smil_timing_steps(id);
     }
+    // A document is gone: a dispatch tells of no event once no other has an animation element.
+    pub(crate) fn forget_timing_events(&mut self) {
+        if !self.timing_events.is_empty() && self.realm_states_mut().all(|state| state.smil.elements.is_empty()) {
+            self.timing_events.clear();
+            self.events_timing.set(0);
+        }
+    }
     // The events that `id`, where it is an animation element, is timed by, as its `begin` or its `end` is given: a dispatch tells of
     // one (`smilHear`), listened to or not.
     pub(crate) fn smil_timing_steps(&mut self, id: NodeId) {
@@ -657,7 +707,7 @@ fn shown_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
         sync_realm(dom(scope), cid);
     }
     let d = dom(scope);
-    let Some(shown) = d.arena.get(id).and_then(|n| n.shown.clone()) else { return };
+    let Some(shown) = d.arena.get(id).and_then(|n| n.shown().cloned()) else { return };
     let name = args.get(1).to_rust_string_lossy(scope);
     if let Some(text) = shown.attribute(&name).and_then(|text| v8::String::new(scope, text)) {
         rv.set(text.into());
