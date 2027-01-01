@@ -115,6 +115,25 @@ RSpec.describe 'deleting in an editing host' do
     expect(html.call('<p>abc <b>def</b> ghi</p>', ['b', 0], ['b', 3])).to eq('<p>abc &nbsp;ghi</p>')
   end
 
+  # …none, and Backspace goes on from its start: `delete` twice, of a selection from the end of a text to that of its block
+  # (Firefox; Chrome takes a character at the first too).
+  it 'collapses a selection that holds nothing' do
+    html = lambda {|markup, from, to|
+      session.evaluate_script(<<~JS)
+        (() => {
+          const e = document.getElementById('e');
+          e.innerHTML = #{markup.to_json};
+          e.focus();
+          getSelection().setBaseAndExtent(e.querySelector(#{from.to_json}).firstChild, 2, e.querySelector(#{to.to_json}), 1);
+          return [1, 2].map(() => (document.execCommand('delete'), `${e.innerHTML} ${getSelection().isCollapsed}`));
+        })()
+      JS
+    }
+    expect(html.call('<p>ab</p>', 'p', 'p')).to eq(['<p>ab</p> true', '<p>a</p> true'])
+    expect(html.call('<p>a<b>bc</b>d</p>', 'b', 'b')).to eq(['<p>a<b>bc</b>d</p> true', '<p>a<b>b</b>d</p> true'])
+    expect(html.call('<ul><li>ab</li></ul>', 'li', 'li')).to eq(['<ul><li>ab</li></ul> true', '<ul><li>a</li></ul> true'])
+  end
+
   # …the innerHTML a deletion leaves, the caret at the node `at` (a script expression over `e`, the host) and `offset`.
   def deleted(html, at, offset, key, to = nil)
     session.execute_script(<<~JS)

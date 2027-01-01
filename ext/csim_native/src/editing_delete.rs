@@ -293,7 +293,8 @@ pub(crate) fn deletion<'s>(
     let arena = realm(scope, cid);
     let replaced = arena.parent_of(range.0.0).filter(|_| collapsed && !forward && start_block == end_block && takes_text(arena, range.0));
     let unlinked = collapsed && forward && crate::editing_insert::link_of(arena, range.0.0).is_none();
-    let caret = delete(scope, &mut draft.edit, range, took, collapsed.then_some(forward), leave)??;
+    // (…a selection that holds nothing left at its start, where the next step goes on from: Firefox; Chrome takes that step too)
+    let caret = delete(scope, &mut draft.edit, range, took, collapsed.then_some(forward), leave)?.or((!collapsed).then_some(range.0))?;
     draft.moved_to(caret);
     if joined_apart {
         let arena = realm(scope, cid);
