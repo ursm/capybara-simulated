@@ -5722,12 +5722,14 @@ impl NaturalSize {
             (None, None, _) => self.fitted(default, false),
         }
     }
-    // …that of an `<svg>` with a dimension of 0, which has no ratio of its own, by its view box's: 0 to the layout, but for its
-    // width where that is none.
-    pub(crate) fn by_view_box(self) -> NaturalSize {
+    // …that of an `<svg>` with a dimension of 0, which has no ratio of its own, by its view box's: 0 to the layout, but where
+    // its inline size, its height in a `vertical` writing mode, is none.
+    pub(crate) fn by_view_box(self, vertical: bool) -> NaturalSize {
         let Some((w, h)) = self.view_box.filter(|_| self.width == Some(0.0) || self.height == Some(0.0)) else { return self };
-        let width = self.width.filter(|&width| width > 0.0).unwrap_or(w / DENSEST);
-        NaturalSize { width: Some(width), height: Some(width * h / w), ..self }
+        let least = if vertical { h } else { w } / DENSEST;
+        let inline = if vertical { self.height } else { self.width }.filter(|&size| size > 0.0).unwrap_or(least);
+        let [width, height] = if vertical { [inline * w / h, inline] } else { [inline, inline * h / w] };
+        NaturalSize { width: Some(width), height: Some(height), ..self }
     }
     // …by the default object size of a replaced element, 300 × 150.
     pub(crate) fn concrete(self) -> (f64, f64) {

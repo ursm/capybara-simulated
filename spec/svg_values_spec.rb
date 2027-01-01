@@ -94,6 +94,17 @@ RSpec.describe 'SVG DOM values' do
       JS
     end
 
+    # (…its inline size what it goes by, its height in a vertical writing mode: Chrome, Firefox)
+    it "sizes an `<svg>` of a dimension of 0 by its `viewBox` along its lines" do
+      expect(js(<<~JS)).to eq([%w[0x0 40x20], %w[80x40 0x0]])
+        return ['horizontal-tb', 'vertical-rl'].map((mode) => ['width="0" height="40"', 'width="40" height="0"'].map((size) => {
+          document.body.innerHTML = `<svg ${size} viewBox="0 0 20 10" style="width: auto; height: auto; writing-mode: ${mode}"></svg>`;
+          const box = document.body.firstChild.getBoundingClientRect();
+          return `${box.width}x${box.height}`;
+        }));
+      JS
+    end
+
     it "gives an `<svg>` and a `<use>` no size where a script sets a negative one" do
       expect(js(<<~JS)).to eq([[0, 20], [50, 0], [0, 20], [300, 20], [300, 20], [300, 20], [9, 20], [0, 0], [0, 0], [0, 0]])
         const root = (markup) => { document.body.innerHTML = markup; return document.body.firstChild; };

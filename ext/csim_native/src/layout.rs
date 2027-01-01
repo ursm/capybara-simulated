@@ -13612,15 +13612,17 @@ fn replaced_box(n: &Input, auto_w: f64) -> (f64, f64) {
         // CSS 2.1 §10.4's constraint table for a box whose axes are tied by a ratio: whichever clamp binds hardest
         // wins, the other axis follows the ratio and is clamped in turn; only an AUTO axis follows.
         let (cw, ch) = ((width - rx).max(0.0), (height - ry).max(0.0));
-        // (…a declared size of 0, which a factor makes nothing of, as one that is next to it: `width: 0; min-width: 10px`)
+        // (…a size of 0, which a factor makes nothing of, as one that is next to it: `width: 0; min-width: 10px`; and a natural
+        // one, which Firefox leaves as its clamps have it but in a flex container: Chrome)
         let least = 2.0_f64.powi(-100);
-        let (cw, ch) = match (w_decl, h_decl) {
-            (true, false) if cw == 0.0 => (least, least / ratio),
-            (false, true) if ch == 0.0 => (least * ratio, least),
-            _ => (cw, ch),
+        let (none, cw, ch) = match (w_decl, h_decl) {
+            (true, false) if cw == 0.0 => (true, least, least / ratio),
+            (false, true) if ch == 0.0 => (true, least * ratio, least),
+            (false, false) if cw == 0.0 && ch == 0.0 => (true, least, least / ratio),
+            _ => (false, cw, ch),
         };
-        let sw = if cw > 0.0 { (clamp_w(width) - rx) / cw } else { 1.0 };
-        let sh = if ch > 0.0 { (clamp_h(height) - ry) / ch } else { 1.0 };
+        let factor = |clamped: f64, size: f64| if size > 0.0 && !(none && clamped <= 0.0) { clamped / size } else { 1.0 };
+        let (sw, sh) = (factor(clamp_w(width) - rx, cw), factor(clamp_h(height) - ry, ch));
         let (auto_w_axis, auto_h_axis) = (!w_decl, !h_decl);
         // (…none where the clamps pull the axes apart, or both are declared: each by its own)
         let scale = match (auto_w_axis, auto_h_axis) {

@@ -4642,7 +4642,7 @@ impl<'a> Walk<'a> {
             (given >= 0.0 || node.is_written_negative(name)).then_some(given.max(0.0))
         };
         let natural = NaturalSize { width: length("width"), height: length("height"), view_box: node.get_attr("viewBox").and_then(view_box) };
-        Ok(natural.by_view_box())
+        Ok(natural.by_view_box(crate::writing_modes::is_vertical(self.wm(id))))
     }
     // The root element's font size, which an `rem` resolves against.
     fn root_font_size(&self) -> Result<f64, &'static str> {
