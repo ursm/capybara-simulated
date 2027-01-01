@@ -368,7 +368,6 @@ impl<'a> Displayedness<'a> {
 fn starts_in_flow(arena: &RealmArena, id: NodeId, n: &NodeData) -> bool {
     use style::computed_values::direction::T as Direction;
     use style::computed_values::flex_direction::T as FlexDirection;
-    use style::computed_values::flex_wrap::T as FlexWrap;
     use style::computed_values::float::T as Float;
     use style::values::specified::align::AlignFlags;
     let Some(data) = element_styles(arena, id).filter(|_| !crate::svg_geometry::is_svg(n)) else { return false };
@@ -390,7 +389,7 @@ fn starts_in_flow(arena: &RealmArena, id: NodeId, n: &NodeData) -> bool {
         && s.get_inherited_text().text_indent.length.to_length().is_some_and(|l| l.px() >= 0.0)
         && p.flex_direction != FlexDirection::RowReverse
         && p.flex_direction != FlexDirection::ColumnReverse
-        && p.flex_wrap != FlexWrap::WrapReverse
+        && !p.flex_wrap.is_reverse()
         && at_start(p.justify_content.primary())
         && at_start(p.align_content.primary())
         && at_start(p.align_items.0)

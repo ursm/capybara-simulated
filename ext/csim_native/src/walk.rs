@@ -39,7 +39,7 @@ use style::computed_values::{
 };
 use style::properties::ComputedValues;
 use style::servo_arc::Arc;
-use style::values::computed::{Length, LengthPercentage};
+use style::values::computed::{FlexWrap, Length, LengthPercentage};
 use style::values::specified::align::AlignFlags;
 use style::values::specified::box_::Overflow;
 use style::values::specified::box_::{Display, DisplayInside, DisplayOutside};
@@ -1563,12 +1563,11 @@ pub(crate) struct FlexPlan {
     main_reverse: bool,
     pub(crate) cross_far: bool,
     cross_flip: bool,
-    wrap: u8,
+    wrap: FlexWrap,
 }
 impl FlexPlan {
     pub(crate) fn of(style: &ComputedValues) -> FlexPlan {
         use style::computed_values::flex_direction::T as Dir;
-        use style::computed_values::flex_wrap::T as Wrap;
         let pos = style.get_position();
         // (…`row` is the INLINE axis and `column` the BLOCK one, whichever physical way the flow runs: `flowSides`)
         let [block_start, block_end, inline_start, inline_end] = flow_sides(style);
@@ -1577,16 +1576,11 @@ impl FlexPlan {
             use style::computed_values::_webkit_box_direction::T as BoxDirection;
             use style::computed_values::_webkit_box_orient::T as BoxOrient;
             let b = style.get_box();
-            (b.clone__webkit_box_orient() == BoxOrient::Vertical, b.clone__webkit_box_direction() == BoxDirection::Reverse, 0)
+            (b.clone__webkit_box_orient() == BoxOrient::Vertical, b.clone__webkit_box_direction() == BoxDirection::Reverse, FlexWrap::Nowrap)
         } else {
-            let wrap = match pos.flex_wrap {
-                Wrap::Nowrap => 0,
-                Wrap::Wrap => 1,
-                Wrap::WrapReverse => 2,
-            };
-            (matches!(pos.flex_direction, Dir::Column | Dir::ColumnReverse), matches!(pos.flex_direction, Dir::RowReverse | Dir::ColumnReverse), wrap)
+            (matches!(pos.flex_direction, Dir::Column | Dir::ColumnReverse), matches!(pos.flex_direction, Dir::RowReverse | Dir::ColumnReverse), pos.flex_wrap)
         };
-        let cross_flip = wrap == 2;
+        let cross_flip = wrap.is_reverse();
         let main_start = match (column, flex_reverse) {
             (true, false) => block_start,
             (true, true) => block_end,
@@ -5134,8 +5128,10 @@ impl<'a> Walk<'a> {
         r.display = crate::layout::DISPLAY_FLEX;
         r.flex_main_is_x = plan.main_is_x;
         r.flex_justify = plan.justify_code(justify, wm);
-        r.flex_wrap = plan.wrap != 0;
-        r.flex_cross_flip = plan.wrap == 2;
+        r.flex_wrap = plan.wrap != FlexWrap::Nowrap;
+        r.flex_balanced = plan.wrap.is_balanced();
+        r.flex_line_count = pos.flex_line_count.0.max(1) as u32;
+        r.flex_cross_flip = plan.cross_flip;
         r.flex_align_content = align_content_code(pos.align_content.primary());
         r.flex_main_reverse = plan.main_reverse;
         r.flex_dir_reverse = plan.flex_reverse;
@@ -7447,6 +7443,8 @@ pub(crate) fn fresh_record() -> Input {
         flex_cross_align: 0,
         flex_main_is_x: false,
         flex_wrap: false,
+        flex_balanced: false,
+        flex_line_count: 1,
         flex_cross_flip: false,
         flex_align_content: 0,
         flex_cross_gap: 0.0,

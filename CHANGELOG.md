@@ -129,6 +129,7 @@
 - A range input of a percentage height shrinks in a flex column, as in Chrome and Firefox.
 - An `<embed>` with a `type` and no `src` has its box.
 - An item of a percentage size in an intrinsic grid track is aligned by the baseline of its text, as in Chrome and Firefox.
+- **`flex-wrap: balance`** and `flex-line-count` (CSS Flexbox 2) even out the lines of a wrapping flex container, as in Chrome.
 
 ### Styles
 
