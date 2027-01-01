@@ -107,7 +107,7 @@ RSpec.describe 'Canvas context bindings', :app_answers_every_host do
     JS
     expect(got).to eq([
       'TypeError', 'TypeError', 'TypeError', 0, false,
-      %w[alpha colorSpace colorType desynchronized willReadFrequently]
+      %w[alpha colorSpace colorType desynchronized toneMapping willReadFrequently]
     ])
   end
 
@@ -132,7 +132,7 @@ RSpec.describe 'Canvas context bindings', :app_answers_every_host do
         return [before, resized, expected(ctx), expected(off), ctx.getImageData(0, 0, 1, 1).colorSpace, off.getImageData(0, 0, 1, 1).colorSpace];
       })()
     JS
-    attributes = '{"alpha":false,"colorSpace":"display-p3","colorType":"unorm8","desynchronized":true,"willReadFrequently":true}'
+    attributes = '{"alpha":false,"colorSpace":"display-p3","colorType":"unorm8","desynchronized":true,"toneMapping":{"mode":"standard"},"willReadFrequently":true}'
     expect(got).to eq([attributes, [attributes, '#000000', 'display-p3'], attributes, attributes, 'display-p3', 'display-p3'])
   end
 

@@ -65,7 +65,7 @@ RSpec.describe 'OffscreenCanvas and ImageBitmap bindings' do
       [nil, nil, true],
       'InvalidStateError',
       'TypeError',
-      {'alpha' => false, 'colorSpace' => 'srgb', 'colorType' => 'unorm8', 'desynchronized' => false, 'willReadFrequently' => true},
+      {'alpha' => false, 'colorSpace' => 'srgb', 'colorType' => 'unorm8', 'desynchronized' => false, 'toneMapping' => {'mode' => 'standard'}, 'willReadFrequently' => true},
       'TypeError',
       'TypeError'
     ])

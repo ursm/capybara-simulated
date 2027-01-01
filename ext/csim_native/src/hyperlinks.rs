@@ -12,9 +12,9 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "baseHref", base_href_op);
 }
 
-// An `<a>`'s or `<area>`'s url: none where it has no `href` or that is no URL.
+// A hyperlink's url (`hyperlink_href`): none where it has no `href` or that is no URL.
 fn url_of(scope: &mut v8::PinScope<'_, '_>, el: NodeId) -> Option<Url> {
-    let href = crate::dom::dom(scope).arena.get(el)?.plain_attr("href")?.to_owned();
+    let href = crate::dom::dom(scope).arena.get(el)?.hyperlink_href()?.to_owned();
     let doc = document_of(scope, el)?;
     crate::dom::dom(scope).arena.parse_document_url(doc, &href)
 }

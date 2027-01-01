@@ -224,6 +224,7 @@
 - A dash of no length (`setLineDash([0, 8])`) is a dot where the line's caps are round or square. It was not drawn.
 - `measureText()` gives `0`, not `-0`, for text with nothing below the baseline.
 - A canvas drawn on through a `<filter>` with a `currentcolor` in it is tainted, as in Chrome and Firefox.
+- `getContextAttributes()` has `toneMapping`.
 
 ### Input
 
@@ -368,6 +369,8 @@
 - A custom element's `connectedCallback` has its microtasks run before the page goes on to what follows the element, and a mutation
   observer and a promise run before the `<script>` they were queued ahead of.
 - A `<video>` or an `<audio>` picks what to load once the microtasks of the script that set it have run, as in Chrome and Firefox.
+- **The `Origin` interface**: `Origin.from()` of a URL, a link, a message or a window, compared with `isSameOrigin()` and
+  `isSameSite()`.
 
 ### Markup
 
@@ -378,6 +381,7 @@
 - `innerHTML` writes a processing instruction with its `?>`, and its `setAttribute()` refuses a name or a value XML has none of.
 - A custom element or a frame the parser puts into an element a script has taken out of the page is not connected, and loads nothing.
 - XPath's `id()` searches the document of a node that is in none, and the results of an attribute of no element take other nodes.
+- `Range` and `StaticRange` inherit `NodeRange`, which has their containers.
 
 ### Content Security Policy
 

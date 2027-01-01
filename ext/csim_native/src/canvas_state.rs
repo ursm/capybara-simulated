@@ -731,11 +731,18 @@ fn canvas_color_space(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
 fn canvas_context_attributes(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(h) = handle(scope, args.get(0)) else { return };
     let s = &h.settings;
-    let members: [(&str, v8::Local<'_, v8::Value>); 5] = [
+    // (…`standard` whatever mode is asked for: Chrome's, no engine having the other, `extended`)
+    let tone_mapping = v8::Object::new(scope);
+    let (mode, standard) = (string(scope, "mode"), string(scope, "standard"));
+    if let Ok(mode) = v8::Local::<v8::Name>::try_from(mode) {
+        tone_mapping.create_data_property(scope, mode, standard);
+    }
+    let members: [(&str, v8::Local<'_, v8::Value>); 6] = [
         ("alpha", v8::Boolean::new(scope, s.alpha).into()),
         ("colorSpace", string(scope, s.color_space())),
         ("colorType", string(scope, COLOR_TYPES[s.color_type as usize])),
         ("desynchronized", v8::Boolean::new(scope, s.desynchronized).into()),
+        ("toneMapping", tone_mapping.into()),
         ("willReadFrequently", v8::Boolean::new(scope, s.will_read_frequently).into()),
     ];
     let attributes = v8::Object::new(scope);

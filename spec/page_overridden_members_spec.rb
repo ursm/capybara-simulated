@@ -38,7 +38,7 @@ RSpec.describe 'members a page overrides', engine_global: true do
       for (const name of ['collapse', 'extend', 'setBaseAndExtent', 'getRangeAt']) Selection.prototype[name] = boom;
       for (const name of ['focusNode', 'isCollapsed', 'direction']) Object.defineProperty(Selection.prototype, name, { get: boom, configurable: true });
       for (const name of ['startContainer', 'startOffset', 'endContainer', 'endOffset', 'collapsed']) {
-        Object.defineProperty(AbstractRange.prototype, name, { get: boom, configurable: true });
+        Object.defineProperty(name.endsWith('Container') ? NodeRange.prototype : AbstractRange.prototype, name, { get: boom, configurable: true });
       }
     JS
     s.find('#ce').send_keys('ab', :left, 'c', :end, 'd')

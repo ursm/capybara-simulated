@@ -677,6 +677,7 @@ const INTERFACES = [
   ['geometry', 'DOMQuad', { shell: true }],
   ['geometry', 'DOMMatrixReadOnly', { shell: true, slots: ['is2D'] }],
   ['geometry', 'DOMMatrix', { shell: true }],
+  ['html', 'Origin', { shell: true }],
   ['url', 'URL', { shell: true }],
   ['url', 'URLSearchParams', { shell: true }],
   ['urlpattern', 'URLPattern', { made: true }],
@@ -814,6 +815,7 @@ const INTERFACES = [
   ['dom', 'XPathExpression', { shell: true, platform: 1 }],
   ['dom', 'XPathEvaluator', { shell: true }],
   ['dom', 'AbstractRange', { classOnly: true }],
+  ['dom-ed', 'NodeRange', { classOnly: true }],
   ['dom', 'StaticRange', { shell: true }],
   ['dom', 'Range', { made: true }],
   ['selection-api', 'Selection', { shell: true, platform: 1 }],
@@ -1144,6 +1146,17 @@ all.engines = parseIdl(`
 // word for word, with the draft it is from — or both engines have otherwise than the spec; each member takes the other's
 // place. One @webref/idl has come to agree with is an error (below), and the entry goes.
 const REDEFINITIONS = {
+  // https://dom.spec.whatwg.org/#interface-noderange: an AbstractRange has its offsets, a NodeRange its containers too
+  'dom-ed': `
+    [Exposed=Window] interface AbstractRange {
+      readonly attribute unsigned long startOffset;
+      readonly attribute unsigned long endOffset;
+      readonly attribute boolean collapsed;
+    };
+    [Exposed=Window] interface NodeRange : AbstractRange {
+      readonly attribute Node startContainer;
+      readonly attribute Node endContainer;
+    };`,
   // https://drafts.csswg.org/cssom-view/#extensions-to-the-mouseevent-interface: of Pointer Events' `long`s, as Chrome and
   // Firefox convert them (a non-finite one a TypeError; what the attributes then answer: events.js `MouseEvent`)
   'cssom-view-ed': `
@@ -1176,6 +1189,8 @@ const REDEFINITIONS = {
       [CEReactions] boolean execCommand(DOMString commandId, optional boolean showUI = false, optional (TrustedHTML or DOMString) value = "");
     };`
 };
+// (…and what such an interface comes between: the one a later one inherits from now)
+const REDEFINED_PARENTS = { StaticRange: 'NodeRange', Range: 'NodeRange' };
 // Every interface, callback interface, mixin and dictionary of every spec, by name: what an interface type, an
 // `includes` or a dictionary type names. And what adds to one beside its definition — a mixin it includes, a partial
 // of it — by the name of the mixin, or the spec of the partial.
@@ -1213,6 +1228,18 @@ for (const [spec, text] of Object.entries(REDEFINITIONS)) {
       enums.set(d.name, values);
       continue;
     }
+    // (…an interface given whole: a new one, or in the place of the one of its name)
+    if (d.type === 'interface' && !d.partial) {
+      const names = (o) => [o.inheritance, ...o.members.map((m) => m.name)].join();
+      const stale = definitions.get(d.name);
+      if (stale && names(stale) === names(d)) throw new Error(`${d.name}: nothing for ${spec} to redefine now — remove it from REDEFINITIONS`);
+      if (stale) Object.defineProperties(stale, { members: { value: d.members }, inheritance: { value: d.inheritance } });
+      else {
+        definitions.set(d.name, d);
+        all[spec] = [...(all[spec] ?? []), d];
+      }
+      continue;
+    }
     const defined = [dictionaries.get(d.name) ?? definitions.get(d.name), ...(additions.get(d.name) || []).filter((a) => a.partial).map((a) => a.def)];
     for (const m of d.members) {
       const { members } = defined.find((o) => o.members.some((x) => x.name === m.name)) ?? defined[0];
@@ -1223,6 +1250,12 @@ for (const [spec, text] of Object.entries(REDEFINITIONS)) {
       members[at] = m;
     }
   }
+}
+
+for (const [name, parent] of Object.entries(REDEFINED_PARENTS)) {
+  const def = definitions.get(name);
+  if (def.inheritance === parent) throw new Error(`${name}: it inherits from ${parent} now — remove it from REDEFINED_PARENTS`);
+  Object.defineProperty(def, 'inheritance', { value: parent });
 }
 
 // The extended attributes a binding here makes what IDL says of, by where they stand; any other is an error.
