@@ -1,11 +1,9 @@
-// The Sanitizer API (HTML "HTML sanitization"): a sanitizer's configuration — which elements, attributes, comments and
-// `javascript:` URLs of a markup stay — its built-in ones, the changes a Sanitizer's methods make to one, and the parse
-// it governs. The page side holds a configuration as its canonical JSON text (sanitizer.js), "default" for the built-in
-// safe default one, and hands it back to the ops here and to the parser's (html_parse.rs), which sanitizes as it parses:
-// html_sanitize.rs takes the parser's steps and gives those that build the tree without what the configuration takes out.
-//
-// (…an HTML parse makes no processing instruction, html5ever's `<?…>` a comment, so the two lists of them are kept and
-// answered, and name nothing a parse makes)
+// The Sanitizer API (HTML "HTML sanitization"): a sanitizer's configuration — which elements, attributes, comments,
+// processing instructions and `javascript:` URLs of a markup stay — its built-in ones, the changes a Sanitizer's methods
+// make to one, and the parse it governs. The page side holds a configuration as its canonical JSON text (sanitizer.js),
+// "default" for the built-in safe default one, and hands it back to the ops here and to the parser's (html_parse.rs),
+// which sanitizes as it parses: html_sanitize.rs takes the parser's steps and gives those that build the tree without what
+// the configuration takes out.
 
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
@@ -356,6 +354,8 @@ impl Config {
             && none(&self.remove_elements)
             && none(&self.replace_elements)
             && none(&self.remove_attributes)
+            && self.instructions.is_none()
+            && self.remove_instructions.as_ref().is_none_or(Vec::is_empty)
             && self.comments
             && self.javascript_urls
     }
@@ -520,6 +520,11 @@ impl<'a> Rules<'a> {
     }
     pub(crate) fn comments(&self) -> bool {
         self.config.comments
+    }
+    // "Check if a sanitizer config allows processing instruction target".
+    pub(crate) fn allows_instruction(&self, target: &str) -> bool {
+        let listed = |list: &Option<Vec<String>>| list.as_ref().map(|l| l.iter().any(|t| t == target));
+        listed(&self.config.instructions).unwrap_or_else(|| !listed(&self.config.remove_instructions).unwrap_or(false))
     }
     // "Get the sanitizer action for an element name".
     pub(crate) fn action(&self, ns: &str, name: &str) -> Action {

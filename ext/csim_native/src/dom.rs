@@ -1195,6 +1195,8 @@ pub(crate) struct RealmArena {
     pub(crate) sheet_epoch: u32,
     // Each element's nonce, once its `nonce` attribute was written or the element cloned with one (nonce.rs).
     pub(crate) nonces: rustc_hash::FxHashMap<NodeId, Vec<u16>>,
+    // The markers a `<template for>` finds (content_patching.rs).
+    pub(crate) markers: crate::content_patching::Markers,
     // Each dialog's return value, once a close or a script gave it one (dialogs.rs).
     pub(crate) dialog_return_values: rustc_hash::FxHashMap<NodeId, Vec<u16>>,
     // …and what a request to close it holds until it closes it (dialogs.rs `RequestClose`).
@@ -2439,13 +2441,14 @@ impl RealmArena {
         if data.is_html_named("details") {
             self.details_elements += 1;
         }
+        let marker = crate::content_patching::is_marker(&data);
         self.external += NODE_WEIGHT;
         data.stamp.set(self.layout_epoch.get());
         let list = self.realm_nodes.entry(data.realm).or_default();
         data.realm_pos = list.len() as u32;
         let idx = self.free.pop().unwrap_or(self.slots.len() as u32);
         list.push(idx);
-        if (idx as usize) < self.slots.len() {
+        let id = if (idx as usize) < self.slots.len() {
             let slot = &mut self.slots[idx as usize];
             slot.data = Some(data);
             NodeId { idx, generation: slot.generation }
@@ -2458,7 +2461,11 @@ impl RealmArena {
             debug_assert!((idx as i64) <= INDEX_MASK, "arena index overflowed INDEX_BITS ({idx} > {INDEX_MASK})");
             self.slots.push(Slot { generation: self.first_generation, data: Some(data) });
             NodeId { idx, generation: self.first_generation }
+        };
+        if marker {
+            self.note_marker(id);
         }
+        id
     }
     // Take slot `idx`'s node out of its realm's list (the last one moved into its place).
     fn unlist(&mut self, idx: u32) {
@@ -2498,6 +2505,9 @@ impl RealmArena {
         }
         if self.get(id).is_some_and(|n| n.is_html_named("details")) {
             self.details_elements = self.details_elements.saturating_sub(1);
+        }
+        if self.get(id).is_some_and(crate::content_patching::is_marker) {
+            self.markers.forget(id);
         }
         self.id_index.get_mut().forget(id);
         self.ce_reactions.forget_node(id);
@@ -3579,6 +3589,7 @@ impl RealmArena {
         }
         self.detach(child);
         self.edge_gen.bump();
+        self.markers_moved(&[child]);
         let at = before.filter(|&b| self.parent_of(b) == Some(parent)).map(|b| self.child_index(b));
         if let Some(c) = self.get_mut(child) {
             c.parent = Some(parent);
@@ -3606,6 +3617,7 @@ impl RealmArena {
             nodes.iter().copied().filter(|&n| self.get(n).is_some() && !self.is_inclusive_ancestor(n, parent) && seen.insert(n)).collect();
         self.detach_all(&nodes);
         self.edge_gen.bump();
+        self.markers_moved(&nodes);
         let len = self.get(parent).map_or(0, |p| p.children.len());
         let at = before.filter(|&b| self.parent_of(b) == Some(parent)).map_or(len, |b| self.child_index(b));
         for &n in &nodes {
@@ -5394,6 +5406,7 @@ pub(crate) fn splice_data(scope: &mut v8::PinScope<'_, '_>, id: NodeId, offset: 
         had_text = !node.data.is_empty();
         node.data.splice(offset..offset + count, units.iter().copied());
     }
+    arena.note_marker(id);
     text_changed(arena, engine, id, had_text);
 }
 // …`node`'s (the object): the node's data, or `appended` to it. Whether that changed it.
@@ -5416,6 +5429,7 @@ pub(crate) fn write_data_of(scope: &mut v8::PinScope<'_, '_>, node: v8::Local<'_
                 node.data = units;
             }
         }
+        arena.note_marker(id);
         text_changed(arena, engine, id, had_text);
     }
     if let Some(p) = arena.parent_of(id) {

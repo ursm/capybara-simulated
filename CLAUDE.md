@@ -934,6 +934,13 @@ By the second, determinism: no page the HTTP cache has from before a session's
 And for what a test has no use of: a `<link rel=icon>` and `/favicon.ico` are not fetched, where both engines fetch them after `load`
 for their tabs; HTML names no time to, and the app would only have more requests to answer (`link_manifest_spec.rb`; 2026-12-30).
 
+**Ahead of the text**, where one engine alone has the feature and the issue, the tests and the engines at work on it have what the text
+is to say (measured in Chrome 159; 2027-01-01): a NUL in a processing instruction's data is U+FFFD, the end of input in a
+`<template for>` takes its markers out (whatwg/html#13036), a `<template for>` patches where its `shadowrootmode` attaches no shadow
+root (whatwg/html#13075; `template_for_spec.rb`, `html_processing_instructions_spec.rb`), and a processing instruction's
+`setAttribute()` and `toggleAttribute()` refuse a name or a value XML has none of, which Chrome 159 still takes (whatwg/dom#1524;
+`processing_instruction_spec.rb`).
+
 ## 2. No library-shaped hacks
 
 It is tempting to add `if node.tagName == 'TRIX-EDITOR' …` or check

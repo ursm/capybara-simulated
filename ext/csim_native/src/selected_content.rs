@@ -147,7 +147,7 @@ fn run(arena: &mut RealmArena, select: NodeId, just: Option<NodeId>, had_changed
 pub(crate) const FINALIZE_INSERTED: u32 = 0;
 pub(crate) const FINALIZE_PARSED: u32 = 1;
 pub(crate) const FINALIZE_CLONED: u32 = 2;
-fn finalize(arena: &mut RealmArena, select: NodeId, how: u32) -> Option<Reconciled> {
+pub(crate) fn finalize(arena: &mut RealmArena, select: NodeId, how: u32) -> Option<Reconciled> {
     if !arena.get(select)?.is_html_named("select") {
         return None;
     }

@@ -73,7 +73,7 @@ impl Writer<'_> {
                             self.push(&n.local_name);
                             self.push(" ");
                             self.out.extend_from_slice(&n.data);
-                            self.push(">");
+                            self.push("?>");
                         }
                         // (…a document's doctype: its name alone, no public or system id — HTML §13.3)
                         NodeKind::Other => {
@@ -246,7 +246,7 @@ fn preferred_prefix(map: &PrefixMap, ns: &str, preferred: Option<&str>) -> Optio
 }
 
 // The XML `Char` production over code units: a valid surrogate pair, or a permitted BMP unit.
-fn xml_chars(units: &[u16]) -> bool {
+pub(crate) fn xml_chars(units: &[u16]) -> bool {
     let mut i = 0;
     while i < units.len() {
         let c = units[i];

@@ -363,6 +363,15 @@
   observer and a promise run before the `<script>` they were queued ahead of.
 - A `<video>` or an `<audio>` picks what to load once the microtasks of the script that set it have run, as in Chrome and Firefox.
 
+### Markup
+
+- **`<template for=name>` patches the page**: what it holds goes where the page has a `<?marker name=…?>`, or in place of what is
+  between a `<?start name=…?>` and its `<?end?>`, in a page as it loads, in `document.write` and in `innerHTML`, as in Chrome.
+- **`<?target data?>` in HTML is a processing instruction**, as in Chrome, where it was a comment — a `<?php … ?>` left in a page too,
+  but not `<?xml … ?>`. It has `getAttribute()` and `setAttribute()`, and a sanitizer's `processingInstructions` tells which stay.
+- `innerHTML` writes a processing instruction with its `?>`, and its `setAttribute()` refuses a name or a value XML has none of.
+- A custom element or a frame the parser puts into an element a script has taken out of the page is not connected, and loads nothing.
+
 ### Content Security Policy
 
 - **Trusted Types are enforced**: a page whose policy has `require-trusted-types-for 'script'` or `trusted-types` is held to it at
