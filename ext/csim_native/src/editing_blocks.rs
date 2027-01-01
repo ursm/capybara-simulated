@@ -108,24 +108,23 @@ impl Draft<'_, '_> {
     // ── lists ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
     // "To normalize sublists in a node item, …": a list an `li` holds put after it, what followed it there in an `li` of its
-    // own. The lists put there.
-    fn normalize_sublists(&mut self, scope: &mut Scope<'_, '_>, item: NodeId) -> Option<Vec<NodeId>> {
+    // own.
+    fn normalize_sublists(&mut self, scope: &mut Scope<'_, '_>, item: NodeId) -> Option<()> {
         let applies = self.ask(scope, |t| t.is_html(item, &["li"]) && t.is_editable(item) && t.arena.parent_of(item).is_some_and(|p| t.is_editable(p)));
-        let mut moved = Vec::new();
         if !applies {
-            return Some(moved);
+            return Some(());
         }
         let mut made: Option<NodeId> = None;
         while self.children(scope, item).iter().any(|&c| self.is_html(scope, c, &LISTS)) {
             let child = *self.children(scope, item).last()?;
             let hidden = self.ask(scope, |t| t.is_between_items(child));
-            // (…an end of the selection beside that list, and not what is after it, where that is no start after it of more)
+            // (…an end of the selection beside that list, and not what is after it, where that is no end of more)
             if made.is_none() && hidden {
-                let start = self.points[0];
-                let starts_after = start != self.points[1] && start == (item, self.length(scope, item));
+                let end = (item, self.length(scope, item));
+                let ends: Vec<usize> = (0..2).filter(|&k| self.points[0] != self.points[1] && self.points[k] == end).collect();
                 self.put_beside(scope, child, item, 1)?;
-                if starts_after {
-                    self.points[0] = (self.parent(scope, child)?, self.index(scope, child) + 1);
+                for k in ends {
+                    self.points[k] = (self.parent(scope, child)?, self.index(scope, child) + 1);
                 }
                 continue;
             }
@@ -133,7 +132,6 @@ impl Draft<'_, '_> {
                 made = None;
                 let (parent, index) = (self.parent(scope, item)?, self.index(scope, item) + 1);
                 self.move_to(scope, child, parent, index)?;
-                moved.push(child);
                 continue;
             }
             let holder = match made {
@@ -147,11 +145,11 @@ impl Draft<'_, '_> {
             };
             self.move_to(scope, child, holder, 0)?;
         }
-        Some(moved)
+        Some(())
     }
     // …in every `li` the selection's ends are in — `kept`: but those it is in one sublist of, which stays there (Chrome,
     // Firefox, where the draft moves every one out).
-    fn normalize_items(&mut self, scope: &mut Scope<'_, '_>, kept: bool) -> Option<Vec<NodeId>> {
+    fn normalize_items(&mut self, scope: &mut Scope<'_, '_>, kept: bool) -> Option<()> {
         let (start, end) = self.range();
         let items = self.ask(scope, |t| {
             let mut items: Vec<NodeId> = Vec::new();
@@ -164,11 +162,7 @@ impl Draft<'_, '_> {
             items.retain(|&item| !kept || !sublist(t, item));
             items
         });
-        let mut moved = Vec::new();
-        for item in items {
-            moved.extend(self.normalize_sublists(scope, item)?);
-        }
-        Some(moved)
+        items.into_iter().try_for_each(|item| self.normalize_sublists(scope, item))
     }
     // "To toggle lists, given a string tag name (either "ol" or "ul"), …"
     pub(crate) fn toggle_lists(&mut self, scope: &mut Scope<'_, '_>, tag: &'static str) -> Option<()> {
@@ -537,7 +531,7 @@ impl Draft<'_, '_> {
     }
     // "outdent"
     pub(crate) fn outdent(&mut self, scope: &mut Scope<'_, '_>) -> Option<()> {
-        let sublists = self.normalize_items(scope, false)?;
+        self.normalize_items(scope, false)?;
         let (range, host) = (self.range(), self.edit.host);
         let nodes = self.ask(scope, |t| {
             let extended = t.block_extend(range);
@@ -562,10 +556,6 @@ impl Draft<'_, '_> {
             }
             let items = self.run(scope, &mut nodes, |d, scope, _, next| !d.is_html(scope, next, &LISTS));
             self.take_out(scope, &items)?;
-            // (…and the sublists an item held, as they are: Firefox)
-            while let Some(sublist) = nodes.pop_front_if(|n| sublists.contains(n)) {
-                self.split_parent(scope, &[sublist])?;
-            }
         }
         Some(())
     }
