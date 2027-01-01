@@ -184,14 +184,14 @@ impl<'s, 'a> Draft<'s, 'a> {
         self.changed();
         Some(())
     }
-    // `comment` taken to the side `step` of `node`, the points beside either staying with `node`.
-    pub(crate) fn put_beside(&mut self, scope: &mut Scope<'_, '_>, comment: NodeId, node: NodeId, step: isize) -> Option<()> {
-        self.remove(scope, comment)?;
+    // `node` put right beside `other` on the side `step`, no point beside it going with it, and those of `other` staying.
+    pub(crate) fn put_beside(&mut self, scope: &mut Scope<'_, '_>, node: NodeId, other: NodeId, step: isize) -> Option<()> {
+        self.remove(scope, node)?;
         if step > 0 {
-            return self.insert_after(scope, comment, node);
+            return self.insert_after(scope, node, other);
         }
-        let start = (self.parent(scope, node)?, self.index(scope, node));
-        self.insert_before(scope, comment, node)?;
+        let start = (self.parent(scope, other)?, self.index(scope, other));
+        self.insert_before(scope, node, other)?;
         for point in self.points.iter_mut().filter(|p| **p == start) {
             point.1 += 1;
         }

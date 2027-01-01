@@ -22,14 +22,17 @@ pub(crate) const FORMATTABLE_BLOCKS: [&str; 21] = [
 
 impl Draft<'_, '_> {
     // The nodes at the front of `nodes` that follow one another as siblings, taken off it: the first, and each `more` takes
-    // of the last and the next.
+    // of the last and the next, with the comments between the two.
     fn run(&mut self, scope: &mut Scope<'_, '_>, nodes: &mut VecDeque<NodeId>, mut more: impl FnMut(&mut Self, &mut Scope<'_, '_>, NodeId, NodeId) -> bool) -> Vec<NodeId> {
         let mut taken: Vec<NodeId> = nodes.pop_front().into_iter().collect();
         while let (Some(&next), Some(&last)) = (nodes.front(), taken.last()) {
-            if self.sibling(scope, last, 1) != Some(next) || !more(self, scope, last, next) {
-                break;
-            }
+            let comments = self.ask(scope, |t| {
+                let past: Vec<NodeId> = std::iter::successors(t.arena.sibling(last, 1), |&n| t.arena.sibling(n, 1).filter(|_| n != next && t.is_comment(n))).collect();
+                past.split_last().filter(|&(&n, _)| n == next).map(|(_, comments)| comments.to_vec())
+            });
+            let Some(comments) = comments.filter(|_| more(self, scope, last, next)) else { break };
             nodes.pop_front();
+            taken.extend(comments);
             taken.push(next);
         }
         taken
@@ -115,10 +118,14 @@ impl Draft<'_, '_> {
         while self.children(scope, item).iter().any(|&c| self.is_html(scope, c, &LISTS)) {
             let child = *self.children(scope, item).last()?;
             let hidden = self.ask(scope, |t| t.is_between_items(child));
-            let index = self.index(scope, item) + 1;
-            if self.is_html(scope, child, &LISTS) || (made.is_none() && hidden) {
+            // (…an end of the selection beside that list, and not what is after it)
+            if made.is_none() && hidden {
+                self.put_beside(scope, child, item, 1)?;
+                continue;
+            }
+            if self.is_html(scope, child, &LISTS) {
                 made = None;
-                let parent = self.parent(scope, item)?;
+                let (parent, index) = (self.parent(scope, item)?, self.index(scope, item) + 1);
                 self.move_to(scope, child, parent, index)?;
                 continue;
             }
@@ -189,18 +196,22 @@ impl Draft<'_, '_> {
     // The comments the lists took in with their items that are at the start or the end of one, beside it again (Chrome,
     // Firefox).
     fn leave_comments_out(&mut self, scope: &mut Scope<'_, '_>) -> Option<()> {
-        let mut comments = std::mem::take(&mut self.taken_in);
-        for last in [false, true] {
-            while let Some((at, list)) = self.ask(scope, |t| {
-                comments.iter().enumerate().find_map(|(at, &comment)| {
-                    let list = t.arena.parent_of(comment).filter(|&p| t.is_html(p, &LISTS))?;
-                    let held = t.children(list);
-                    let end = if last { held.last() } else { held.first() };
-                    (end == Some(&comment) && !t.is_list_beside(list, if last { 1 } else { -1 })).then_some((at, list))
-                })
-            }) {
-                let comment = comments.swap_remove(at);
-                self.put_beside(scope, comment, list, if last { 1 } else { -1 })?;
+        let comments = std::mem::take(&mut self.taken_in);
+        let lists = self.ask(scope, |t| {
+            let mut lists: Vec<NodeId> = comments.iter().filter_map(|&c| t.arena.parent_of(c)).filter(|&p| t.is_html(p, &LISTS)).collect();
+            lists.sort_unstable();
+            lists.dedup();
+            lists
+        });
+        let comments: HashSet<NodeId> = comments.into_iter().collect();
+        for (list, step) in lists.into_iter().flat_map(|list| [(list, -1), (list, 1)]) {
+            let mut ending: Vec<NodeId> = self.children(scope, list);
+            if step > 0 {
+                ending.reverse();
+            }
+            ending.truncate(ending.iter().take_while(|n| comments.contains(n)).count());
+            if !ending.is_empty() && !self.ask(scope, |t| t.is_list_beside(list, step)) {
+                ending.into_iter().try_for_each(|n| self.put_beside(scope, n, list, step))?;
             }
         }
         Some(())
@@ -258,6 +269,7 @@ impl Draft<'_, '_> {
                 beside.iter().all(|&n| t.is_comment(n)).then_some(beside)
             })
         });
+        let moved = before.is_none() && after.as_ref().is_some_and(|after| !after.is_empty());
         match (before, after) {
             (Some(before), Some(after)) => before.into_iter().chain(after).try_for_each(|n| self.remove(scope, n))?,
             (Some(before), None) => before.into_iter().try_for_each(|n| self.put_beside(scope, n, last, 1))?,
@@ -265,9 +277,23 @@ impl Draft<'_, '_> {
             (None, None) => {}
         }
         let values = self.record_values(scope, items);
-        self.split_parent(scope, items)?;
+        // (…the selection ending after them where it did after the list and a comment that was in it)
+        if moved { self.split_selected(scope, items)? } else { self.split_parent(scope, items)? }
         self.unlist(scope, items)?;
         self.restore_values(scope, &values)
+    }
+    // The last items of a list split out of it, a selection that ends right after the list ending after them (Chrome, Firefox as
+    // they make a list of the other kind of them; the draft has it end before them).
+    fn split_selected(&mut self, scope: &mut Scope<'_, '_>, items: &[NodeId]) -> Option<()> {
+        let &last = items.last()?;
+        let list = self.parent(scope, last)?;
+        let (start, end) = self.range();
+        let ends = start != end && end == (self.parent(scope, list)?, self.index(scope, list) + 1) && self.sibling(scope, last, 1).is_none();
+        self.split_parent(scope, items)?;
+        if ends {
+            self.points[1] = (self.parent(scope, last)?, self.index(scope, last) + 1);
+        }
+        Some(())
     }
     fn enable_list(&mut self, scope: &mut Scope<'_, '_>, nodes: &mut VecDeque<NodeId>, tag: &'static str, other: &str) -> Option<()> {
         let mut items: Vec<NodeId> = Vec::new();
@@ -305,7 +331,7 @@ impl Draft<'_, '_> {
         let is_tag = |t: &mut Terms<'_>, n: NodeId| t.is_html(n, &[tag]);
         if self.is_html(scope, parent, &[other]) {
             let values = self.record_values(scope, items);
-            self.split_parent(scope, items)?;
+            self.split_selected(scope, items)?;
             self.wrap(scope, items, is_tag, |d, scope| Some(Some(d.element(scope, tag))))?;
             return self.restore_values(scope, &values);
         }
