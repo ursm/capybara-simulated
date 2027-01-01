@@ -814,6 +814,9 @@ impl NodeData {
         if !self.attr_ns.is_empty() {
             self.retain_attr_ns(|k| k != name);
         }
+        if name == "textLength" {
+            self.element_flags |= crate::element_flags::TEXT_LENGTH_TAKEN;
+        }
         self.attr_changed(Some(name));
     }
 

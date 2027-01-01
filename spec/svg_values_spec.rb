@@ -154,6 +154,17 @@ RSpec.describe 'SVG DOM values' do
         }
         return out;
       JS
+      # (…whether or not a script has asked for it before)
+      expect(js(<<~JS)).to eq([0, 0, true])
+        const given = add('text', {textLength: '50'}), copy = given.cloneNode(true), never = add('text');
+        given.after(copy);
+        return [given, copy, never].map((t) => {
+          t.textContent = 'hello';
+          t.removeAttribute('textLength');
+          const { value } = t.textLength.baseVal;
+          return t === never ? value > 0 : value;
+        });
+      JS
     end
   end
 
