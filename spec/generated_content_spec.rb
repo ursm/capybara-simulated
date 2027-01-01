@@ -198,7 +198,8 @@ RSpec.describe 'generated content', engine_global: true do
   # CSS Values 5 "substitute an arbitrary substitution function": its arguments are substituted before they are parsed.
   # (Firefox's figures; Chrome refuses a function there)
   it 'takes the name and the type of an attr() from a var()' do
-    _, _, s = measure(%q(<div id=t n=10px data-w=5 style="--n: n; --t: type(<length>); --all: n type(<length>), 7px; --w: data-w"></div>), '')
+    _, _, s = measure(%q(<div id=t n=10px data-w=5 style="--n: n; --t: type(<length>); --all: n type(<length>), 7px; --w: data-w; --v: v; --s: s; --m: m"
+      v="var(--px)" m=n r="attr(n type(<length>))" s="attr(var(--s) type(*))"></div><style>#t { --px: 12px }</style>), '')
     width = ->(value) { s.evaluate_script("(() => { t.style.width = '1px'; t.style.width = #{value.to_json}; return getComputedStyle(t).width; })()") }
     {
       'attr(var(--n) type(<length>))'           => '10px',
@@ -209,6 +210,13 @@ RSpec.describe 'generated content', engine_global: true do
       'attr(var(--none) type(<length>), 3px)'   => '3px',
       'calc(attr(var(--n) type(<length>)) * 2)' => '20px',
       'attr({n} type(<length>))'                => '1px',
+      # (…what is in the attribute it names then substituted too, but for itself)
+      'attr(var(--v) type(<length>))'           => '12px',
+      'attr(var(--v) type(*))'                  => '12px',
+      'attr(var(--r, r) type(*))'               => '10px',
+      'attr(var(--s) type(*), 7px)'             => '7px',
+      'attr(attr(m type(<custom-ident>)) type(<length>), 3px)' => '10px',
+      'attr({}, 4px)'                           => '1px',
       'attr(var(--w) px)'                       => '5px'
     }.each do |value, used|
       expect([value, width.call(value)]).to eq([value, used])
