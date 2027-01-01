@@ -411,7 +411,10 @@ fn svg_presentation_attributes(node: &NodeData, out: &mut Vec<Hint>) {
             continue;
         }
         let name = PROPERTIES.iter().chain(geometry).find(|p| **p == key.as_str());
-        if let Some(name) = name {
+        if name == Some(&"d") {
+            // (…which is for what the attribute has, read where it is drawn and not once more as a style: `svg_geometry::own_data`)
+            out.push(("d", String::new()));
+        } else if let Some(name) = name {
             out.push((name, value.clone()));
         }
     }

@@ -1056,6 +1056,10 @@ impl StyleEngine {
         );
         let mut block = PropertyDeclarationBlock::new();
         for (prop, value) in hints {
+            if *prop == "d" {
+                block.push(PropertyDeclaration::D(crate::svg_geometry::own_data()), style::properties::Importance::Normal);
+                continue;
+            }
             let Ok(id) = PropertyId::parse_enabled_for_all_content(prop) else { continue };
             let text = format!("{prop}: {value}");
             let mut input = ParserInput::new(&text);
@@ -4395,6 +4399,9 @@ impl StyleEngine {
     pub(crate) fn longhand_value(&self, arena: &RealmArena, id: NodeId, style: &ComputedValues, longhand: PropertyDeclarationId) -> String {
         let value = style.computed_value_to_string(longhand);
         match longhand {
+            PropertyDeclarationId::Longhand(LonghandId::D) => {
+                arena.get(id).map_or(value, |n| style_traits::ToCss::to_css_string(&crate::svg_geometry::computed_path(n, style)))
+            }
             // CSSOM's resolved value of an automatic minimum size: the keyword on a flex or grid item, whose layout
             // gives it meaning, and zero on anything else.
             PropertyDeclarationId::Longhand(

@@ -22,6 +22,7 @@ use style::properties::ComputedValues;
 use style::servo_arc::Arc;
 use style::values::computed::url::ComputedUrl;
 use style::values::computed::Length;
+use style::values::specified::{svg::DProperty, svg_path::{PathCommand, SVGPathData}};
 use web_atoms::ns;
 
 use crate::canvas::Region;
@@ -788,7 +789,7 @@ pub(crate) enum Outline<'a> {
     Ellipse([f64; 4]),
     Polygon(Vec<[f64; 2]>),
     Path(String),
-    Data(&'a style::values::specified::svg_path::SVGPathData),
+    Data(&'a SVGPathData),
 }
 impl Outline<'_> {
     // …as an area.
@@ -909,7 +910,7 @@ impl Shape {
 // — the one the style engine shares between restyles of the same declaration, held here so its address stays its own
 // — or on the attribute's text where the style has none. Emptied whole past `PATH_MEMO_LIMIT` entries.
 const PATH_MEMO_LIMIT: usize = 20_000;
-type PathCommands = style::ArcSlice<style::values::specified::svg_path::PathCommand>;
+type PathCommands = style::ArcSlice<PathCommand>;
 #[derive(Default)]
 struct PathMemo {
     by_commands: rustc_hash::FxHashMap<usize, (PathCommands, Rc<PathGeometry>)>,
@@ -933,7 +934,7 @@ fn remembered(found: impl Fn(&PathMemo) -> Option<Rc<PathGeometry>>, data: impl 
     geometry
 }
 // …by the computed value's data.
-fn data_geometry(data: &style::values::specified::svg_path::SVGPathData) -> Rc<PathGeometry> {
+fn data_geometry(data: &SVGPathData) -> Rc<PathGeometry> {
     let at = data.0.as_ptr() as usize;
     remembered(
         |memo| memo.by_commands.get(&at).map(|(_, g)| g.clone()),
@@ -943,12 +944,48 @@ fn data_geometry(data: &style::values::specified::svg_path::SVGPathData) -> Rc<P
         },
     )
 }
-// …and a `<path>`'s: its `d` property's (a presentation attribute or CSS), else its attribute's.
-fn path_geometry(n: &NodeData, s: Option<&ComputedValues>) -> Rc<PathGeometry> {
-    if let Some(style::values::specified::svg::DProperty::Path(data)) = s.map(|s| &s.get_svg().d) {
-        return data_geometry(data);
+// The data a `<path>` of style `s` has: the style's, or what its attribute says.
+enum PathData<'a> {
+    Style(&'a SVGPathData),
+    Attribute(&'a str),
+}
+fn path_data<'a>(n: &'a NodeData, s: Option<&'a ComputedValues>) -> PathData<'a> {
+    match s.map(|s| &s.get_svg().d) {
+        Some(DProperty::None) => PathData::Attribute(""),
+        Some(DProperty::Path(data)) if !is_own_data(data) => PathData::Style(data),
+        _ => PathData::Attribute(attribute_data(n)),
     }
-    let text = n.plain_attr("d").unwrap_or("");
+}
+// The `d` of the style of a `<path>` whose attribute says it: a path that begins with no moveto, as no parse makes one.
+pub(crate) fn own_data() -> DProperty {
+    DProperty::Path(SVGPathData(style::ArcSlice::from_iter(std::iter::once(PathCommand::Close))))
+}
+fn is_own_data(data: &SVGPathData) -> bool {
+    matches!(data.0.first(), Some(PathCommand::Close))
+}
+fn attribute_data(n: &NodeData) -> &str {
+    n.plain_attr("d").unwrap_or("")
+}
+// The computed `d` of the element `n`, of style `s`.
+pub(crate) fn computed_path(n: &NodeData, s: &ComputedValues) -> DProperty {
+    match &s.get_svg().d {
+        DProperty::Path(data) if is_own_data(data) => written_path(attribute_data(n)),
+        d => d.clone(),
+    }
+}
+// The path an attribute's data `text` says, up to where that is in error: no path none.
+pub(crate) fn written_path(text: &str) -> DProperty {
+    match SVGPathData::parse_bytes(text.as_bytes()).0 {
+        data if data.0.is_empty() => DProperty::None,
+        data => DProperty::Path(data),
+    }
+}
+// …and its geometry.
+fn path_geometry(n: &NodeData, s: Option<&ComputedValues>) -> Rc<PathGeometry> {
+    let text = match path_data(n, s) {
+        PathData::Style(data) => return data_geometry(data),
+        PathData::Attribute(text) => text,
+    };
     remembered(
         |memo| memo.by_text.get(text).cloned(),
         || text.to_string(),
@@ -1061,14 +1098,7 @@ fn ellipse_segments([cx, cy, rx, ry]: [f64; 4]) -> Vec<Seg> {
     let start = [cx + rx, cy];
     vec![Seg::Move(start), Seg::Arc([cx, cy], [rx, ry], [0.0, 1.0], 0.0, std::f64::consts::TAU, start), Seg::Close]
 }
-// A path's data: its `d` property's (a presentation attribute or CSS), else its attribute's.
-fn path_data(n: &NodeData, s: Option<&ComputedValues>) -> String {
-    match s.map(|s| &s.get_svg().d) {
-        Some(style::values::specified::svg::DProperty::Path(data)) => data_text(data),
-        _ => n.plain_attr("d").unwrap_or("").to_string(),
-    }
-}
-fn data_text(data: &style::values::specified::svg_path::SVGPathData) -> String {
+fn data_text(data: &SVGPathData) -> String {
     let mut out = String::new();
     let _ = data.to_css(&mut style_traits::CssWriter::new(&mut out), false);
     out
@@ -1081,7 +1111,10 @@ fn line_segments(points: &[[f64; 2]], closed: bool) -> Vec<Seg> {
 // A shape's equivalent path as its data, a path's as written; None for an element of no geometry.
 pub(crate) fn equivalent_path(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> Option<String> {
     if &*n.local_name == "path" {
-        return Some(path_data(n, s));
+        return Some(match path_data(n, s) {
+            PathData::Style(data) => data_text(data),
+            PathData::Attribute(text) => text.to_owned(),
+        });
     }
     Some(segments_text(&shape(arena, n, s, vp)?.segments(), &IDENTITY))
 }

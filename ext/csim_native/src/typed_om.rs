@@ -7,7 +7,7 @@
 use std::rc::Rc;
 
 use cssparser::{Parser, ParserInput, Token, TokenSerializationType};
-use style::properties::{CustomDeclarationValue, PropertyDeclaration, PropertyDeclarationId, PropertyId};
+use style::properties::{CustomDeclarationValue, LonghandId, PropertyDeclaration, PropertyDeclarationId, PropertyId};
 use style::custom_properties::AttrTaint;
 use style::properties_and_values::rule::SyntaxDescriptor;
 use style::properties_and_values::syntax::data_type::DataType;
@@ -98,6 +98,10 @@ fn computed(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, name: &str
         style.computed_or_resolved_value(longhand, unscaled.as_mut(), &mut text).ok()?;
     }
     let text = crate::style::declared_or_remembered(&style, longhand, text);
+    if longhand == LonghandId::D {
+        let path = crate::svg_geometry::computed_path(arena.get(id)?, &style);
+        return Some(vec![of_item(name, &path.to_css_string())]);
+    }
     if COMPUTED_TEXT_ALONE.contains(&name) {
         return Some(vec![Value::Opaque(text)]);
     }
