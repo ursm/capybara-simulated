@@ -47,7 +47,9 @@
   and `grammar-error` draw the browser's own marks.
 - A float is drawn over the block a link beside it is broken around, and takes the click there; and the link's own lines over both.
 - **A text takes the hit over a box that comes after its own block and overlaps it**, as it is drawn: `elementFromPoint()` and a click
-  land on it, as in Chrome and Firefox.
+  land on it, as in Chrome and Firefox — and so does one out of its own block, in a fieldset, a table or a `display: contents` element,
+  or in an anonymous flex or grid item, and a shape out of its `<svg>`. `elementsFromPoint()` lists boxes: an element by its own box
+  and not by its text, again where another's box is between two of its own, and no row of a table.
 
 ### Layout
 
@@ -111,6 +113,13 @@
   Chrome and Firefox.
 - Flex items whose widths add up to their row's but for the last digits of a sum stay on one line.
 - A picture with a ratio and no size, in a vertical grid or flex container, takes its room down the page, not across it.
+- **In a page with no doctype** the margin of the first paragraph, list or heading of the `<body>` or a cell goes, and that below a cell's
+  last paragraph, and a line of images alone is as tall as they are, as in Chrome and Firefox.
+- A percentage height in a `<ruby>` is of the block around it.
+- In columns, the floats after a `break-after: column` box are in the next column where a block that clears them follows, and that
+  block is below them.
+- A link around a block, in vertical writing, has the rectangles the browsers give it.
+- An `IntersectionObserver` in a frame of another site sees only what the page shows of the frame: nothing of one turned on its edge.
 
 ### Styles
 
@@ -182,8 +191,10 @@
 - A shadow root keeps its `adoptedStyleSheets` as its host is moved into a `<template>`'s contents and out of them.
 - A `<base>` inserted, moved or changed, and a `history.pushState()`, no longer change what the `url()`s of the styles there already are
   of, and what is parsed after goes by the new base.
+- A `style` attribute set to the text it has is not held to a `Content-Security-Policy` the page has taken since.
 - `overflow-clip-margin` on an `<svg>` is heeded.
 - An animation run in reverse holds a `steps()` keyframe on the side of the jump a browser does.
+- A pressed link is `rgb(238, 0, 0)`, as in Chrome and Firefox, and a `<body>`'s `link` and `alink` colour its links.
 
 ### Canvas
 
@@ -199,6 +210,9 @@
 - A `font` and a `letterSpacing` take the viewport's and a query container's units (`5vw`, `10cqw`).
 - `createImageBitmap()` resizes smoothly, as `resizeQuality` says: it took the nearest pixel, `pixelated` or not. It takes
   `imageOrientation: 'none'`, the old name of `from-image`.
+- A canvas or SVG line with `round` joins is rounded on the outer side of each turn alone, no longer over its inner side and past its ends.
+- A curve stroked with a line wider than it is round no longer has a hole or a spill at its center, and a path scaled past any number
+  (`Number.MAX_VALUE`) still has points in it.
 
 ### Input
 
@@ -329,6 +343,7 @@
   holds. What its `postMessage()` refuses is refused with the page's own errors, and once its frame is removed it has none of its
   frames. An object made with a window as its prototype keeps what is written to it, which went to the window.
 - `document.open(url, name, features)` opens a window, as `window.open` does.
+- An error in an inline `<script type="module">` names its line of the page, not of the script.
 
 ### Content Security Policy
 
@@ -445,6 +460,9 @@
   time as the entry's `firstInterimResponseStart` and `responseStart`.
 - `<link rel=modulepreload as=text>` fires `error`, as in Chrome and Firefox.
 - `moveBefore()` of a `<link>` keeps its style sheet, with no request.
+- A CORS preflight's answer is kept for its `Access-Control-Max-Age` by the page's clock: a page that waits past it asks again.
+- A page whose `Content-Language` names several languages is in the first of them, as in Chrome and Firefox.
+- An `import` with an attribute other than `type` is a `SyntaxError`.
 
 ### Images
 

@@ -199257,6 +199257,22 @@ input-events/input-events-range-exceptions.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+intersection-observer/transformed-iframe-003-same-origin.html:
+- name: Target is not visible as it's rotated perpendicularly to viewport
+  reason: 'Intersection Observer §3.2.10 has "Let isIntersecting be true if targetRect
+    and rootBounds intersect or are edge-adjacent, even if the intersection has zero
+    area (because rootBounds or targetRect have zero area)", and the frame, turned
+    on its edge, is drawn as a line in the viewport. Chrome 159 and Firefox 162 alike
+    (measured 2027-01-01), and the driver with them: the target intersects, its ratio
+    0, where the test has it not. CLAUDE.md rule 1, case 4.'
+intersection-observer/transformed-iframe-004-same-origin.html:
+- name: Target is not visible as it's rotated perpendicularly to viewport
+  reason: 'Intersection Observer §3.2.10 has "Let isIntersecting be true if targetRect
+    and rootBounds intersect or are edge-adjacent, even if the intersection has zero
+    area (because rootBounds or targetRect have zero area)", and the frame, turned
+    on its edge, is drawn as a line in the viewport. Chrome 159 and Firefox 162 alike
+    (measured 2027-01-01), and the driver with them: the target intersects, its ratio
+    0, where the test has it not. CLAUDE.md rule 1, case 4.'
 intersection-observer/v2/3d-transform-occlusion.html:
 - name: Intersection observer V2 test with occlusion by an element with a 3D transform.
   reason: 'Unratified: IntersectionObserver v2 (`trackVisibility` / `delay` / `isVisible`,

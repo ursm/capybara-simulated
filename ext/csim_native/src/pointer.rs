@@ -2090,6 +2090,11 @@ fn place_caret(scope: &mut v8::PinScope<'_, '_>, placing: Placing) {
     let (node, offset) = crate::text_geometry::caret_in(scope, cid, x, y, at);
     let d = crate::dom::dom(scope);
     let (arena, mouse) = (&d.arena, &mut d.mouse);
+    // (…a text control a script has focused since selects in its value, and the press no further: Chrome, Firefox)
+    if placing == Placing::Drag && arena.realm_state(cid).and_then(|realm| realm.focus).is_some_and(|focus| is_text_control(arena, focus)) {
+        mouse.selecting = None;
+        return;
+    }
     let host = match (placing, mouse.selecting) {
         (Placing::Press(host), _) => host,
         (Placing::Drag, Some(selecting)) => selecting.host,

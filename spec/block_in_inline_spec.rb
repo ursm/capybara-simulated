@@ -231,4 +231,19 @@ RSpec.describe 'block-in-inline', engine_global: true do
     session.find('#a').click
     expect(session).to have_current_path('/next')
   end
+
+  # The run's rect goes across the block whichever way its lines run (Chrome; Firefox has the run's own boxes, as above).
+  {
+    'vertical-rl' => [[272, 0, 27, 24], [230, 0, 40, 200], [202, 0, 27, 24], [202, 0, 97, 200]],
+    'vertical-lr' => [[2, 0, 27, 24], [30, 0, 40, 200], [72, 0, 27, 24], [2, 0, 97, 200]],
+    'sideways-lr' => [[1, 176, 27, 24], [30, 0, 40, 200], [71, 176, 27, 24], [1, 0, 97, 200]]
+  }.each do |mode, rects|
+    it "has the run of blocks across its block in #{mode}" do
+      session = visit(<<~HTML)
+        <div style="font: 20px/30px monospace; writing-mode: #{mode}; width: 300px; height: 200px"><span id="s">aa<p style="margin: 0; width: 40px; height: 50px">bb</p>cc</span></div>
+      HTML
+      got = session.evaluate_script('[...s.getClientRects(), s.getBoundingClientRect()].map((r) => [r.x, r.y, r.width, r.height].map(Math.round))')
+      expect(got).to eq(rects)
+    end
+  end
 end

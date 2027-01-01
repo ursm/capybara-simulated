@@ -564,6 +564,7 @@ fn change(
         && old.as_deref() != value
         && n.is_html_named("input")
         && value_mode(n.input_type()) == ValueMode::Value;
+    let style_blocked = n.element_flags & crate::element_flags::STYLE_ATTRIBUTE_BLOCKED != 0;
     let steps = steps_of(arena, id, tag.to_owned().as_str(), &ns, &local, key, old.as_deref(), value);
     let before = if sanitizes { sanitized_value(scope, cid, id, None, None) } else { None };
     crate::dom::store_attribute(scope, cid, id, key, value, if old.is_none() { record.as_ref().map(|(u, l)| (&u[..], &l[..])) } else { None });
@@ -606,8 +607,8 @@ fn change(
             arena.dialog_cleanup_steps(id);
         }
     }
-    // (…a `style` attribute its document's CSP list has a say in)
-    if plain && local == "style" && value.is_some() && crate::dom::dom(scope).csp_seen {
+    // (…a `style` attribute its document's CSP list has a say in — none in one it let be, given the text it has: Chrome and Firefox)
+    if plain && local == "style" && value.is_some() && (style_blocked || old.as_deref() != value) && crate::dom::dom(scope).csp_seen {
         crate::dom::realm(scope, cid).csp_style_attribute_set(id);
         crate::csp::flush_of(scope, id);
     }

@@ -34,7 +34,7 @@ pub(crate) type ReferenceBox = ([f64; 4], [[f64; 2]; 4]);
 // Whether a point of the viewport is clipped away from a box, each box's answer kept for as long as the question is of
 // the one point.
 pub(crate) struct ClippedOff {
-    at: [f64; 2],
+    pub(crate) at: [f64; 2],
     boxes: FxHashMap<NodeId, bool>,
 }
 impl ClippedOff {

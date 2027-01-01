@@ -9,7 +9,7 @@ require_relative 'support/every_host_local'
 # ("clear cache entries");
 # and a response's Access-Control-Expose-Headers that names a non-token exposes none of its names.
 RSpec.describe 'the CORS-preflight cache', :app_answers_every_host do
-  def cors_session(options)
+  def cors_session(options, max_age: '600')
     app = lambda {|env|
       origin = env['HTTP_ORIGIN'].to_s
       grant  = {
@@ -25,7 +25,7 @@ RSpec.describe 'the CORS-preflight cache', :app_answers_every_host do
         allowed = {
           'access-control-allow-methods' => env['HTTP_ACCESS_CONTROL_REQUEST_METHOD'],
           'access-control-allow-headers' => 'x-fail',
-          'access-control-max-age'       => '600'
+          'access-control-max-age'       => max_age
         }
         [200, grant.merge(allowed), ['']]
       in ['PATCH', '/data'] if env['HTTP_X_FAIL']
@@ -60,6 +60,15 @@ RSpec.describe 'the CORS-preflight cache', :app_answers_every_host do
     expect(s.evaluate_script(send_js('PATCH', false))).to eq('200 null')
     expect(s.evaluate_script(send_js('PATCH', true))).to eq('200 null')
     expect(options).to eq(%w[PUT PATCH PATCH])
+  end
+
+  # (Chrome, Firefox)
+  it "asks again once the grant's max-age has gone by on the page's clock" do
+    options = []
+    s       = cors_session(options, max_age: '2')
+    later   = ->(ms) { s.evaluate_async_script("setTimeout(() => arguments[0](#{send_js('PUT', false).strip}), #{ms})") }
+    expect([later.call(0), later.call(1000), options.size]).to eq(['200 null', '200 null', 1])
+    expect([later.call(3000), options.size]).to eq(['200 null', 2])
   end
 
   it "lets a URL's entries go when a preflight to it fails" do

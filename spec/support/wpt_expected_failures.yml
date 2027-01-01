@@ -3189,11 +3189,6 @@ css/css-view-transitions/navigation/mismatched-snapshot-containing-block-size-sk
 - "[harness] TIMEOUT"
 css/css-view-transitions/navigation/old_vt_promises_bfcache.html:
 - VT object created on the old Document is skipped before persisting in BFCache
-css/css-view-transitions/navigation/outbound-transition-ready-after-pagehide.html:
-- The outbound ready promise is not rejected while waiting to commit
-css/css-view-transitions/navigation/pageswap-after-media-change.html:
-- pageswap includes a view transition after initial media matching
-- pageswap includes a view transition after resize media matching
 css/css-view-transitions/navigation/prerender-coop.https.html:
 - "[harness] ERROR"
 - "[harness] no subtests"
@@ -10785,9 +10780,6 @@ html/browsers/origin/cross-origin-objects/cross-origin-objects.html:
 - A and B jointly observe the same identity for cross-origin Window and Location (cross-site)
 - A and B jointly observe the same identity for cross-origin Window and Location (same-origin
   + document.domain)
-html/browsers/sandboxing/sandbox-disallow-forms.html:
-- A form adopted during formdata into a live sandboxed document without allow-forms
-  cannot submit
 html/browsers/sandboxing/sandbox-inherited-from-required-csp.html:
 - about:blank
 - blob URL
@@ -10872,28 +10864,18 @@ html/canvas/element/canvas-context/getContext-options-reentrancy.window.js:
 - getContext("2d") whose options getter calls getContext("webgl2")
 - getContext("bitmaprenderer") whose options getter calls getContext("webgl")
 - getContext("bitmaprenderer") whose options getter calls getContext("webgl2")
-- getContext("webgl") converts options before checking placeholder context mode
 - getContext("webgl") forwards converted options once when getter leaves context mode
   as none
 - getContext("webgl") returns null after getContext("webgl2") and an earlier throwing
   getContext("webgl") call
-- getContext("webgl") whose options getter calls getContext("2d")
-- getContext("webgl") whose options getter calls getContext("bitmaprenderer")
 - getContext("webgl") whose options getter calls getContext("webgl")
 - getContext("webgl") whose options getter calls getContext("webgl2")
-- getContext("webgl") whose options getter calls transferControlToOffscreen()
-- getContext("webgl") whose options getter throws leaves the context mode as none
-- getContext("webgl2") converts options before checking placeholder context mode
 - getContext("webgl2") forwards converted options once when getter leaves context
   mode as none
 - getContext("webgl2") returns null after getContext("webgl") and an earlier throwing
   getContext("webgl2") call
-- getContext("webgl2") whose options getter calls getContext("2d")
-- getContext("webgl2") whose options getter calls getContext("bitmaprenderer")
 - getContext("webgl2") whose options getter calls getContext("webgl")
 - getContext("webgl2") whose options getter calls getContext("webgl2")
-- getContext("webgl2") whose options getter calls transferControlToOffscreen()
-- getContext("webgl2") whose options getter throws leaves the context mode as none
 - getContext() converts options even when context mode is already webgl
 - getContext() converts options even when context mode is already webgl2
 html/canvas/element/color-type/2d.color.type.float16.clearRect.html:
@@ -11108,16 +11090,6 @@ html/canvas/element/manual/filters/svg-specular-filter-visited-color-taints.html
 html/canvas/element/manual/imagebitmap/canvas-createImageBitmap-resize.html:
 - createImageBitmap from a HTMLImageElement of svg with no specified size with resize
   option.
-html/canvas/element/manual/imagebitmap/createImageBitmap-origin.sub.html:
-- 'cross-origin HTMLVideoElement: origin unclear 2dContext.drawImage'
-- 'cross-origin HTMLVideoElement: origin unclear bitmaprenderer.transferFromImageBitmap'
-- 'cross-origin HTMLVideoElement: origin unclear getImageData'
-- 'redirected to cross-origin HTMLVideoElement: origin unclear 2dContext.drawImage'
-- 'redirected to cross-origin HTMLVideoElement: origin unclear bitmaprenderer.transferFromImageBitmap'
-- 'redirected to cross-origin HTMLVideoElement: origin unclear getImageData'
-- 'redirected to same-origin HTMLVideoElement: origin unclear 2dContext.drawImage'
-- 'redirected to same-origin HTMLVideoElement: origin unclear bitmaprenderer.transferFromImageBitmap'
-- 'redirected to same-origin HTMLVideoElement: origin unclear getImageData'
 html/canvas/element/manual/text/canvas.2d.direction.inherit.disconnected.canvas.html:
 - "== html/canvas/element/manual/text/canvas.2d.direction-ref.html"
 html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-drawImage-ImageBitmap-Blob.html:
@@ -11208,12 +11180,6 @@ html/canvas/element/manual/wide-gamut-canvas/encode-hdr.html:
 - toDataURL createImageBitmap image/webp toneMapping=standard
 html/canvas/element/path-objects/2d.path.arc.angle.8.html:
 - arc() draws a full circle when anticlockwise and start - end is very large
-html/canvas/element/path-objects/2d.path.arc.selfintersect.1.html:
-- arc() with lineWidth > 2*radius is drawn sensibly
-html/canvas/element/path-objects/2d.path.arc.shape.3.html:
-- arc() from 0 to -pi/2 does not draw anything in the wrong quadrant
-html/canvas/element/path-objects/2d.path.isPointInPath.basic.html:
-- Verify the winding rule in isPointInPath works for for rect path.
 html/canvas/element/pixel-manipulation/2d.imageData.createImageBitmap.p3.rgba.unorm8.html:
 - Verify round-trip of 8-bit P3 data ImageData through ImageBitmap
 html/canvas/element/pixel-manipulation/2d.imageData.createImageBitmap.srgb.rgba.float16.html:
@@ -11273,9 +11239,6 @@ html/cross-origin-opener-policy/coep-blob-popup.https.html:
 - 'COOP+COEP blob URL popup: <a rel=noopener>'
 - 'COOP+COEP blob URL popup: <a>'
 - 'COOP+COEP blob URL popup: window.open()'
-html/dom/elements/global-attributes/the-lang-attribute-011.html:
-- If there are multiple Content-Language HTTP headers, the UA will recognize the language
-  declared in the first header.
 html/dom/elements/the-innertext-and-outertext-properties/getter.html:
 - <object> contents ignored ("<div><object>abc")
 html/dom/idlharness.any.js:
@@ -11928,8 +11891,6 @@ html/rendering/non-replaced-elements/form-controls/input-line-height-computed.ht
   no smaller than 'normal' (but should not literally be 'normal')
 html/rendering/non-replaced-elements/form-controls/resets.html:
 - "<textarea> - overflow"
-html/rendering/non-replaced-elements/phrasing-content-0/link-active-color.html:
-- Pressed links use the ActiveText system color
 html/rendering/non-replaced-elements/tables/hidden-attr.html:
 - Computed display and visibility of col
 - Computed display and visibility of colgroup
@@ -11979,7 +11940,6 @@ html/rendering/non-replaced-elements/the-page/body-link-attributes-system-colors
 - Dynamic changes to the link attribute on body are reflected in the system color
 - Dynamic changes to the vlink attribute on body are reflected in the system color
 - alink attribute on body sets the value of the system color on non-link elements
-- link attribute on body affects the color of links via the UA style sheet
 - link attribute on body sets the value of the system color on non-link elements
 - vlink attribute on body sets the value of the system color on non-link elements
 html/rendering/replaced-elements/embedded-content-rendering-rules/audio-controls-001.html:
@@ -12027,19 +11987,6 @@ html/rendering/widgets/the-select-element/select-label-appearance.html:
 - "== html/rendering/widgets/the-select-element/select-label-appearance-ref.html"
 html/semantics/embedded-content/media-elements/track/track-element/track-blob-url-revoked.window.js:
 - 'track loads from a blob: URL revoked after src is set'
-html/semantics/embedded-content/the-iframe-element/cross-site/iframe-loading-lazy-cross-site.sub.html:
-- Below-viewport iframes load lazily
-- "[harness] TIMEOUT"
-? html/semantics/embedded-content/the-iframe-element/cross-site/iframe-loading-lazy-multiple-queued-navigations-cross-site.sub.html
-: - A below-viewport lazy cross-site iframe navigates only to the latest src mutation
-  - "[harness] TIMEOUT"
-html/semantics/embedded-content/the-iframe-element/cross-site/iframe-loading-lazy-nested-cross-site.sub.html:
-- Below-viewport iframe nested in a cross-site frame loads lazily
-- "[harness] TIMEOUT"
-html/semantics/embedded-content/the-iframe-element/cross-site/iframe-loading-lazy-siblings-cross-site.sub.html:
-- Below-viewport left iframe loads lazily
-- Below-viewport right iframe loads lazily
-- "[harness] TIMEOUT"
 html/semantics/embedded-content/the-object-element/object-image-only-for-print.html:
 - "== html/semantics/embedded-content/the-object-element/object-image-only-for-print-ref.html"
 html/semantics/embedded-content/the-object-element/object-image-style-recalc-fallback.html:
@@ -12146,9 +12093,6 @@ html/semantics/forms/the-select-element/customizable-select/select-click-drag-op
 html/semantics/forms/the-select-element/customizable-select/select-dialog-mode-focus.optional.html:
 - In dialog mode tab should not close the picker.
 - In dialog mode the first focusable element should get focus.
-html/semantics/forms/the-select-element/customizable-select/select-events-2.optional.html:
-- Button controller code should not run if the mousedown event is preventDefaulted.
-- Listbox controller code should not run if the mousedown event is preventDefaulted.
 html/semantics/forms/the-select-element/customizable-select/select-mouse-behavior.html:
 - 'custombutton: Touch input should work the same as mouse input.'
 - 'fallbackbutton: Touch input should work the same as mouse input.'
@@ -12265,11 +12209,6 @@ html/semantics/popovers/popover-self-invoke.html:
 html/semantics/popovers/popover-toggle-source.html:
 - ToggleEvent.source stays retargeted to host when closed-shadow invoker is detached
   before queued toggle
-html/semantics/scripting-1/the-script-element/import-attributes/invalid-import-errors-order.html:
-- Test that the errors order for invalid import declarations is specifier, then attribute
-  key, and then type attribute value.
-html/semantics/scripting-1/the-script-element/import-attributes/unsupported-attribute.html:
-- Test that invalid module attribute leads to SyntaxError on window.
 html/semantics/scripting-1/the-script-element/module/dynamic-import/concurrent-failed-imports.any.js:
 - "[dedicatedworker] A joined import is notified with its own fetch result even if
   a sibling's rejection handler re-imports the same specifier"
@@ -12282,10 +12221,6 @@ html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compi
 - Evaled the script via eval, successful import
 html/semantics/scripting-1/the-script-element/module/error-type-1.html:
 - network error has higher priority than parse error
-html/semantics/scripting-1/the-script-element/module/evaluation-error-5.html:
-- 'Test for the inline module script error that reports wrong line
-
-  '
 html/semantics/scripting-1/the-script-element/module/type.html:
 - type=" module "
 - type=" module"
@@ -13131,11 +13066,6 @@ html/webappapis/dynamic-markup-insertion/opening-the-input-stream/ignore-opens-d
   during beforeunload event (open(parent) while unloading parent and child)
 html/webappapis/dynamic-markup-insertion/the-innerhtml-property/annotation-xml-fragment-parsing.html:
 - HTML parsing does apply in <annotation-xml encoding="application/xhtml+xml">
-html/webappapis/scripting/events/event-handler-idl-attribute-realm.window.js:
-- Event handler IDL attribute compilation errors must be fired on the element's document's
-  global
-- Event handler IDL attributes must return a function from the element's document's
-  realm
 import-maps/type-whitespace.html:
 - type=" importmap "
 - type=" importmap"
@@ -13188,50 +13118,8 @@ intersection-observer/scroll-margin-propagation.html:
 # 2026-12-22). Re-check when the test or the text changes.
 intersection-observer/target-in-detached-document.html:
 - First rAF.
-intersection-observer/transformed-iframe-001-cross-origin.html:
-- Scroll such that target is just out of view, target is not visible
 intersection-observer/transformed-iframe-001-same-origin.html:
 - Scroll such that target is just out of view, target is not visible
-# IN SCOPE, against the test: it turns the frame perpendicular to the viewport and asserts that the target in it does
-# not intersect ("Target is not visible as it's rotated perpendicularly to viewport",
-# `assert_false(isIntersecting)`). Current Intersection Observer §3.2.8 has "Let isIntersecting be true if targetRect
-# and rootBounds intersect or are edge-adjacent, even if the intersection has zero area (because rootBounds or
-# targetRect have zero area)", and the frame is drawn as a line in the viewport. Chrome 159, Firefox 162 and the
-# driver report it intersecting, its ratio 0 (measured 2026-12-22: under `rotateY(-45deg) rotateX(90deg)
-# rotateZ(20deg)` a rectangle 199.34 by 0, under `rotateX(90deg)` one 150 by 0). The text is not withdrawn. Re-check
-# when the test or the text changes.
-intersection-observer/transformed-iframe-003-cross-origin.html:
-- Target is not visible as it's rotated perpendicularly to viewport
-# IN SCOPE, against the test: it turns the frame perpendicular to the viewport and asserts that the target in it does
-# not intersect ("Target is not visible as it's rotated perpendicularly to viewport",
-# `assert_false(isIntersecting)`). Current Intersection Observer §3.2.8 has "Let isIntersecting be true if targetRect
-# and rootBounds intersect or are edge-adjacent, even if the intersection has zero area (because rootBounds or
-# targetRect have zero area)", and the frame is drawn as a line in the viewport. Chrome 159, Firefox 162 and the
-# driver report it intersecting, its ratio 0 (measured 2026-12-22: under `rotateY(-45deg) rotateX(90deg)
-# rotateZ(20deg)` a rectangle 199.34 by 0, under `rotateX(90deg)` one 150 by 0). The text is not withdrawn. Re-check
-# when the test or the text changes.
-intersection-observer/transformed-iframe-003-same-origin.html:
-- Target is not visible as it's rotated perpendicularly to viewport
-# IN SCOPE, against the test: it turns the frame perpendicular to the viewport and asserts that the target in it does
-# not intersect ("Target is not visible as it's rotated perpendicularly to viewport",
-# `assert_false(isIntersecting)`). Current Intersection Observer §3.2.8 has "Let isIntersecting be true if targetRect
-# and rootBounds intersect or are edge-adjacent, even if the intersection has zero area (because rootBounds or
-# targetRect have zero area)", and the frame is drawn as a line in the viewport. Chrome 159, Firefox 162 and the
-# driver report it intersecting, its ratio 0 (measured 2026-12-22: under `rotateY(-45deg) rotateX(90deg)
-# rotateZ(20deg)` a rectangle 199.34 by 0, under `rotateX(90deg)` one 150 by 0). The text is not withdrawn. Re-check
-# when the test or the text changes.
-intersection-observer/transformed-iframe-004-cross-origin.html:
-- Target is not visible as it's rotated perpendicularly to viewport
-# IN SCOPE, against the test: it turns the frame perpendicular to the viewport and asserts that the target in it does
-# not intersect ("Target is not visible as it's rotated perpendicularly to viewport",
-# `assert_false(isIntersecting)`). Current Intersection Observer §3.2.8 has "Let isIntersecting be true if targetRect
-# and rootBounds intersect or are edge-adjacent, even if the intersection has zero area (because rootBounds or
-# targetRect have zero area)", and the frame is drawn as a line in the viewport. Chrome 159, Firefox 162 and the
-# driver report it intersecting, its ratio 0 (measured 2026-12-22: under `rotateY(-45deg) rotateX(90deg)
-# rotateZ(20deg)` a rectangle 199.34 by 0, under `rotateX(90deg)` one 150 by 0). The text is not withdrawn. Re-check
-# when the test or the text changes.
-intersection-observer/transformed-iframe-004-same-origin.html:
-- Target is not visible as it's rotated perpendicularly to viewport
 navigation-api/navigate-event/intercept-cross-origin-focus-without-user-activation.html:
 - Navigation API intercept() focus reset should work if navigation was user-initiated
 navigation-api/navigate-event/intercept-stops-ongoing-cross-document-navigation.html:
@@ -15209,15 +15097,6 @@ service-workers/service-worker/windowclient-navigate.https.html:
 service-workers/service-worker/xsl-base-url.https.html:
 - base URL when service worker does respondWith(fetch(responseUrl))
 shadow-dom/DocumentOrShadowRoot-prototype-elementFromPoint.html:
-- 'document.elementFromPoint must return the shadow host and shadowRoot.elementFromPoint
-  must return the slot parent of the fallback text when the hit-tested text node is
-  a fallback content and the host has display: block'
-- 'document.elementFromPoint must return the shadow host and shadowRoot.elementFromPoint
-  must return the slot parent of the fallback text when the hit-tested text node is
-  a fallback content and the host has display: inline'
-- 'document.elementFromPoint must return the shadow host and shadowRoot.elementFromPoint
-  must return the slot parent of the fallback text when the hit-tested text node is
-  a fallback content and the host has display: inline-block'
 - 'document.elementsFromPoint must return the shadow host and its ancestors and shadowRoot.elementsFromPoint
   must return the slot parent of the fallback text and its non-shadow ancestors when
   the hit-tested text node is a fallback content and the host has display: block'
@@ -15821,9 +15700,6 @@ webvtt/api/cue-pseudo-parsing.html:
 - '"::cue(.loud)" should be a valid selector'
 - '"::cue(v)" should be a valid selector'
 - '"video::cue" should be a valid selector'
-xhr/access-control-basic-allow-preflight-cache-timeout.any.js:
-- Preflight cache should be invalidated on timeout
-- "[dedicatedworker] Preflight cache should be invalidated on timeout"
 xhr/cors-upload-listener-preflight.any.js:
 - Asynchronous GET with an ignored body and upload listeners does not force a CORS-preflight
   request
@@ -15858,7 +15734,5 @@ xhr/overridemimetype-blob.html:
 - '53) MIME types need to be parsed and serialized: text/html;test=ÿ;charset=gbk'
 xhr/progress-events-response-data-gzip.htm:
 - 'XMLHttpRequest: progress events and GZIP encoding'
-xhr/responsexml-document-properties.htm:
-- lastModified set to related HTTP header if provided
 xhr/send-authentication-cors-setrequestheader-no-cred.htm:
 - CORS request with setRequestHeader auth to URL NOT accepting Authorization header

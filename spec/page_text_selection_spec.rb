@@ -53,6 +53,15 @@ RSpec.describe 'selecting the text of a page', :engine_global do
       expect(value('S.toString()')).to eq('alpha bold')
     end
 
+    it 'selects no further once a script has focused a field' do
+      js <<~JS
+        const point = (el) => { const r = el.getBoundingClientRect(); return [r.left + 1, r.top + 5]; };
+        const act = (phase, [x, y]) => RustyRacer.steps.pointerAction(phase, RustyRacer.steps.pointerTargetAt(null, x, y), x, y, 0, {});
+        act(1, point(one)); act(2, point(one)); area.focus(); act(1, point(two)); act(4, point(two));
+      JS
+      expect(value('[S.toString(), document.activeElement.id]')).to eq(['', 'area'])
+    end
+
     it 'selects the word a double click is on' do
       session.find('b').double_click
       expect(value('S.toString()')).to eq('bold')

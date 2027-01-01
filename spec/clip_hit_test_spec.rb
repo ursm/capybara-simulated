@@ -239,9 +239,9 @@ RSpec.describe 'clip and clip-path in hit-testing' do
     expect(svg.('<clipPath id="a"><rect width="50" height="60" clip-path="url(#a)" /></clipPath><rect id="m" width="100" height="60" clip-path="url(#a)" />')).to eq(left)
   end
 
-  # (…Chrome's and Firefox's within a pixel of the curve)
+  # (…Chrome's and Firefox's within a pixel of the curve; the text hit where it is drawn, past it too)
   it 'rounds the corners a border-radius does (CSS Backgrounds 3 §4.3)' do
-    expect(map_of(%(<div id="m" style="#{at}#{box}border-radius:50%">x</div>))).to eq('.....#..... ..#######.. .#########. ##########. .#########. ..#######.. ...........')
+    expect(map_of(%(<div id="m" style="#{at}#{box}border-radius:50%">x</div>))).to eq('.....#..... .########.. .#########. ##########. .#########. ..#######.. ...........')
     expect(map_of(%(<div id="m" style="#{at}#{box}border-radius:0 30px 0 0 / 0 60px 0 0">x</div>))).to eq(map_of(%(<div id="m" style="#{at}#{box}clip-path:inset(0 round 0 30px 0 0 / 0 60px 0 0)">x</div>)))
   end
 

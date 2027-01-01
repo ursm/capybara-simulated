@@ -572,6 +572,22 @@ RSpec.describe 'View transitions' do
       expect(log { session.execute_script "location.replace('/two')" }).to eq(left + revealed)
     end
 
+    # (Chrome, Firefox: a frame's `src` is no user's navigation, whoever's its first one was)
+    it 'runs in a frame its container takes on' do
+      session.visit '/'
+      transition = session.evaluate_async_script(<<~JS)
+        const frame = document.body.appendChild(document.createElement('iframe')), done = arguments[0];
+        frame.onload = () => {
+          frame.onload = null;
+          const left = frame.contentWindow;
+          left.onpageswap = (e) => done(String(e.viewTransition));
+          left.requestAnimationFrame(() => left.requestAnimationFrame(() => { frame.src = '/two' }));
+        };
+        frame.src = '/one';
+      JS
+      expect(transition).to eq('[object ViewTransition]')
+    end
+
     it 'runs as the history is traversed' do
       steps = log {
         session.click_link 'two'

@@ -404,6 +404,10 @@ pub(crate) fn begin_script(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: crate
         }
         (None, Some(source)) => {
             let base = arena.document_base_url(doc);
+            // (…compiled as far down its document as its text begins, where the parser made it, so that its errors name the
+            // lines they are on)
+            let above = arena.text_lines.remove(&el).unwrap_or(0).saturating_sub(1) as usize;
+            let source = format!("{}{source}", "\n".repeat(above));
             begin_inline(scope, cid, source, base, options, began)?
         }
         (None, None) => None,
@@ -707,7 +711,7 @@ fn script_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, answer: Option<v8::Glob
     }
     let requests = match answer.get_index(scope, 1).and_then(|r| v8::Local::<v8::Array>::try_from(r).ok()) {
         // (…each its type as "module type allowed" allows it: a CSS module's where the realm has CSSStyleSheet, a window's,
-        // no worker's — V8 refused any attribute but `type` as it compiled the module, HTML HostGetSupportedImportAttributes)
+        // no worker's — the host refused any attribute but `type`, HTML HostGetSupportedImportAttributes: runtime_shared.rb `requests_of`)
         Some(pairs) if ty == ModuleType::JavaScript => {
             let css = realm(scope, cid).realm_document(cid).is_some();
             let mut requests = Vec::with_capacity(pairs.length() as usize / 2);

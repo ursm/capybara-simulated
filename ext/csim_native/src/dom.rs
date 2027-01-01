@@ -5341,10 +5341,11 @@ fn set_data(
 // Anything else restyles nothing — a text edit under a page with a `:has()` rule anywhere restyled the whole document.
 fn text_changed(arena: &mut RealmArena, engine: Option<&mut crate::style::StyleEngine>, id: NodeId, had_text: bool) {
     let has_text = arena.get(id).is_some_and(|n| !n.data.is_empty());
+    let (Some(engine), Some(p)) = (engine, arena.parent_of(id)) else { return };
     if has_text == had_text {
-        return;
-    }
-    if let (Some(engine), Some(p)) = (engine, arena.parent_of(id)) {
+        // (…but a quirks-mode margin, by whether it is white space alone)
+        engine.text_changed(arena, p, id);
+    } else {
         engine.children_changed(arena, p, arena.child_index(id));
     }
 }

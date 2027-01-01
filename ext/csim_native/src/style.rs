@@ -197,6 +197,8 @@ pub(crate) struct StyleSlot {
     // …and whether it was a FILTERED option then (`hints::filtered_option_hints`): a state stylo's `ElementState` does
     // not hold, so no state snapshot sees it move.
     styled_filtered: Cell<bool>,
+    // …and the margins quirks mode took from it (`hints::quirky_margins`), which a child list changed beside it or in it moves.
+    styled_margins: Cell<[bool; 2]>,
 }
 
 impl StyleSlot {
@@ -217,6 +219,7 @@ impl StyleSlot {
             styled_state: Cell::new(ElementState::empty()),
             styled_empty: Cell::new(None),
             styled_filtered: Cell::new(false),
+            styled_margins: Cell::new([false; 2]),
             has_snapshot: Cell::new(false),
         }
     }
@@ -1701,18 +1704,19 @@ impl StyleEngine {
         // incremental restyles keep of each element to compare with next time, its state and its emptiness, which a
         // full restyle rewrites everywhere and so would hide every change the next incremental one missed.)
         let tasks = std::mem::take(&mut *self.animation_tasks.borrow_mut());
-        let kept: Vec<(NodeId, ElementState, Option<bool>, bool)> = arena
+        let kept: Vec<(NodeId, ElementState, Option<bool>, bool, [bool; 2])> = arena
             .element_ids()
             .filter_map(|id| {
-                arena.existing_style_slot(id).map(|s| (id, s.styled_state.get(), s.styled_empty.get(), s.styled_filtered.get()))
+                arena.existing_style_slot(id).map(|s| (id, s.styled_state.get(), s.styled_empty.get(), s.styled_filtered.get(), s.styled_margins.get()))
             })
             .collect();
         self.traverse(arena, doc, true, TraversalFlags::empty());
-        for (id, state, empty, filtered) in kept {
+        for (id, state, empty, filtered, margins) in kept {
             if let Some(slot) = arena.existing_style_slot(id) {
                 slot.styled_state.set(state);
                 slot.styled_empty.set(empty);
                 slot.styled_filtered.set(filtered);
+                slot.styled_margins.set(margins);
             }
         }
         *self.animation_tasks.borrow_mut() = tasks;
@@ -1907,6 +1911,8 @@ impl StyleEngine {
         let styled = arena.existing_style_slot(id).is_some_and(|slot| unsafe { &*slot.data.get() }.is_some());
         self.restyle_all |= self.relative_reads_attributes_unseen(arena, id, names);
         let Some(node) = arena.get(id) else { return };
+        // (…a body's colours of the links: `link_hints`)
+        self.restyle_all |= styled && node.is_html_named("body") && names.iter().any(|n| matches!(*n, "link" | "alink"));
         if node.is_html_named("source") {
             if let Some(picture) = arena.parent_of(id) {
                 self.restyle_picture_images(arena, picture);
@@ -1968,6 +1974,43 @@ impl StyleEngine {
                 }
             }
         });
+    }
+
+    // …and what quirks mode takes the margins of among `parent`'s children, and `parent` itself, where a change of that child list at
+    // the index `from`, or of a text in it, moved them (`hints::quirky_margins`): of the children styled already, those
+    // next to the change, and a cell's last.
+    fn restyle_quirky_margins(&self, arena: &RealmArena, parent: NodeId, from: usize) {
+        let Some(p) = arena.get(parent).filter(|p| self.quirky() && p.kind == NodeKind::Element) else { return };
+        in_arena(arena, self, || {
+            let styled = |id: NodeId| arena.existing_style_slot(id).filter(|s| unsafe { &*s.data.get() }.is_some());
+            if styled(parent).is_none() {
+                return;
+            }
+            let is_styled = |c: &&NodeId| styled(**c).is_some();
+            let cell = matches!(&*p.local_name, "td" | "th");
+            let (before, after) = p.children.split_at(from.min(p.children.len()));
+            let after = if cell || &*p.local_name == "body" { after } else { &[] };
+            let [before, all] = if cell { [before, &p.children[..]] } else { [&[][..]; 2] };
+            let next = after.iter().filter(is_styled).take(2);
+            let prior = before.iter().rev().filter(is_styled).take(2);
+            let last = all.iter().rfind(is_styled);
+            for &c in next.chain(prior).chain(last).chain([&parent]) {
+                if styled(c).is_some_and(|s| s.styled_margins.get() != crate::hints::quirky_margins(arena, c)) {
+                    let el = StyleNode::new(arena, c);
+                    mark_ancestors_dirty(el);
+                    hint_element(el, RestyleHint::RESTYLE_SELF);
+                }
+            }
+        });
+    }
+    // The data of `text`, a child of `parent`, changed, from some to some.
+    pub(crate) fn text_changed(&mut self, arena: &RealmArena, parent: NodeId, text: NodeId) {
+        if self.quirky() {
+            self.guarded(|engine| engine.restyle_quirky_margins(arena, parent, arena.child_index(text)));
+        }
+    }
+    fn quirky(&self) -> bool {
+        self.stylist.quirks_mode() == QuirksMode::Quirks
     }
 
     // Whether an attribute write in `names` to `id` can move a `:has()`'s match where the relative selector invalidation
@@ -2217,6 +2260,7 @@ impl StyleEngine {
     fn children_changed_unguarded(&mut self, arena: &RealmArena, parent: NodeId, from: usize) {
         let Some(p) = arena.get(parent) else { return };
         self.restyle_picture_images(arena, parent);
+        self.restyle_quirky_margins(arena, parent, from);
         if p.kind == NodeKind::Document {
             self.restyle_all |= self.doc == Some(parent);
             return;
@@ -5705,6 +5749,9 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                 let slot = el.slot();
                 slot.styled_state.set(el.state());
                 slot.styled_filtered.set(el.arena().is_filtered(el.id));
+                if el.engine().quirky() {
+                    slot.styled_margins.set(crate::hints::quirky_margins(el.arena(), el.id));
+                }
                 if slot.selector_flags.get().contains(ElementSelectorFlags::HAS_EMPTY_SELECTOR) {
                     slot.styled_empty.set(Some(el.arena().is_empty(el.id)));
                 }
@@ -6284,7 +6331,10 @@ impl<'a> TElement for StyleNode<'a> {
             let written = node.written_style.as_ref().and_then(|w| w.declared_by(css, &engine.url, engine.quirks == QuirksMode::Quirks));
             let block = match written {
                 Some(block) => block.clone(),
-                None => parse_style_attribute(css, &engine.url, None, engine.quirks, CssRuleType::Style),
+                None => {
+                    let moved = engine.doc.and_then(|doc| self.arena().style_base(doc, css)).map(crate::cssom_decl::url_data);
+                    parse_style_attribute(css, moved.as_ref().unwrap_or(&engine.url), None, engine.quirks, CssRuleType::Style)
+                }
             };
             Some(Arc::new(engine.lock.wrap(block)))
         });
@@ -6532,8 +6582,12 @@ impl<'a> TElement for StyleNode<'a> {
         }
         let mut list = Vec::new();
         crate::hints::cell_hints(self.arena(), self.id, &mut list);
+        crate::hints::link_hints(self.arena(), self.id, &mut list);
         crate::hints::picture_hints(self.arena(), self.id, &|media| engine.media_matches(media), &mut list);
         crate::hints::filtered_option_hints(self.arena(), self.id, &mut list);
+        if engine.quirky() {
+            crate::hints::quirky_margin_hints(self.arena(), self.id, &mut list);
+        }
         if let Some(block) = engine.hint_block(&list, false) {
             push(block);
         }

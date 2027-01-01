@@ -11,8 +11,8 @@ require_relative 'support/session_teardown'
 # rasterizer gave when it was ported to Rust, which matched the JS one it replaced to the byte — but the shadow, since
 # blurred by the σ the spec gives (half the blur, as Chrome's: each alpha within 6 of its) over a plane that does not
 # clamp at the canvas's edge, drawImage's nearest, since a pixel its rectangle's edge partly covers takes the image's
-# edge, its centre past it or not, `hue`, since blended (Chrome's within 1), and the clip, since anti-aliased (Chrome's
-# within 2).
+# edge, its centre past it or not, `hue`, since blended (Chrome's within 1), the clip, since anti-aliased (Chrome's
+# within 2), and a pixel of the dashed ellipse, since each side of a curve is joined on its own (by 1).
 RSpec.describe 'canvas rasterizer' do
   let(:app) { ->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><body>x</body>']] } }
   let(:fixtures) { File.join(__dir__, 'fixtures/canvas_raster') }
@@ -245,5 +245,89 @@ RSpec.describe 'canvas rasterizer' do
       })
     JS
     expect(got).to eq([[255, 0, 255, 255], [255, 0, 0, 255]])
+  end
+
+  # (…alpha at points of a 100x50 canvas: Chrome and Firefox)
+  it 'strokes a curve with a line wider than it is round on both its sides' do
+    s = simulated_session(app)
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      [[200, 100, 50, 25, true], [200, 0, 0, 25, true], [100, 0, 50, 50, false]].map(([width, x, y, r, back]) => {
+        const g = Object.assign(document.createElement('canvas'), {width: 100, height: 50}).getContext('2d');
+        g.lineWidth = width;
+        g.arc(x, y, r, 0, -Math.PI / 2, back);
+        g.stroke();
+        return [[1, 1], [50, 25], [98, 1], [1, 48], [98, 48]].map(([x, y]) => g.getImageData(x, y, 1, 1).data[3]);
+      })
+    JS
+    expect(got[0].first(2) + got[1].first(2)).to eq([0] * 4)
+    expect(got[2]).to eq([0] * 5)
+  end
+
+  # (…where Chrome and Firefox have 0, 140, 210, 255, 0)
+  it 'strokes straight lines as such, however short they are and little they turn' do
+    s = simulated_session(app)
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const g = Object.assign(document.createElement('canvas'), {width: 100, height: 100}).getContext('2d');
+        g.lineWidth = 40;
+        for (let i = 0; i <= 12; i++) g.lineTo(50 + 4 * Math.cos(Math.PI * i / 12), 50 + 4 * Math.sin(Math.PI * i / 12));
+        g.stroke();
+        return [[50, 32], [38, 40], [62, 40], [50, 66], [50, 76]].map(([x, y]) => g.getImageData(x, y, 1, 1).data[3]);
+      })()
+    JS
+    expect(got).to match([0, a_value_within(20).of(140), a_value_within(20).of(210), 255, 0])
+  end
+
+  # (…as Chrome and Firefox)
+  it 'rounds a join on the outer side of its turn alone' do
+    s = simulated_session(app)
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const g = Object.assign(document.createElement('canvas'), {width: 100, height: 100}).getContext('2d');
+        g.lineWidth = 60;
+        g.lineJoin = 'round';
+        for (let i = 0; i <= 8; i++) g.lineTo(50 + 6 * Math.cos(Math.PI * i / 16), 50 + 6 * Math.sin(Math.PI * i / 16));
+        g.stroke();
+        const turned = [[35, 35], [50, 30], [30, 60], [66, 66], [72, 58]].map(([x, y]) => g.getImageData(x, y, 1, 1).data[3]);
+        g.clearRect(0, 0, 100, 100);
+        g.strokeRect(50, 50, 20, 0);
+        return [turned, [[30, 50], [90, 50]].map(([x, y]) => g.getImageData(x, y, 1, 1).data[3])];
+      })()
+    JS
+    expect(got).to eq([[0, 0, 0, 255, 255], [255, 255]])
+  end
+
+  it 'strokes nothing of a line scaled past any number' do
+    s = simulated_session(app)
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const g = Object.assign(document.createElement('canvas'), {width: 100, height: 100}).getContext('2d');
+        g.scale(1e300, 1);
+        g.lineWidth = 5;
+        g.moveTo(-1e100, 50);
+        g.lineTo(1e100, 50);
+        g.stroke();
+        return g.getImageData(50, 50, 1, 1).data[3];
+      })()
+    JS
+    expect(got).to eq(0)
+  end
+
+  it 'finds a point in a path scaled past any number, and none in one scaled to nothing' do
+    s = simulated_session(app)
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      [Number.MAX_VALUE, 1e-30, 0].map((scale) => {
+        const g = document.createElement('canvas').getContext('2d');
+        g.scale(scale, scale);
+        g.rect(-10, -10, 20, 20);
+        return [g.isPointInPath(0, 0), g.isPointInPath(0, 0, 'evenodd')];
+      })
+    JS
+    expect(got).to eq([[true, true], [true, true], [false, false]])
   end
 end

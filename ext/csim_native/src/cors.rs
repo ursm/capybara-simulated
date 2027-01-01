@@ -165,7 +165,7 @@ impl PreflightCache {
 }
 
 // …a session's cache: made, emptied (the session reset), asked whether it covers a request, given a preflight's grant —
-// `now` the host's monotonic seconds. Its grant (`preflight`) made and stored at once; whether one was.
+// `now` the window's own clock, in seconds. Its grant (`preflight`) made and stored at once; whether one was.
 pub(crate) fn cache_new_for_ruby() -> u64 {
     let mut c = caches();
     c.0 += 1;

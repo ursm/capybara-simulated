@@ -3242,6 +3242,11 @@ impl<'a> Walk<'a> {
             && b.float == style::values::computed::Float::None
             && !matches!(b.clone_position(), Position::Absolute | Position::Fixed)
     }
+    // Whether the lines of a block of style `style` have no strut (`Input::ignores_strut`): a list item's have one, whatever its
+    // marker (Chrome and Firefox).
+    fn ignores_strut(&self, style: &ComputedValues) -> bool {
+        self.quirky_lines && !style.get_box().clone_display().is_list_item()
+    }
     // What an automatic height of `id` is to the percentage heights in it in quirks mode (`Input::looked_past`): a block
     // container's is looked past — but a table cell's, a caption's, a multi-column container's and an out-of-flow box's
     // (Chrome and Firefox) — or a table's.
@@ -4066,13 +4071,14 @@ impl<'a> Walk<'a> {
             return Ok(());
         }
         let math = self.math(indent.prog.as_deref());
-        let parent = self.inputs[idx as usize];
+        let (parent, ignores_strut) = (self.inputs[idx as usize], self.ignores_strut(style));
         let r = &mut self.inputs[anon as usize];
         [r.width, r.height, r.min_w, r.max_w, r.min_h, r.max_h] = [f64::NAN; 6];
         r.height_adjoins = true;
         r.minh_adjoins = true;
         r.strut_lh = font.lh;
         r.strut_asc = font.asc;
+        r.ignores_strut = ignores_strut;
         r.ws_mode = ws_mode;
         r.lines_kept = lines_kept(style);
         r.indent_px = indent.px;
@@ -6273,6 +6279,7 @@ impl<'a> Walk<'a> {
         self.hoisted = g.hoisted.take().unwrap_or_default();
         // (…the indent and the alignment written before the gather: a block whose content makes no line keeps them
         // too.)
+        let ignores_strut = self.ignores_strut(style);
         let rec = &mut self.inputs[idx as usize];
         rec.indent_px = indent.px;
         rec.indent_frac = indent.frac;
@@ -6294,6 +6301,7 @@ impl<'a> Walk<'a> {
         rec.display = DISPLAY_TEXT_BLOCK;
         rec.strut_lh = font.lh;
         rec.strut_asc = font.asc;
+        rec.ignores_strut = ignores_strut;
         self.commit(idx, &font, g);
         Ok(())
     }
@@ -7425,6 +7433,7 @@ pub(crate) fn fresh_record() -> Input {
         run_count: 0,
         strut_lh: 0.0,
         strut_asc: 0.0,
+        ignores_strut: false,
         float_kind: 0,
         shape: 0,
         clear: 0,
