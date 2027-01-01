@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'zlib'
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
 require_relative 'support/poll_until'
@@ -170,6 +171,31 @@ RSpec.describe 'XMLHttpRequest bindings' do
     expect(got).to eq(
       '/same' => [5, true, '5, 5'], '/junk' => [0, false, '5x'], '/spaced' => [5, true, '5']
     )
+  end
+
+  # …none of a compressed body, whose Content-Length is not that of the bytes that are `loaded`: Chrome 159's. (Firefox 162
+  # has the compressed ones in both; XHR's text the two lengths side by side, 6000 of 50, which neither has)
+  it 'computes no total of a compressed response' do
+    text    = 'hello world ' * 500
+    gzipped = Zlib.gzip(text)
+    s       = simulated_session(lambda {|env|
+      headers = {'content-type' => 'text/plain'}
+      case env['PATH_INFO']
+      when '/gzip'     then [200, headers.merge('content-encoding' => 'gzip', 'content-length' => gzipped.bytesize.to_s), [gzipped]]
+      when '/identity' then [200, headers.merge('content-encoding' => 'identity', 'content-length' => '6000'), [text]]
+      else                  [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><body>']]
+      end
+    })
+    s.visit '/'
+    got = %w[/gzip /identity].map {|path|
+      s.evaluate_async_script(<<~JS, path)
+        const x = new XMLHttpRequest();
+        x.open('GET', arguments[0]);
+        x.onload = (e) => arguments[1]([e.loaded, e.total, e.lengthComputable]);
+        x.send();
+      JS
+    }
+    expect(got).to eq([[6000, 0, false], [6000, 6000, true]])
   end
 
   # The final MIME type is the one the Content-Type gives (Fetch's "extract a MIME type"), and an XML document is

@@ -535,6 +535,7 @@
 - `referrerPolicy` of an SVG `<image>` and `<script>`.
 - A request a service worker's router rules were asked about tells in its timing what they made of it: `workerMatchedSourceType`,
   `workerFinalSourceType`, `workerRouterEvaluationStart` and `workerCacheLookupStart`, and no `workerStart` where it ran no fetch event.
+- The progress events of an XMLHttpRequest compute no total of a compressed response, as in Chrome.
 
 ### Images
 
