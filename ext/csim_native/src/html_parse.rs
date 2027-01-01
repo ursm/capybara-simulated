@@ -1737,7 +1737,11 @@ impl<'s> Build<'s> {
     }
     pub(crate) fn set(&mut self, handle: i32, id: crate::dom::NodeId) {
         let at = handle as usize;
-        if self.nodes.len() <= at {
+        // (…the next one of them, as good as always)
+        if self.nodes.len() == at {
+            return self.nodes.push(Some(id));
+        }
+        if self.nodes.len() < at {
             self.nodes.resize(at + 1, None);
         }
         self.nodes[at] = Some(id);
@@ -1962,11 +1966,12 @@ impl<'s> Build<'s> {
     // or where the redirection map has it — none where the child that is to go before has left its parent since, and what
     // would go there is dropped, but for a `<template for>`'s, which goes on at that parent's end ("the appropriate place
     // for inserting a node"). (…none redirected, the overwhelming case, told inline)
-    #[inline]
+    #[inline(always)]
     fn location(&mut self, scope: &mut v8::PinScope<'s, '_>, parent: crate::dom::NodeId, before: Option<crate::dom::NodeId>) -> Option<Location> {
         let at = Location { parent, before };
         if self.redirections.is_empty() { Some(at) } else { self.redirected(scope, at) }
     }
+    #[cold]
     fn redirected(&mut self, scope: &mut v8::PinScope<'s, '_>, at: Location) -> Option<Location> {
         let Some(to) = self.redirections.of(at) else { return Some(at) };
         let arena = crate::dom::realm(scope, self.cid);
@@ -2091,6 +2096,10 @@ impl<'s> Build<'s> {
         arena.stale_cascade_of(id);
     }
     fn text_at(&mut self, scope: &mut v8::PinScope<'s, '_>, parent: crate::dom::NodeId, text: &str, before: Option<crate::dom::NodeId>) {
+        // (…what is put at the end of an element, and nowhere else)
+        if before.is_none() && self.redirections.is_empty() {
+            return self.text(scope, parent, text, None);
+        }
         // (…none in a document: HTML "insert a character")
         let document = |at: &Location, arena: &crate::dom::RealmArena| arena.get(at.parent).is_some_and(|p| p.kind == crate::dom::NodeKind::Document);
         if let Some(at) = self.location(scope, parent, before).filter(|at| !document(at, crate::dom::realm(scope, self.cid))) {
@@ -2124,9 +2133,11 @@ impl<'s> Build<'s> {
         if moves && crate::dom::realm(scope, self.cid).parent_of(child).is_some() {
             self.take_out(scope, child);
         }
-        let [inert, was_inert] = [parent, child].map(|n| self.unkept.inert.contains(&n));
-        if inert != was_inert {
-            self.set_inert(scope, child, inert, Some(parent));
+        if !self.unkept.inert.is_empty() {
+            let [inert, was_inert] = [parent, child].map(|n| self.unkept.inert.contains(&n));
+            if inert != was_inert {
+                self.set_inert(scope, child, inert, Some(parent));
+            }
         }
         if moves {
             self.adopted(scope, parent, child);
@@ -2777,7 +2788,11 @@ fn html_parse_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
         build.context = context.filter(|&c| crate::dom::realm(scope, cid).is_element(c));
         build.standins = standins;
         let held = sanitizer_of(scope, args.get(7));
-        let Some(root) = build.fragment_root(scope, &tokenizer) else { return };
+        let document = build.fragment_document(scope);
+        // (…the root before the rest where a configuration takes some of that out, which has no say in it)
+        if held.is_some() && build.take(scope, tokenizer.sink.sink().taken().into_iter(), None).is_none() {
+            return;
+        }
         if build.parse(scope, tokenizer, html, rules_of(&held).as_ref()).is_none() {
             return;
         }
@@ -2786,7 +2801,8 @@ fn html_parse_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
             build.scripts_to_run(scope);
         }
         // (…the parse's nodes: the children of its root, taken out of it)
-        let tops = build.detached_children(scope, root);
+        let root = build.first_child(scope, document);
+        let tops = root.map_or_else(Vec::new, |root| build.detached_children(scope, root));
         if let Some(out) = build.answer(scope, &tops) {
             rv.set(v8::Array::new_with_elements(scope, &out).into());
         }
@@ -2869,13 +2885,20 @@ impl<'s> Build<'s> {
             standins: StandIns::default(),
         }
     }
-    // The root `<html>` of a fragment parse, which `tokenizer` has made and nothing of the markup's has: no configuration's to take
-    // out.
-    fn fragment_root(&mut self, scope: &mut v8::PinScope<'s, '_>, tokenizer: &Tokenizer<TreeConstruction>) -> Option<crate::dom::NodeId> {
+    // The document of a fragment parse, which its root `<html>` goes into.
+    fn fragment_document(&mut self, scope: &mut v8::PinScope<'s, '_>) -> crate::dom::NodeId {
         let document = self.make(scope, crate::dom::NodeData::of_kind(crate::dom::NodeKind::Fragment, Vec::new()));
         self.set(0, document);
+        document
+    }
+    fn first_child(&self, scope: &mut v8::PinScope<'s, '_>, parent: crate::dom::NodeId) -> Option<crate::dom::NodeId> {
+        crate::dom::realm(scope, self.cid).get(parent).and_then(|n| n.children.first().copied())
+    }
+    // …that root, which `tokenizer` has made before any of the markup: no configuration's to take out.
+    fn fragment_root(&mut self, scope: &mut v8::PinScope<'s, '_>, tokenizer: &Tokenizer<TreeConstruction>) -> Option<crate::dom::NodeId> {
+        let document = self.fragment_document(scope);
         self.take(scope, tokenizer.sink.sink().taken().into_iter(), None)?;
-        crate::dom::realm(scope, self.cid).get(document).and_then(|n| n.children.first().copied())
+        self.first_child(scope, document)
     }
     // `html` parsed to its end and built, as `rules` have it — a fragment's or a scriptless document's: no script runs anywhere —
     // stopping past the start tag of each `<template for>`, which patches what came before it.
