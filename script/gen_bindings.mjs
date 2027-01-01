@@ -3277,8 +3277,8 @@ export const CROSS_ORIGIN_${n.toUpperCase()}_PROPERTIES = new InternalSet(${JSON
 export const CROSS_ORIGIN_${n.toUpperCase()}_KINDS = Object.freeze({ __proto__: null, ${JSON.stringify(table).slice(1, -1)} });`).join('\n')}`;
 
 // The dictionaries an implementation converts itself — an `any` argument's, as the type its steps name: a canvas's
-// getContext() options a CanvasRenderingContext2DSettings or an ImageBitmapRenderingContextSettings; and the types Web Crypto's "normalize an algorithm"
-// converts an algorithm to, by the type its registry names (webcrypto.rs `registered`) — an Algorithm for its name, then
+// getContext() options a CanvasRenderingContext2DSettings, an ImageBitmapRenderingContextSettings or a
+// WebGLContextAttributes; and the types Web Crypto's "normalize an algorithm" converts an algorithm to, by the type its registry names (webcrypto.rs `registered`) — an Algorithm for its name, then
 // the rest of the type's members (webcrypto.js `normalizeAlgorithm`: the name read once).
 const CRYPTO_ALGORITHM_DICTIONARIES = [
   'HmacImportParams',
@@ -3299,7 +3299,7 @@ const CRYPTO_ALGORITHM_DICTIONARIES = [
   'HkdfParams',
   'Pbkdf2Params'
 ];
-for (const name of ['CanvasRenderingContext2DSettings', 'ImageBitmapRenderingContextSettings', 'Algorithm']) dictionaryConverter(name);
+for (const name of ['CanvasRenderingContext2DSettings', 'ImageBitmapRenderingContextSettings', 'WebGLContextAttributes', 'Algorithm']) dictionaryConverter(name);
 for (const name of CRYPTO_ALGORITHM_DICTIONARIES) dictionaryConverter(name, 'Algorithm');
 const dictionaryParts = [...dictionaryConverters.values()];
 const body = [...dictionaryParts, ...parts, parentTable].join('\n\n');
