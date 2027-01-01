@@ -885,6 +885,11 @@ Firefox 162, but for those that give a date:
   with one of those two as it is.
 - A clock value of an SVG animation may start with its point (`.5s`), where SMIL's grammar has "Timecount ::= DIGIT+" before it
   (`svg_animation_timing_spec.rb`; 2027-01-01).
+- `transform-origin`, `white-space` and `text-overflow` are animated by no SVG animation element, where css-transforms-1 ("Animation type:
+  by computed value"), css-text-4 and css-overflow-4 have them animatable (`svg_animation_spec.rb`; 2027-01-01).
+- `endElement()` and `endElementAt()` of an SVG animation that is not active do nothing, where SMIL 3 has each call create "a single
+  instance time (in the appropriate instance times list)": one before a `begin=2s` leaves it to begin
+  (`svg_animation_timing_spec.rb`; 2027-01-01).
 - In quirks mode a list item's lines keep their strut, where Quirks §3.4 has "the element's line-height must be ignored" for any block
   container (`quirks_mode_layout_spec.rb`; 2027-01-01).
 - Setting a `style` attribute to the text it has does nothing: a `var()` in it keeps the base URL it was parsed at, and a policy the page
@@ -910,7 +915,8 @@ removed from the page fires no `pagehide`, `visibilitychange` or `unload`
 (csswg-drafts#12869, #13076, bugzil.la/1995256; 2026-12-26); and
 the reactions of form-associated custom elements to `moveBefore()` come in HTML's order (whatwg/html#13242, crbug.com/584647624,
 bugzil.la/2091800; `custom_element_parser_spec.rb`; 2026-12-30); and a `TextDecoder` starts afresh after a `decode()` that threw
-(whatwg/encoding#369, bugzil.la/2094779; `encoding_api_surface_spec.rb`; 2026-12-30).
+(whatwg/encoding#369, bugzil.la/2094779; `encoding_api_surface_spec.rb`; 2026-12-30); and an SVG timeline set back to before a `beginElement()` forgets
+that begin (crbug.com/40957718, bugzil.la/2098601; WPT `backwards-seek-resets-dynamic-begin-times.html`; 2027-01-01).
 By the second, determinism: no page the HTTP cache has from before a session's
 `reset!` answers a navigation after it, where both show it again
 (`navigation_http_cache_spec.rb`; 2026-12-26).
