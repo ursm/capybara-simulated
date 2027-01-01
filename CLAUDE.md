@@ -890,6 +890,10 @@ Firefox 162, but for those that give a date:
 - `endElement()` and `endElementAt()` of an SVG animation that is not active do nothing, where SMIL 3 has each call create "a single
   instance time (in the appropriate instance times list)": one before a `begin=2s` leaves it to begin
   (`svg_animation_timing_spec.rb`; 2027-01-01).
+- What an SVG animation shows of an element's `class` is what `getElementsByClassName()` goes by, where DOM has its `class` attribute's
+  value (`svg_animation_spec.rb`; 2027-01-01).
+- While an SVG animation gives an element its `href`, `href.baseVal` reads and writes the plain `href`, `''` with none, where SVG 2 has "the
+  deprecated 'xlink:href' attribute being returned if it is present and the 'href' attribute is not" (`svg_animation_spec.rb`; 2027-01-01).
 - In quirks mode a list item's lines keep their strut, where Quirks §3.4 has "the element's line-height must be ignored" for any block
   container (`quirks_mode_layout_spec.rb`; 2027-01-01).
 - Setting a `style` attribute to the text it has does nothing: a `var()` in it keeps the base URL it was parsed at, and a policy the page
