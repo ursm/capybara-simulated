@@ -1226,15 +1226,29 @@ struct Pass<'a> {
     children: &'a [Vec<usize>],
 }
 impl Pass<'_> {
-    // Whether box `c` has a baseline of its own to give (`child_baselines`), before it is laid out: a line, or a box that
-    // has one — a flex or grid container any item.
+    // Whether box `c` has a baseline of its own to give (`child_baselines`), before it is laid out: a line, a control's
+    // text, a row of cells, or a box that has one — a flex or grid container any item.
     fn has_baseline(&self, c: usize) -> bool {
         let item = self.inputs[c].get();
         let gives = |&k: &usize| {
             let kid = self.inputs[k].get();
             kid.out_of_flow == 0 && kid.float_kind == 0 && !kid.opposes(&item) && (matches!(item.display, DISPLAY_FLEX | DISPLAY_GRID) || self.has_baseline(k))
         };
-        !item.contained && (item.run_count > 0 || self.children[c].iter().any(gives))
+        let writes = item.form_control && !matches!(item.control_baseline, 0 | 3);
+        let in_cells = item.display == DISPLAY_TABLE_ROW && !self.children[c].is_empty();
+        !item.contained && (writes || in_cells || self.makes_line(&item) || self.children[c].iter().any(gives))
+    }
+    // Whether the inline content of `item` makes a line: a text with more than white space that collapses, a box on the
+    // line, a break, or an inline box with an edge.
+    fn makes_line(&self, item: &Input) -> bool {
+        let runs = item.run_start.max(0) as usize..(item.run_start + item.run_count).max(0) as usize;
+        self.runs[runs.clone()].iter().zip(&self.run_texts[runs]).any(|(run, text)| match run.kind {
+            RUN_TEXT => text.as_deref().is_some_and(|t| !t.is_empty() && crate::walk::preserving(run.ws_mode) || t.iter().any(|&u| !is_ws_u16(u))),
+            RUN_ATOMIC | RUN_BR | RUN_WBR => true,
+            RUN_OPEN => run.plain != 0.0,
+            RUN_CLOSE => run.lands,
+            _ => false,
+        })
     }
     // In which axes box `c` is a subgrid, where it is one in any.
     fn subgrid_axes(&self, c: usize) -> Option<[bool; 2]> {

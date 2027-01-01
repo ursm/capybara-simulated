@@ -194,7 +194,12 @@ RSpec.describe 'grid baseline alignment' do
       %(<div class="m" style="#{grid};align-items:baseline"><div class="m" style="height:50%"></div><div class="m">b</div></div>) =>
         [[0, 0, 300, 22], [0, 0, 60, 11], [60, 0, 60, 22]],
       %(<div class="m" style="#{grid};align-items:baseline"><div class="m" style="height:50%"><div style="height:5px"></div></div><div class="m">b</div></div>) =>
-        [[0, 0, 300, 22], [0, 0, 60, 11], [60, 0, 60, 22]]
+        [[0, 0, 300, 22], [0, 0, 60, 11], [60, 0, 60, 22]],
+      # (…white space that collapses and an empty `<i>` make no line, and an `<i>` with an edge one)
+      %(<div class="m" style="#{grid};align-items:baseline"><div class="m" style="box-sizing:border-box;height:50%;padding-top:10px"> <i></i> </div><div class="m">b</div></div>) =>
+        [[0, 0, 300, 22], [0, 0, 60, 11], [60, 0, 60, 22]],
+      %(<div class="m" style="#{grid};align-items:baseline"><div class="m" style="box-sizing:border-box;height:50%;padding-top:10px"><i style="padding-left:5px"></i></div><div class="m">b</div></div>) =>
+        [[0, 0, 300, 32], [0, 0, 60, 16], [60, 10, 60, 22]]
     )
   end
 end
