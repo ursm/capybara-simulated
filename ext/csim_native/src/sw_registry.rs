@@ -254,6 +254,8 @@ pub(crate) struct Client {
     frame_type: String,
     origin: Option<String>,
     controller: Option<u32>,
+    // (…when it was last focused, by the count of `Partition::focuses`, 0 for never)
+    focused_at: u64,
 }
 
 #[derive(Default)]
@@ -269,6 +271,8 @@ struct Partition {
     // number — and the window that has the system focus, the session's active one)
     focus: FxHashMap<u32, Vec<i64>>,
     active_window: u32,
+    // (…and how many times it has moved)
+    focuses: u64,
     // `WindowClient.navigate()`s a worker asked of a window's client, each `[worker, client, URL, its number]`, for
     // that window to take as its next navigation intent (it rebuilds the realm, which the delivery cannot do mid-drain).
     client_navs: FxHashMap<u32, Vec<(u32, String, String, i64)>>,
@@ -566,12 +570,13 @@ pub(crate) fn note_client_for_ruby(
 ) -> bool {
     let mut reg = lock();
     let clients = &mut reg.partition(partition).clients;
-    let client = Client { id, ready: true, owner, site, url, kind, frame_type, origin, controller: controller.filter(|&h| h != 0) };
+    let client = Client { id, ready: true, owner, site, url, kind, frame_type, origin, controller: controller.filter(|&h| h != 0), focused_at: 0 };
     match clients.iter_mut().find(|c| c.id == client.id) {
         Some(c) => {
             let kept = if c.ready && controller.is_none() { c.controller } else { None };
             let was = std::mem::replace(c, client);
             c.controller = c.controller.or(kept);
+            c.focused_at = was.focused_at;
             if was.ready {
                 c.url = was.url;
             }
@@ -661,7 +666,7 @@ pub(crate) fn reserve_client_for_ruby(partition: u64, id: String, site: String, 
     let clients = &mut reg.partition(partition).clients;
     if clients.iter().all(|c| c.id != id) {
         let kind = "window".to_owned();
-        clients.push(Client { id, ready: false, owner: 0, site, url, kind, frame_type, origin, controller: None });
+        clients.push(Client { id, ready: false, owner: 0, site, url, kind, frame_type, origin, controller: None, focused_at: 0 });
     }
 }
 // clients.claim() of the worker `handle` at `scope` (Service Workers §4.3.4): each client of its storage key whose longest
@@ -759,10 +764,18 @@ pub(crate) fn clients_for_ruby(partition: u64) -> Vec<(String, String, Option<u3
     p.clients.iter().filter(|c| c.ready).map(|c| (c.id.clone(), c.url.clone(), c.controller, c.site.clone())).collect()
 }
 pub(crate) fn set_focus_for_ruby(partition: u64, window: u32, chain: Vec<i64>) {
-    lock().partition(partition).focus.insert(window, chain);
+    let mut reg = lock();
+    let p = reg.partition(partition);
+    p.focus.insert(window, chain);
+    if window == p.active_window {
+        p.note_focus();
+    }
 }
 pub(crate) fn set_active_window_for_ruby(partition: u64, window: u32) {
-    lock().partition(partition).active_window = window;
+    let mut reg = lock();
+    let p = reg.partition(partition);
+    p.active_window = window;
+    p.note_focus();
 }
 // A client as a service worker sees it.
 pub(crate) struct ClientSeen {
@@ -798,26 +811,33 @@ pub(crate) fn client(partition: u64, handle: u32, origin: &str, id: &str) -> Opt
     Some(ClientSeen::of(p, c, handle))
 }
 // …and Clients.matchAll(): every such client of the worker's origin — of `kind` ("all" for every one), controlled by it
-// unless `include_uncontrolled` — the focused ones first, then the rest, each in creation order.
+// unless `include_uncontrolled` — the windows that have been focused first, the last one before the others, a window and the
+// frames of it that were focused with it in creation order; the other windows next, and the workers last, in that order too.
 pub(crate) fn match_clients(partition: u64, handle: u32, origin: &str, include_uncontrolled: bool, kind: &str) -> Vec<ClientSeen> {
     let mut reg = lock();
     let Some(p) = reg.existing(partition) else { return Vec::new() };
     let Some(site) = p.worker_site(handle) else { return Vec::new() };
-    let matched = p.clients.iter().filter(|c| {
+    let mut matched: Vec<&Client> = p.clients.iter().filter(|c| {
         c.ready
             && c.site == site
             && c.origin.as_deref() == Some(origin)
             && (include_uncontrolled || c.controller == Some(handle))
             && (kind == "all" || c.kind == kind)
-    });
-    let (focused, rest): (Vec<&Client>, Vec<&Client>) = matched.partition(|c| p.focused(c));
-    focused.into_iter().chain(rest).map(|c| ClientSeen::of(p, c, handle)).collect()
+    }).collect();
+    matched.sort_by_key(|c| (std::cmp::Reverse(c.focused_at), c.kind != "window"));
+    matched.into_iter().map(|c| ClientSeen::of(p, c, handle)).collect()
 }
 impl Partition {
     // Whether client `c` counts as focused (`WindowClient.focused`, `document.hasFocus()`): a realm of the focus chain
     // of the window that has the system focus.
     fn focused(&self, c: &Client) -> bool {
         self.focus.get(&self.active_window).is_some_and(|chain| chain.contains(&c.owner))
+    }
+    // The focus moved: the clients that have it now, focused last.
+    fn note_focus(&mut self) {
+        self.focuses += 1;
+        let Some(chain) = self.focus.get(&self.active_window) else { return };
+        self.clients.iter_mut().filter(|c| chain.contains(&c.owner)).for_each(|c| c.focused_at = self.focuses);
     }
 }
 
