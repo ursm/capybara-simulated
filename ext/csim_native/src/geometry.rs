@@ -720,10 +720,9 @@ pub(crate) fn clamped_scrolls(arena: &RealmArena, scrollers: &[NodeId]) -> Vec<(
 // node with no box.
 pub(crate) fn scroll_range(arena: &RealmArena, id: NodeId) -> Option<[[f64; 2]; 2]> {
     let ([w, h, from_left, from_top], [port_w, port_h]) = region_and_port(arena, id)?;
-    let [still_x, still_y] = match box_style(arena, id).filter(|_| Some(id) != arena.layout_root) {
-        Some(style) => crate::scroll_boxes::overflows(&style).map(|o| o == style::computed_values::overflow_x::T::Clip),
-        None => [false; 2],
-    };
+    // (…a text field clips in both, and scrolls its text all the same: Chrome, Firefox)
+    let clips = |style: Arc<ComputedValues>| crate::scroll_boxes::overflows(&style).map(|o| o == style::computed_values::overflow_x::T::Clip);
+    let [still_x, still_y] = box_style(arena, id).filter(|_| Some(id) != arena.layout_root).map(clips).filter(|&on| on != [true; 2]).unwrap_or_default();
     let span = |size: f64, port: f64, from_start: f64, still: bool| {
         let reach = if !still && exceeds_port(size, port) { (size.round() - port).max(0.0) } else { 0.0 };
         if from_start == 1.0 { [0.0, reach] } else { [-reach, 0.0] }

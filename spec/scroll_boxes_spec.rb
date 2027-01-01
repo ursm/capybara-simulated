@@ -252,4 +252,11 @@ RSpec.describe 'Scroll boxes' do
     JS
     expect(got).to eq([['auto clip', 40, 0], ['clip scroll', 0, 40], ['clip', 0, 0]])
   end
+
+  # (Chrome 159 and Firefox 162)
+  it 'scrolls the text of a text field, which clips' do
+    session = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, ["<!doctype html><input id=i value='#{'abcdefghij ' * 12}'>"]] })
+    session.visit '/'
+    expect(session.evaluate_script('(() => { i.scrollLeft = 50; return [getComputedStyle(i).overflow, i.scrollLeft]; })()')).to eq(['clip', 50])
+  end
 end
