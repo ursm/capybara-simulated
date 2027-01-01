@@ -1055,7 +1055,7 @@ dependencies = [
 [[package]]
 name = "html5ever"
 version = "0.40.1"
-source = "git+https://github.com/ursm/html5ever?rev=7f5ef6e47fe28a8e9dd09b112efbf3339d628077#7f5ef6e47fe28a8e9dd09b112efbf3339d628077"
+source = "git+https://github.com/ursm/html5ever?rev=b99b0625daab4701d70cee71fd316eb68cd5ac82#b99b0625daab4701d70cee71fd316eb68cd5ac82"
 dependencies = [
  "log",
  "markup5ever",
@@ -1466,7 +1466,7 @@ dependencies = [
 [[package]]
 name = "markup5ever"
 version = "0.40.1"
-source = "git+https://github.com/ursm/html5ever?rev=7f5ef6e47fe28a8e9dd09b112efbf3339d628077#7f5ef6e47fe28a8e9dd09b112efbf3339d628077"
+source = "git+https://github.com/ursm/html5ever?rev=b99b0625daab4701d70cee71fd316eb68cd5ac82#b99b0625daab4701d70cee71fd316eb68cd5ac82"
 dependencies = [
  "log",
  "tendril",
@@ -2881,7 +2881,7 @@ dependencies = [
 [[package]]
 name = "tendril"
 version = "0.5.1"
-source = "git+https://github.com/ursm/html5ever?rev=7f5ef6e47fe28a8e9dd09b112efbf3339d628077#7f5ef6e47fe28a8e9dd09b112efbf3339d628077"
+source = "git+https://github.com/ursm/html5ever?rev=b99b0625daab4701d70cee71fd316eb68cd5ac82#b99b0625daab4701d70cee71fd316eb68cd5ac82"
 dependencies = [
  "new_debug_unreachable",
 ]
@@ -3185,7 +3185,7 @@ dependencies = [
 [[package]]
 name = "web_atoms"
 version = "0.3.0"
-source = "git+https://github.com/ursm/html5ever?rev=7f5ef6e47fe28a8e9dd09b112efbf3339d628077#7f5ef6e47fe28a8e9dd09b112efbf3339d628077"
+source = "git+https://github.com/ursm/html5ever?rev=b99b0625daab4701d70cee71fd316eb68cd5ac82#b99b0625daab4701d70cee71fd316eb68cd5ac82"
 dependencies = [
  "phf 0.14.0",
  "phf_codegen 0.14.0",

@@ -158,13 +158,15 @@ impl Sink {
     // (…`annotated`: the context element a MathML `annotation-xml` of HTML, an HTML integration point)
     fn new(context: Option<QualName>, annotated: bool, declarative: bool, lines: bool) -> Sink {
         // (handle 0, the document; 1 and 2 a fragment's context element and form element pointer)
-        let mut nodes = vec![Node::default(), Node::default(), Node::default()];
+        // (…room for a small fragment's from the first, which most parses are: growing to it cost each of them)
+        let mut nodes = Vec::with_capacity(16);
+        nodes.resize_with(3, Node::default);
         nodes[1].name = context.map(Box::new);
         nodes[1].annotation_xml_integration_point = annotated;
         nodes[2].name = Some(Box::new(QualName::new(None, html5ever::ns!(html), html5ever::local_name!("form"))));
         Sink {
             nodes: RefCell::new(nodes),
-            ops: RefCell::new(Vec::new()),
+            ops: RefCell::new(Vec::with_capacity(64)),
             declarative,
             lines: lines.then(DocumentLines::new),
             popped: Default::default(),
@@ -1760,15 +1762,19 @@ impl<'s> Build<'s> {
     // The adjusted insertion location (HTML) of what the tree builder puts into `parent` before `before` (none: last): there,
     // or where the redirection map has it — none where the child that is to go before has left its parent since, and what
     // would go there is dropped, but for a `<template for>`'s, which goes on at that parent's end ("the appropriate place
-    // for inserting a node").
+    // for inserting a node"). (…none redirected, the overwhelming case, told inline)
+    #[inline]
     fn location(&self, scope: &mut v8::PinScope<'s, '_>, parent: crate::dom::NodeId, before: Option<crate::dom::NodeId>) -> Option<Location> {
         let at = Location { parent, before };
+        if self.redirections.is_empty() { Some(at) } else { self.redirected(scope, at) }
+    }
+    fn redirected(&self, scope: &mut v8::PinScope<'s, '_>, at: Location) -> Option<Location> {
         let Some(to) = self.redirections.of(at) else { return Some(at) };
         let arena = crate::dom::realm(scope, self.cid);
         if to.before.is_none_or(|b| arena.parent_of(b) == Some(to.parent)) {
             return Some(to);
         }
-        self.patches.iter().any(|p| p.contents == parent).then_some(Location { before: None, ..to })
+        self.patches.iter().any(|p| p.contents == at.parent).then_some(Location { before: None, ..to })
     }
     // …`child`, and a text, inserted at it.
     fn insert_at(&mut self, scope: &mut v8::PinScope<'s, '_>, parent: crate::dom::NodeId, child: crate::dom::NodeId, before: Option<crate::dom::NodeId>) {
@@ -1791,6 +1797,7 @@ impl<'s> Build<'s> {
                 return;
             }
         }
+        let patching = !self.patches.is_empty();
         // (…a live document's as any insertion into it: its style engine told, its ranges, slots and insertion steps)
         if let Some(live) = self.live.as_ref() {
             let observed = live.observed;
@@ -1798,13 +1805,13 @@ impl<'s> Build<'s> {
             if observed {
                 crate::mutation::record_child_list(scope, self.maker, parent, &[child], &[], None, None);
             }
-            if self.patches.is_empty() {
+            if !patching {
                 crate::dom::realm(scope, self.cid).track_parsed(parent, child);
             }
         } else {
             crate::dom::realm(scope, self.cid).insert_child(parent, child, before);
         }
-        if !self.patches.is_empty() {
+        if patching {
             self.patched_into(scope, parent, child);
         }
         self.inherit_registry(scope, parent, child);
@@ -1933,8 +1940,9 @@ impl<'s> Build<'s> {
     // Whether the build goes on to `next`: not where it paused, nor past the last of the text a `<template for>` gives a
     // script — the tokenizer's in several pieces, at each `&` and `<`.
     fn goes_on(&mut self, next: Option<&Operand>) -> bool {
-        if !matches!(next, Some(Operand::Int(OP_APPEND_TEXT | OP_APPEND_BASED_TEXT | OP_INSERT_TEXT_BEFORE))) {
-            self.paused = self.paused.take().or(self.patched_script.take().map(Pause::Patched));
+        let text = matches!(next, Some(Operand::Int(OP_APPEND_TEXT | OP_APPEND_BASED_TEXT | OP_INSERT_TEXT_BEFORE)));
+        if let Some(script) = self.patched_script.take_if(|_| !text) {
+            self.paused.get_or_insert(Pause::Patched(script));
         }
         self.paused.is_none()
     }
@@ -2420,7 +2428,11 @@ impl<'s> Build<'s> {
             }
         }
         tokenizer.end();
-        let mut ops = tokenizer.sink.sink().taken();
+        let sink = tokenizer.sink.sink();
+        let more = sink.nodes.borrow().len().saturating_sub(self.nodes.len());
+        self.nodes.reserve(more);
+        self.held.reserve(more);
+        let mut ops = sink.taken();
         if let Some(held) = sanitizer {
             ops = held.map_or_else(Vec::new, |h| crate::html_sanitize::sanitized(ops, &crate::sanitizer::Rules::of(&h.config), fragment));
         }
@@ -2484,7 +2496,8 @@ impl<'s> Build<'s> {
             }
             names.retain(|n| n != "autofocus");
         }
-        let mut out: Vec<v8::Local<'s, v8::Value>> = vec![v8::Integer::new_from_unsigned(scope, tops.len() as u32).into()];
+        let mut out: Vec<v8::Local<'s, v8::Value>> = Vec::with_capacity(1 + tops.len() + 3 * self.steps.len());
+        out.push(v8::Integer::new_from_unsigned(scope, tops.len() as u32).into());
         let nodes = v8::Local::<v8::Array>::try_from(crate::dom::nodes_value(scope, self.cid, tops)).ok()?;
         if crate::dom::factory_threw(scope) {
             return None;

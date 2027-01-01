@@ -27,6 +27,9 @@ impl Redirections {
     pub(crate) fn forget(&mut self, node: NodeId) {
         self.0.remove(&node);
     }
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
     // Where the location `at` is redirected to, its reference child one it had as the entry was made; none where its parent
     // is no key. (An entry leads to a location adjusted already, so no chain of them is followed.)
     pub(crate) fn of(&self, at: Location) -> Option<Location> {
