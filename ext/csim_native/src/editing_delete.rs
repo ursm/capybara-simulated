@@ -294,9 +294,10 @@ pub(crate) fn deletion<'s>(
     let replaced = arena.parent_of(range.0.0).filter(|_| collapsed && !forward && start_block == end_block && takes_text(arena, range.0));
     let unlinked = collapsed && forward && crate::editing_insert::link_of(arena, range.0.0).is_none();
     // (…a selection from a text that holds nothing left at its start, where the next step goes on from — Firefox; Chrome
-    // takes that step too — but one with an end in a non-editable island, which stays: both)
+    // takes that step too — but one with an end in a non-editable island, which stays, both, or out of the host)
     let arena = realm(scope, cid);
-    let collapses = !collapsed && arena.get(range.0.0).is_some_and(|n| n.kind == NodeKind::Text) && [from, to].iter().all(|&(node, _)| island_of(arena, node, host).is_none());
+    let starts_in_text = arena.get(range.0.0).is_some_and(|n| n.kind == NodeKind::Text);
+    let collapses = !collapsed && starts_in_text && [from, to].iter().all(|&(node, _)| within(arena, host, node) && island_of(arena, node, host).is_none());
     let emptied = collapses.then_some(range.0);
     let caret = delete(scope, &mut draft.edit, range, took, collapsed.then_some(forward), leave)?.or(emptied)?;
     draft.moved_to(caret);

@@ -162,6 +162,23 @@ RSpec.describe 'deleting in an editing host' do
     JS
   end
 
+  # …but markup put in its place is taken back to the selection it was put over (Firefox, and Chrome but for where that ends).
+  it 'selects nothing again as markup put over it is undone' do
+    expect(session.evaluate_script(<<~JS)).to eq(['<p>ab<i>Z</i></p><p>cd</p>', '<p>ab</p><p>cd</p>', 2, 1, false])
+      (() => {
+        const e = document.getElementById('e');
+        e.innerHTML = '<p>ab</p><p>cd</p>';
+        e.focus();
+        getSelection().setBaseAndExtent(e.firstChild.firstChild, 2, e, 1);
+        document.execCommand('insertHTML', false, '<i>Z</i>');
+        const made = e.innerHTML;
+        document.execCommand('undo');
+        const { anchorOffset, focusOffset, isCollapsed } = getSelection();
+        return [made, e.innerHTML, anchorOffset, focusOffset, isCollapsed];
+      })()
+    JS
+  end
+
   # …and one that starts between children stays as it is: what is typed over it goes in the element it ends in (Chrome,
   # Firefox), or on the line whose `<br>` it starts after.
   it 'leaves a selection of nothing from between children' do
