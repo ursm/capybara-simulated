@@ -1006,9 +1006,32 @@ impl RealmArena {
     pub(crate) fn text_at(&self, g: &TextView, x: f64, y: f64, root: NodeId) -> bool {
         g.rows.iter().any(|r| self.row_source(g, r).is_some_and(|node| self.holds(root, node)) && self.row_at(g, r, x, y))
     }
-    // …of the text `node`.
-    pub(crate) fn shows_at(&self, g: &TextView, node: NodeId, x: f64, y: f64) -> bool {
-        g.pieces_of(node).map(|k| &g.rows[k]).any(|r| self.row_source(g, r) == Some(node) && self.row_at(g, r, x, y))
+    // The nodes whose text is drawn at the viewport point, in its font's content box, whatever the height of its line: text nodes,
+    // and the controls and the generated boxes text is of — each with the box of the piece there, where the flow put it. (…a
+    // placeholder's none: it takes no pointer events)
+    pub(crate) fn texts_drawn_at(&self, g: &TextView, x: f64, y: f64) -> Vec<(NodeId, [f64; 4])> {
+        let mut point = RowPoint { arena: self, at: [x, y], last: None };
+        let mut out: Vec<(NodeId, [f64; 4])> = Vec::new();
+        let mut from = 0;
+        for run in g.rows.chunk_by(|a, b| a[0] == b[0]) {
+            let first = from;
+            from += run.len();
+            let Some(mark) = g.mark(run[0][0] as usize).filter(|m| !m.placeholder) else { continue };
+            for (i, r) in (first..).zip(run).filter(|(_, r)| r[1] != r[2]) {
+                let [top, h] = mark.band_of(r);
+                let Some([px, _]) = point.in_row(mark, r).filter(|&[_, py]| py >= top && py < top + h) else { continue };
+                for s in mark.sources.iter() {
+                    // (…a generated box's text no node of the tree)
+                    let node = self.get(s.node).map(|_| s.node).or_else(|| owner_at(mark, s.offset));
+                    let Some(node) = node.filter(|&node| !out.iter().any(|&(found, _)| found == node)) else { continue };
+                    let across = self.run_range(mark, s.node, 0, u32::MAX).and_then(|(a, b)| self.piece_rect(g, i, a, b));
+                    if across.is_some_and(|[left, right]| px >= left && px < right) {
+                        out.push((node, text_row_rect(r, [r[3], top, r[6], h])));
+                    }
+                }
+            }
+        }
+        out
     }
     // The node the piece `r` starts in, but for one of no text.
     fn row_source(&self, g: &TextView, r: &TextRow) -> Option<NodeId> {
@@ -1199,7 +1222,7 @@ impl RealmArena {
         let k = mark.sources.iter().position(|s| s.node == node)?;
         let s = &mark.sources[k];
         let past = mark.sources.get(k + 1).map_or(u32::MAX, |n| n.offset);
-        Some((s.offset + self.source_local(s, offset.clamp(s.start, s.end))).min(past))
+        Some(s.offset.saturating_add(self.source_local(s, offset.clamp(s.start, s.end))).min(past))
     }
 
     // The caret's rect at (`node`, `offset`) in the viewport (`text_rects` of the place) — where the place ends a line a
@@ -1554,6 +1577,10 @@ impl RealmArena {
         g.run_of(r).map_or(0.0, |ri| width_from(ri, r[8], &[0x20]) + justify)
     }
 
+    // The viewport point where what the box `owner` holds is in the document.
+    pub(crate) fn point_in(&self, owner: NodeId, x: f64, y: f64) -> Option<[f64; 2]> {
+        self.frame_of(Some(owner)).point(x, y)
+    }
     // What moves the box a piece starting at the run's offset `start` is in from the document into the viewport…
     fn row_frame(&self, mark: &PaintMark, start: u32) -> Frame {
         self.frame_of(self.row_box(mark, start))

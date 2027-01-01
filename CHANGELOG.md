@@ -47,7 +47,9 @@
   and `grammar-error` draw the browser's own marks.
 - A float is drawn over the block a link beside it is broken around, and takes the click there; and the link's own lines over both.
 - **A text takes the hit over a box that comes after its own block and overlaps it**, as it is drawn: `elementFromPoint()` and a click
-  land on it, as in Chrome and Firefox.
+  land on it, as in Chrome and Firefox — and so does one out of its own block, in a fieldset, a table or a `display: contents` element,
+  or in an anonymous flex or grid item, and a shape out of its `<svg>`. `elementsFromPoint()` lists boxes: an element by its own box
+  and not by its text, again where another's box is between two of its own, and no row of a table.
 
 ### Layout
 

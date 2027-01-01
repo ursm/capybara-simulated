@@ -53,7 +53,7 @@ pub(crate) const STACKING_ANIMATED: [&str; 8] = ["transform", "translate", "rota
 pub(crate) enum Layer {
     Box(NodeId),
     Content(NodeId),
-    // …the texts right in a block, where one is hit (`shows_text_at`).
+    // …a text, where a hit asks for what is topmost: by its node (`Painting::texts_at`).
     Text(NodeId),
     Outline(NodeId),
     Collapsed(NodeId),
@@ -608,7 +608,13 @@ impl<'a> Painting<'a> {
     fn key(&mut self, layer: Layer) -> Key {
         let (id, phase) = match layer {
             Layer::Box(id) => (id, None),
-            Layer::Content(id) | Layer::Text(id) => (id, Some(PAINT_INLINE)),
+            Layer::Content(id) => (id, Some(PAINT_INLINE)),
+            Layer::Text(text) if text_owner(self.arena, text) != text => {
+                let under = self.chain(text).key;
+                return self.level(under, [PAINT_INLINE, self.text_place(text)]);
+            }
+            // (…a control's value or a generated box's)
+            Layer::Text(id) => (id, Some(PAINT_INLINE)),
             Layer::Outline(id) => (id, Some(PAINT_OUTLINE)),
             Layer::Collapsed(id) => (id, Some(PAINT_COLLAPSED)),
             Layer::BlockRun(id) => (id, Some(PAINT_BLOCK)),
@@ -627,6 +633,26 @@ impl<'a> Painting<'a> {
         key
     }
 
+    // The place in the tree of a text, which has no box: after the boxes before it in the one it is in.
+    fn text_place(&self, text: NodeId) -> f64 {
+        use crate::dom::{BEFORE, CHECKMARK, FIRST_LETTER, MARKER};
+        let last_in = |id: NodeId| {
+            let boxed = self.tree.place(id).or_else(|| self.tree.place(*crate::geometry::box_children(self.arena, id).last()?))?;
+            Some(self.tree.ends[boxed] - 1)
+        };
+        let mut at = text;
+        while let Some((up, node)) = flat_parent(self.arena, at).and_then(|up| Some((up, self.arena.get(up)?))) {
+            let siblings = crate::geometry::flat_children(self.arena, node);
+            let place = siblings.iter().position(|&c| c == at).unwrap_or(0);
+            let before = siblings[..place].iter().rev().copied().chain([FIRST_LETTER, BEFORE, MARKER, CHECKMARK].into_iter().filter_map(|which| node.pseudo_box(which)));
+            if let Some(last) = { before }.find_map(last_in).or_else(|| self.tree.place(up)) {
+                return last as f64 + 0.5;
+            }
+            at = up;
+        }
+        f64::NAN
+    }
+
     // Of two layers, which paints ABOVE: their keys decide, except between a box and what is inside it
     // (`descendant_above`).
     fn above(&self, cand: Layer, kc: Key, best: Layer, kb: Key) -> bool {
@@ -642,6 +668,13 @@ impl<'a> Painting<'a> {
             if self.is_ancestor(c, b) {
                 return !self.descendant_above(c, parting) || self.in_later_column(c, b);
             }
+        }
+        // (…as a text is to a box it is in)
+        if let (Layer::Text(text), Layer::Box(b)) = (cand, best) && self.is_ancestor(b, text) {
+            return self.descendant_above(b, [parting[1], parting[0]]);
+        }
+        if let (Layer::Box(c), Layer::Text(text)) = (cand, best) && self.is_ancestor(c, text) {
+            return !self.descendant_above(c, parting);
         }
         match parting {
             [Some(c), Some(b)] => c > b,
@@ -791,6 +824,8 @@ impl<'a> Painting<'a> {
         let (topmost, all) = (!all, all || self.arena.foreign_laid);
         let mut found: Vec<(Layer, Key)> = Vec::new();
         let mut clipped = ClippedOff::at(x, y);
+        // (…the shapes each `<svg>` draws there)
+        let mut shapes: FxHashMap<NodeId, Vec<NodeId>> = FxHashMap::default();
         // (…of an SVG document, its root's)
         let svg_root = self.arena.get(root).is_some_and(crate::svg_geometry::is_viewport).then_some(root);
         // (…and a view transition's tree, over the page: what it shows of it, an element captured and all that is in one, is not
@@ -801,17 +836,37 @@ impl<'a> Painting<'a> {
         for of in [self.body(root).or(svg_root), transition].into_iter().flatten() {
             for k in self.subtree(of).unwrap_or_default() {
                 let id = self.tree.preorder[k];
-                if self.tree.skipped[k] || Some(of) != transition && shown_in_it(k) || !self.hits(id, x, y, &mut clipped) {
+                if self.tree.skipped[k] || Some(of) != transition && shown_in_it(k) {
+                    continue;
+                }
+                if let Some(drawn) = self.shapes_at(id, drawn_at, &mut clipped) {
+                    shapes.insert(id, drawn);
+                    let key = self.key(Layer::Content(id));
+                    self.offer(&mut found, Layer::Content(id), key, all);
+                }
+                if topmost && self.in_anonymous_item(id, x, y) && self.shows_content(id, None, x, y, &mut clipped) {
+                    let key = self.key(Layer::Text(id));
+                    self.offer(&mut found, Layer::Text(id), key, all);
+                }
+                if !self.hits(id, x, y, &mut clipped) {
                     continue;
                 }
                 let layer = match self.arena.block_runs.get(&id) {
                     Some(runs) if pieces_at(self.arena, id, x, y).all(|piece| runs.contains(&piece)) => Layer::BlockRun(id),
-                    _ if self.paints_replaced(id) || self.shows_shape_at(id, x, y) => Layer::Content(id),
-                    _ if self.shows_text_at(id, x, y) => Layer::Text(id),
+                    _ if self.paints_replaced(id) => Layer::Content(id),
                     _ => Layer::Box(id),
                 };
                 let key = self.key(layer);
                 self.offer(&mut found, layer, key, all);
+            }
+        }
+        // (…and the texts there: in a list, which is of boxes — CSSOM View §5, "For each box in the viewport" — only those no node of
+        // the page is, a generated box's and a control's value: Chrome and Firefox)
+        for text in self.texts_at(x, y, &mut clipped) {
+            let shown = |around| self.tree.place(around).is_some_and(|k| !shown_in_it(k));
+            if (topmost || text_owner(self.arena, text) == text) && boxed_around(self.arena, text).is_some_and(shown) {
+                let key = self.key(Layer::Text(text));
+                self.offer(&mut found, Layer::Text(text), key, all);
             }
         }
         // (…and each top layer element's `::backdrop`, answering as its element, where that has a box and is not inert)
@@ -822,43 +877,44 @@ impl<'a> Painting<'a> {
                 self.offer(&mut found, Layer::Backdrop(e), key, all);
             }
         }
-        // (…all of them listed with a block under what is in it, though its text is over that: Chrome and Firefox)
-        let holds = |a: Layer, b: Layer| !topmost && matches!(a, Layer::Text(_)) && self.is_ancestor(a.node(), b.node());
-        merge_sort(&mut found, &|a: &(Layer, Key), b: &(Layer, Key)| holds(b.0, a.0) || !holds(a.0, b.0) && self.above(a.0, a.1, b.0, b.1));
-        let mut out: Vec<NodeId> = Vec::new();
+        merge_sort(&mut found, &|a: &(Layer, Key), b: &(Layer, Key)| self.above(a.0, a.1, b.0, b.1));
+        // (…an `<svg>` where its box is, and before that where its shapes are)
+        let mut out: Vec<(NodeId, bool)> = Vec::new();
         for (layer, _) in found {
-            let id = layer.node();
-            let el = crate::geometry::originating_element(self.arena, id);
-            if !out.contains(&el) {
-                out.push(el);
+            let hit = match layer {
+                Layer::Content(id) if shapes.contains_key(&id) => (id, true),
+                Layer::Text(text) => (text_owner(self.arena, text), false),
+                _ => (layer.node(), false),
+            };
+            let hit = (crate::geometry::originating_element(self.arena, hit.0), hit.1);
+            // (…once for each box of it, but where one is right over another: Chrome and Firefox)
+            if out.last() != Some(&hit) {
+                out.push(hit);
             }
         }
-        // (…and before each `<svg>` it lands on, the graphics elements under the point, which the layout gives no
-        // boxes: each under those after it in the tree, and around the boxes of the `<foreignObject>`s between them —
-        // which are not hit where a container of the `<svg>`'s clips them away)
-        let mut i = 0;
-        while i < out.len() {
-            let svg = out[i];
-            if self.arena.get(svg).is_some_and(|n| crate::svg_geometry::is_svg(n) && &*n.local_name == "svg") {
-                let shapes = crate::svg_geometry::hit(self.arena, svg, drawn_at[0], drawn_at[1]);
-                if self.arena.foreign_laid {
-                    out.retain(|&id| self.foreign_object_in(svg, id).is_none_or(|object| shapes.contains(&object)));
-                    i = out.iter().position(|&id| id == svg).unwrap_or(0);
-                }
-                let mut at = i;
-                for shape in shapes.into_iter().rev() {
-                    if self.arena.foreign_laid && self.foreign_svg(shape).is_some() {
-                        while at > 0 && (out[at - 1] == shape || self.is_ancestor(shape, out[at - 1])) {
-                            at -= 1;
-                        }
-                    } else {
-                        out.insert(at, shape);
-                        i += 1;
+        // (…which are the graphics elements under the point, that the layout gives no boxes: each under those after it in the
+        // tree, and around the boxes of the `<foreignObject>`s between them — which are not hit where a container of the
+        // `<svg>`'s clips them away)
+        while let Some(at) = out.iter().position(|&(_, drawn)| drawn) {
+            let (svg, _) = out.remove(at);
+            let shapes = shapes.remove(&svg).unwrap_or_default();
+            let mut at = at;
+            if self.arena.foreign_laid {
+                let kept = |id: NodeId| self.foreign_object_in(svg, id).is_none_or(|object| shapes.contains(&object));
+                at -= out[..at].iter().filter(|&&(id, _)| !kept(id)).count();
+                out.retain(|&(id, _)| kept(id));
+            }
+            for shape in shapes.into_iter().rev() {
+                if self.arena.foreign_laid && self.foreign_svg(shape).is_some() {
+                    while at > 0 && (out[at - 1].0 == shape || self.is_ancestor(shape, out[at - 1].0)) {
+                        at -= 1;
                     }
+                } else {
+                    out.insert(at, (shape, false));
                 }
             }
-            i += 1;
         }
+        let mut out: Vec<NodeId> = out.into_iter().map(|(id, _)| id).collect();
         if topmost {
             out.truncate(1);
         }
@@ -871,18 +927,44 @@ impl<'a> Painting<'a> {
         }
         out
     }
-    // Whether `id` is an `<svg>` that draws a shape at the viewport point: with the lines, as all replaced content is.
-    fn shows_shape_at(&self, id: NodeId, x: f64, y: f64) -> bool {
-        self.arena.get(id).is_some_and(crate::svg_geometry::is_viewport) && !crate::svg_geometry::hit(self.arena, id, x, y).is_empty()
+    // The graphics elements the outer `<svg>` `id` draws at the viewport point `at` (svg_geometry.rs `hit`), in its box or out of
+    // it: with the lines, as all replaced content is, and each taking the hit for itself, whatever the `<svg>` is to one (Chrome
+    // and Firefox). None where it draws none, but where one may be a `<foreignObject>`, whose boxes ask.
+    fn shapes_at(&self, id: NodeId, at: [f64; 2], clipped: &mut ClippedOff) -> Option<Vec<NodeId>> {
+        self.arena.get(id).filter(|n| crate::svg_geometry::is_viewport(n))?;
+        let shapes = crate::svg_geometry::hit(self.arena, id, at[0], at[1]);
+        let [x, y] = clipped.at;
+        ((!shapes.is_empty() || self.arena.foreign_laid) && !self.unseen(id) && self.unclipped(id, x, y, clipped)).then_some(shapes)
     }
-    // Whether a text right in `id`, no inline box, is drawn at the viewport point: over the block backgrounds and the floats, as
-    // all inline content is, whatever box comes after it (Chrome and Firefox) — but in a replaced box, a drop-down's option, which
-    // is behind what that draws.
-    fn shows_text_at(&self, id: NodeId, x: f64, y: f64) -> bool {
-        let Some(node) = self.arena.get(id).filter(|_| !self.style(id).is_some_and(|s| self.paints_box_inline(id, &s))) else { return false };
-        let mut texts = crate::geometry::flat_children(self.arena, node).iter().copied().filter(|&c| self.arena.get(c).is_some_and(|c| c.kind == NodeKind::Text)).peekable();
-        texts.peek().is_some() && self.arena.with_text(self.prior, |g| texts.any(|text| self.arena.shows_at(g, text, x, y))).unwrap_or(false)
-            && !std::iter::successors(render_parent(self.arena, id), |&at| render_parent(self.arena, at)).any(|at| self.paints_replaced(at))
+    // The texts drawn at the viewport point — in their fonts' content boxes, in the box they are in or out of it — that take a hit
+    // there for the element each is right in, a `display: contents` one too (Chrome and Firefox): each a text node, or the
+    // control or the generated box it is of. But none of a drop-down's option, which is behind what that draws.
+    fn texts_at(&self, x: f64, y: f64, clipped: &mut ClippedOff) -> Vec<NodeId> {
+        let mut texts = self.arena.with_text(self.prior, |g| self.arena.texts_drawn_at(g, x, y)).unwrap_or_default();
+        texts.retain(|&(text, piece)| {
+            let of = text_owner(self.arena, text);
+            self.shows_content(of, Some(piece), x, y, clipped)
+                && !crate::rendered::Skipped::default().node(self.arena, text)
+                && !std::iter::successors(Some(of), |&at| render_parent(self.arena, at)).any(|at| self.paints_replaced(at))
+        });
+        texts.into_iter().map(|(text, _)| text).collect()
+    }
+    // Whether the content of `id` that is in no box of its own — a `piece` of it, where it is broken over columns — is hit where it
+    // is drawn at the viewport point.
+    fn shows_content(&self, id: NodeId, piece: Option<[f64; 4]>, x: f64, y: f64, clipped: &mut ClippedOff) -> bool {
+        self.style(id).is_some_and(|s| self.takes_hits(id, &s))
+            && !self.unseen(id)
+            && !clipped_by(self.arena, id, clip_axes(self.arena, id), id, piece, x, y)
+            && !piece_clipped_at(self.arena, id, piece, x, y)
+            && !clipped.from(self.arena, id)
+            && !suppressed_at(self.arena, id, x, y)
+    }
+    // Whether the viewport point is in an ANONYMOUS ITEM of the flex or grid container `id`, the box round text right in it: over
+    // the block backgrounds as any item is, and hit for the container (Chrome and Firefox).
+    fn in_anonymous_item(&self, id: NodeId, x: f64, y: f64) -> bool {
+        let Some(boxes) = self.arena.get(id).filter(|n| laid(self.arena, n).is_some()).and_then(|n| n.anon_boxes.as_deref()) else { return false };
+        self.style(id).is_some_and(|s| self.display(id, &s).is_item_container())
+            && self.arena.point_in(id, x, y).is_some_and(|[px, py]| boxes.iter().any(|&[bx, by, bw, bh]| px >= bx && px < bx + bw && py >= by && py < by + bh))
     }
     // The places in `preorder` of box `id` and what is under it.
     fn subtree(&self, id: NodeId) -> Option<std::ops::Range<usize>> {
@@ -1046,24 +1128,30 @@ impl<'a> Painting<'a> {
         if !contains_point(self.arena, id, x, y) || self.unseen(id) {
             return false;
         }
-        let Some(s) = self.style(id) else { return false };
-        if s.get_inherited_ui().pointer_events == style::computed_values::pointer_events::T::None {
-            return false;
-        }
-        if s.get_inherited_box().visibility != style::computed_values::visibility::T::Visible {
-            return false;
-        }
-        // (…a table's column is under its rows, and takes no hit between them either: Chrome and Firefox)
-        if matches!(self.display(id, &s).inside(), DisplayInside::TableColumn | DisplayInside::TableColumnGroup) {
-            return false;
-        }
-        // (…and not inert: as if absent to a hit, HTML §6.6.2)
-        !crate::clip_path::rounded_off(self.arena, id, &s, x, y)
-            && !clipped_at(self.arena, id, x, y)
-            && !clipped.from(self.arena, id)
-            && !self.arena.is_inert(id)
-            && !suppressed_at(self.arena, id, x, y)
+        let Some(s) = self.style(id).filter(|s| self.takes_hits(id, s)) else { return false };
+        // (…of a table, its cells, its captions and its own box alone: Chrome and Firefox)
+        let part = matches!(self.display(id, &s).inside(), DisplayInside::TableColumn | DisplayInside::TableColumnGroup | DisplayInside::TableRow | DisplayInside::TableRowGroup | DisplayInside::TableHeaderGroup | DisplayInside::TableFooterGroup);
+        !part && !crate::clip_path::rounded_off(self.arena, id, &s, x, y) && self.unclipped(id, x, y, clipped)
     }
+    // Whether an element of style `s` takes a hit where it is drawn: one is visible, its `pointer-events` not `none`, and not inert —
+    // as if absent to a hit, HTML §6.6.2.
+    fn takes_hits(&self, id: NodeId, s: &ComputedValues) -> bool {
+        s.get_inherited_ui().pointer_events != style::computed_values::pointer_events::T::None
+            && s.get_inherited_box().visibility == Visibility::Visible
+            && !self.arena.is_inert(id)
+    }
+    // Whether nothing around `id` clips it away at the viewport point, nor suppresses it there.
+    fn unclipped(&self, id: NodeId, x: f64, y: f64, clipped: &mut ClippedOff) -> bool {
+        !clipped_at(self.arena, id, x, y) && !clipped.from(self.arena, id) && !suppressed_at(self.arena, id, x, y)
+    }
+}
+// The element a text is right in — or the control it is the value of, or the generated box it is in, which it is told by.
+fn text_owner(arena: &RealmArena, text: NodeId) -> NodeId {
+    flat_parent(arena, text).filter(|_| arena.get(text).is_some_and(|n| n.kind == NodeKind::Text)).unwrap_or(text)
+}
+// The nearest box a text is in, or the one it is the value or the generated text of.
+fn boxed_around(arena: &RealmArena, text: NodeId) -> Option<NodeId> {
+    if crate::geometry::has_box(arena, text) { Some(text) } else { crate::geometry::boxed_parent(arena, text) }
 }
 
 // Is `id`'s box under the viewport point VISUALLY SUPPRESSED (CSS Overflow 4 §5.3) — "treated as content hidden by
@@ -1199,27 +1287,28 @@ fn clipped_at(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> bool {
     if arena.column_gaps.is_empty() { piece_clipped_at(arena, id, None, x, y) } else { pieces_at(arena, id, x, y).all(|at| piece_clipped_at(arena, id, Some(at), x, y)) }
 }
 fn piece_clipped_at(arena: &RealmArena, id: NodeId, piece: Option<[f64; 4]>, x: f64, y: f64) -> bool {
-    use crate::layout::{CLIP_X, CLIP_Y};
     let mut away = false;
-    clipping_ancestors(arena, id, |at, clip| {
-        if clip != 0 {
-            let Some([px, py]) = untransformed(arena, at, x, y) else {
-                away = true;
-                return false;
-            };
-            if let Some(pieces) = crate::clip_path::clip_pieces(arena, at, id, piece) {
-                away = !pieces.holds([px, py]);
-                return !away;
-            }
-            let Some(border) = laid_out_box(arena, at) else { return false };
-            let [left, top, w, h] = crate::geometry::clip_edge(arena, at, border);
-            away = (clip & CLIP_X != 0 && (px < left || px >= left + w))
-                || (clip & CLIP_Y != 0 && (py < top || py >= top + h))
-                || (clip == CLIP_X | CLIP_Y && crate::clip_path::clips_corner(arena, at, x, y));
-        }
+    clipping_ancestors(arena, id, |by, clip| {
+        away = clipped_by(arena, by, clip, id, piece, x, y);
         !away
     });
     away
+}
+// …by the box `by`, in the axes `clip` it clips what is in it.
+fn clipped_by(arena: &RealmArena, by: NodeId, clip: u8, id: NodeId, piece: Option<[f64; 4]>, x: f64, y: f64) -> bool {
+    use crate::layout::{CLIP_X, CLIP_Y};
+    if clip == 0 {
+        return false;
+    }
+    let Some([px, py]) = untransformed(arena, by, x, y) else { return true };
+    if let Some(pieces) = crate::clip_path::clip_pieces(arena, by, id, piece) {
+        return !pieces.holds([px, py]);
+    }
+    let Some(border) = laid_out_box(arena, by) else { return false };
+    let [left, top, w, h] = crate::geometry::clip_edge(arena, by, border);
+    (clip & CLIP_X != 0 && (px < left || px >= left + w))
+        || (clip & CLIP_Y != 0 && (py < top || py >= top + h))
+        || (clip == CLIP_X | CLIP_Y && crate::clip_path::clips_corner(arena, by, x, y))
 }
 // Is `id`'s rendered box CLIPPED AWAY whole — outside the padding box of a box that clips it (in its containing-block
 // chain, as `clipped_at` reads it), in an axis that box clips? What `click_point` asks before it asks of a point.
@@ -1391,7 +1480,7 @@ pub(crate) fn inside_viewport(scope: &mut v8::PinScope<'_, '_>, cid: i32, x: f64
 // __dom.elementsFromPoint(scope, x, y, all) -> CSSOM View's `elementsFromPoint` of a document or a shadow root, as
 // `nodes_value` answers: the elements painted at the viewport point, topmost first (only the topmost unless `all`), each
 // RETARGETED against the scope (DOM "retarget") — an element in a shadow tree the scope cannot see answers as its host,
-// which is what Chrome reports for a click landing inside a web component — and there once.
+// which is what Chrome reports for a click landing inside a web component — and once where it is so again and again.
 fn elements_from_point_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let root = crate::node_handle::nid_of(scope, args.get(0));
     let [x, y] = [1, 2].map(|k| args.get(k).number_value(scope).unwrap_or(f64::NAN));
@@ -1403,8 +1492,7 @@ fn elements_from_point_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
         let arena = crate::dom::realm(scope, cid);
         for hit in hits {
             let el = crate::event_path::retarget_node(arena, hit, root);
-            // (…but the root, which a view transition's tree has twice)
-            if !out.contains(&el) || Some(el) == arena.layout_root {
+            if out.last() != Some(&el) || Some(el) == arena.layout_root {
                 out.push(el);
             }
         }
