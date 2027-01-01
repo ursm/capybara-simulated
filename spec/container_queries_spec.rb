@@ -595,4 +595,15 @@ RSpec.describe 'container queries' do
     JS
     expect(got).to eq([[20, 20, 100, 10, 20], [40, 40, 100, 10, 40], 5])
   end
+
+  # (css-color-4 §12 converts "any powerless components to missing components" before it compares)
+  it 'compares the colours of a style query by a powerless component too' do
+    session = visit(<<~CSS, '<div id=box><p id=same><p id=other></div>')
+      @property --c { syntax: '<color>'; inherits: false; initial-value: transparent }
+      #box { --c: oklch(50% 0 40) }
+      @container style(--c: oklch(50% 0 40)) { #same { color: green } }
+      @container style(--c: oklch(50% 0 200)) { #other { color: green } }
+    CSS
+    expect([color(session, 'same'), color(session, 'other')]).to eq([green, black])
+  end
 end

@@ -394,6 +394,7 @@
 - `getIntersectionList()`, `getEnclosureList()`, `checkIntersection()` and `checkEnclosure()` of an `<svg>`.
 - A `<script>` whose `type` is `module`, `importmap` or `speculationrules` with white space round it does not run.
 - `:open` matches a select no more once it is a list box.
+- A hidden row of a table, or a group of them, that a page's own style displays is visible, where it was collapsed.
 - A custom element that a script inserted with it takes out has its `connectedCallback` called before its `disconnectedCallback`.
 
 ### Content Security Policy

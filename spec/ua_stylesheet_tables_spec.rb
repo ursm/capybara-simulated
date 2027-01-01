@@ -288,4 +288,14 @@ RSpec.describe 'UA stylesheet: the rendering tables' do
     expect(computed(s, 'b', 'borderTopWidth')).to eq('3px')
   end
 
+  # HTML §15.3.8 has "tr, tr[hidden] { display: table-row; }" and the hidden parts of a table `visibility: collapse`; Chrome 159
+  # and Firefox 162 have them as any hidden element.
+  it 'takes a hidden part of a table out as any hidden element' do
+    s = page('<table><colgroup id=g hidden><col id=c hidden></colgroup><tbody id=b hidden><tr id=r hidden><td>x</table>')
+    got = %w[g c b r].map {|id| [computed(s, id, 'display'), computed(s, id, 'visibility')] }
+    expect(got).to all(eq(%w[none visible]))
+    # …so a page that shows a hidden row shows it.
+    s = page('<style>tr[hidden] { display: table-row !important }</style><table><tr id=r hidden><td>shown</table>')
+    expect(s.find('#r').text).to eq('shown')
+  end
 end

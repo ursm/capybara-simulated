@@ -915,6 +915,17 @@ Firefox 162, but for those that give a date:
   (`intersection_observer_spec.rb`; 2027-01-01).
 - A page's parser inserts an element its own constructor or callback has put elsewhere already, moving it, where HTML has "element's parent is
   non-null" among the conditions to return at (`live_parse_build_spec.rb`; 2027-01-01).
+- A hidden row, row group, column or column group of a table is `display: none` and `visibility: visible`, where HTML §15.3.8 has
+  "tr, tr[hidden] { display: table-row; }" and `visibility: collapse` (`ua_stylesheet_tables_spec.rb`; 2027-01-01).
+- A style query compares colours by a powerless component too, where css-color-4 §12 has "convert any powerless components to missing
+  components" (`container_queries_spec.rb`; 2027-01-01).
+- A negative `SVGLength` a script sets reads back as it was set, where SVG 2 §4.3.7 has the object synchronized with the initial value an
+  invalid one is treated as; the working group kept that text, which Firefox says it can't implement (w3c/svgwg#1210; `svg_values_spec.rb`;
+  2027-01-01).
+- More of `execCommand`, over the same draft (`exec_command_draft_spec.rb`; 2027-01-01): an aligned block is joined with no aligned neighbour,
+  and a `<center>` stays; `outdent` leaves the part of a quotation that stays its attributes, splits the elements its lines are in, where the
+  draft makes new `<blockquote>`s in them, and takes the `<br>` that ends the line out with it; and the white space beside a block that
+  is indented stays out of the quotation.
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.
