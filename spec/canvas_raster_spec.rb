@@ -300,6 +300,94 @@ RSpec.describe 'canvas rasterizer' do
     expect(got).to eq([[0, 0, 0, 255, 255], [255, 255]])
   end
 
+  # A dash pattern goes by the length of the curve as it was flattened, which the points a wide pen adds to it change none of: a
+  # progress ring at its start shows nothing of itself.
+  it 'draws no dot of a ring its dash pattern has all of off' do
+    s = simulated_session(app)
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      [[18, 113], ...[10, 18, 20, 30, 40].map((r) => [r, 2 * Math.PI * r])].map(([r, length]) => {
+        const g = Object.assign(document.createElement('canvas'), {width: 200, height: 200}).getContext('2d');
+        g.lineWidth = 10;
+        g.lineCap = 'round';
+        g.setLineDash([length, length]);
+        g.lineDashOffset = length;
+        g.arc(100, 100, r, 0, 2 * Math.PI);
+        g.stroke();
+        return g.getImageData(0, 0, 200, 200).data.some((v) => v);
+      })
+    JS
+    expect(got).to eq([false] * 6)
+  end
+
+  # How many pixels the strokes cover, as Chrome 159 and Firefox 162 have it: a curve's by a pen far wider than it is round, and the
+  # dots a dash of no length leaves with caps.
+  it 'strokes a curve to its whole width however few points it is flattened to, and a dash of no length as its caps' do
+    s = simulated_session(app)
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const covered = (draw) => {
+          const g = Object.assign(document.createElement('canvas'), {width: 400, height: 400}).getContext('2d');
+          draw(g);
+          const {data} = g.getImageData(0, 0, 400, 400);
+          let sum = 0;
+          for (let i = 3; i < data.length; i += 4) sum += data[i];
+          return Math.round(sum / 255);
+        };
+        const dashed = (cap, dash) => covered((g) => {
+          g.lineWidth = 10;
+          g.lineCap = cap;
+          g.setLineDash(dash);
+          g.moveTo(10, 50);
+          g.lineTo(90, 50);
+          g.stroke();
+        });
+        return [
+          ...[[1, 0, 0, 1, 0, 0], [1, .2, 0, .3, 0, 80]].flatMap((to) => [3, 150].map((width) => covered((g) => {
+            g.transform(...to);
+            g.lineWidth = width;
+            g.arc(200, 200, 20, 0, 3);
+            g.stroke();
+          }))),
+          covered((g) => {
+            g.lineWidth = 150;
+            g.moveTo(190, 200);
+            g.quadraticCurveTo(200, 190, 210, 200);
+            g.stroke();
+          }),
+          ...['butt', 'round', 'square'].map((cap) => dashed(cap, [0, 20])),
+          dashed('round', [0, 0, 0, 20]),
+          // (…a dot is as it is whatever the transform scales it by, and one at a corner no join)
+          covered((g) => {
+            g.scale(1e6, 1e6);
+            g.lineWidth = 1e-5;
+            g.lineCap = 'round';
+            g.setLineDash([0, 2e-5]);
+            g.moveTo(1e-5, 5e-5);
+            g.lineTo(9e-5, 5e-5);
+            g.stroke();
+          }),
+          covered((g) => {
+            g.lineWidth = 6;
+            g.setLineDash([0, 0, 5, 5]);
+            g.lineDashOffset = 5;
+            g.rect(100, 100, 50, 50);
+            g.stroke();
+          }),
+          // (…a curve that turns by more than half a circle has a hole at its centre)
+          covered((g) => {
+            g.lineWidth = 60;
+            g.arc(200, 200, 20, 0, 7);
+            g.stroke();
+          })
+        ];
+      })()
+    JS
+    figures = [183, 18_075, 54, 5405, 9169, 0, 307, 400, 307, 307, 600, 7552]
+    expect(got).to match(figures.map {|n| a_value_within([4, n * 0.015].max).of(n) })
+  end
+
   it 'strokes nothing of a line scaled past any number' do
     s = simulated_session(app)
     s.visit '/'
