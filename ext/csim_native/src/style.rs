@@ -1909,6 +1909,8 @@ impl StyleEngine {
         let styled = arena.existing_style_slot(id).is_some_and(|slot| unsafe { &*slot.data.get() }.is_some());
         self.restyle_all |= self.relative_reads_attributes_unseen(arena, id, names);
         let Some(node) = arena.get(id) else { return };
+        // (…a body's colours of the links: `link_hints`)
+        self.restyle_all |= styled && node.is_html_named("body") && names.iter().any(|n| matches!(*n, "link" | "alink"));
         if node.is_html_named("source") {
             if let Some(picture) = arena.parent_of(id) {
                 self.restyle_picture_images(arena, picture);
@@ -6500,6 +6502,7 @@ impl<'a> TElement for StyleNode<'a> {
         }
         let mut list = Vec::new();
         crate::hints::cell_hints(self.arena(), self.id, &mut list);
+        crate::hints::link_hints(self.arena(), self.id, &mut list);
         crate::hints::picture_hints(self.arena(), self.id, &|media| engine.media_matches(media), &mut list);
         crate::hints::filtered_option_hints(self.arena(), self.id, &mut list);
         if engine.quirky() {

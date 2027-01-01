@@ -187,6 +187,7 @@
 - A `style` attribute set to the text it has is not held to a `Content-Security-Policy` the page has taken since.
 - `overflow-clip-margin` on an `<svg>` is heeded.
 - An animation run in reverse holds a `steps()` keyframe on the side of the jump a browser does.
+- A pressed link is `rgb(238, 0, 0)`, as in Chrome and Firefox, and a `<body>`'s `link` and `alink` colour its links.
 
 ### Canvas
 

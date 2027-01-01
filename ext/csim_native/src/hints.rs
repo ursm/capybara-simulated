@@ -325,6 +325,19 @@ pub(crate) fn quirky_margin_hints(arena: &RealmArena, id: NodeId, out: &mut Vec<
     }
 }
 
+// The colour a link takes from its document's body (HTML §15.3.2): its `link` — no link is `:visited` here — and, pressed, its
+// `alink`.
+pub(crate) fn link_hints(arena: &RealmArena, id: NodeId, out: &mut Vec<Hint>) {
+    if !arena.get(id).is_some_and(NodeData::is_hyperlink) {
+        return;
+    }
+    let Some(body) = arena.body_element(arena.shadow_including_root(id)).and_then(|b| arena.get(b)) else { return };
+    let color = |attr: &str| body.plain_attr(attr).and_then(legacy_color);
+    if let Some(color) = arena.is_active(id).then(|| color("alink")).flatten().or_else(|| color("link")) {
+        out.push(("color", color));
+    }
+}
+
 // The hints a table cell takes from its TABLE: `cellpadding` pads every cell of it, and `bordercolor` colours the border one
 // with a `border` or `rules` gives them (Chrome and Firefox).
 pub(crate) fn cell_hints(arena: &RealmArena, id: NodeId, out: &mut Vec<Hint>) {

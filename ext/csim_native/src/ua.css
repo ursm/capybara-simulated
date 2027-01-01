@@ -134,9 +134,9 @@ rtc, rt { font-variant-east-asian: ruby; text-emphasis: none; text-indent: 0; wh
 rtc, :not(rtc) > rt { font-size: 50%; }
 rtc:lang(zh-TW), :not(rtc) > rt:lang(zh-TW), rtc:lang(zh-Hanb), :not(rtc) > rt:lang(zh-Hanb) { font-size: 30%; }
 
-:link { color: #0000EE; }
-:visited { color: #551A8B; }
-:link:active, :visited:active { color: #FF0000; }
+:link { color: LinkText; }
+:visited { color: VisitedText; }
+:link:active, :visited:active { color: ActiveText; }
 :link, :visited { text-decoration: underline; cursor: pointer; }
 :focus-visible { outline: 1px auto rgb(16, 16, 16); }
 
