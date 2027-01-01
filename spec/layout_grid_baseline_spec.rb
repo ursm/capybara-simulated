@@ -182,4 +182,19 @@ RSpec.describe 'grid baseline alignment' do
         [[0, 0, 300, 10], [-71, 0, 211, 10]]
     )
   end
+
+  # CSS Grid 2 §11.4 has an item whose size hangs on a track its content sizes "not participate in baseline alignment";
+  # Chrome and Firefox leave out only one with no baseline of its own, which its edges stand in for.
+  it 'aligns an item of a percentage size in an intrinsic track by a baseline of its own alone' do
+    expect_boxes(
+      %(<div class="m" style="#{grid};align-items:baseline"><div class="m" style="box-sizing:border-box;height:50%;padding-top:10px">A</div><div class="m">b</div></div>) =>
+        [[0, 0, 300, 32], [0, 0, 60, 16], [60, 10, 60, 22]],
+      '<div class="m" style="display:grid;justify-items:baseline"><div class="m" style="box-sizing:border-box;writing-mode:vertical-lr;width:50%;padding-left:20px">A</div><div class="m" style="writing-mode:vertical-lr">b</div></div>' =>
+        [[0, 0, 300, 19], [0, 0, 150, 10], [20, 10, 22, 10]],
+      %(<div class="m" style="#{grid};align-items:baseline"><div class="m" style="height:50%"></div><div class="m">b</div></div>) =>
+        [[0, 0, 300, 22], [0, 0, 60, 11], [60, 0, 60, 22]],
+      %(<div class="m" style="#{grid};align-items:baseline"><div class="m" style="height:50%"><div style="height:5px"></div></div><div class="m">b</div></div>) =>
+        [[0, 0, 300, 22], [0, 0, 60, 11], [60, 0, 60, 22]]
+    )
+  end
 end

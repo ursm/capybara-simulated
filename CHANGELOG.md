@@ -128,6 +128,7 @@
 - A `<fieldset>` of `display: inline` has the width and height it declares.
 - A range input of a percentage height shrinks in a flex column, as in Chrome and Firefox.
 - An `<embed>` with a `type` and no `src` has its box.
+- An item of a percentage size in an intrinsic grid track is aligned by the baseline of its text, as in Chrome and Firefox.
 
 ### Styles
 
