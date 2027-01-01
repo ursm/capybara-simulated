@@ -199,13 +199,18 @@ impl Smil {
         if self.synced == Some((arena.mutations, loaded, now)) && !self.unresolved.get() {
             return;
         }
-        if self.synced.is_none_or(|(mutations, ..)| mutations != arena.mutations) {
+        let moved = self.synced.is_none_or(|(mutations, ..)| mutations != arena.mutations);
+        if moved {
             self.refresh(arena);
         }
         for timeline in self.timing.timelines().collect::<Vec<_>>() {
             self.play(arena, timeline, now);
         }
         self.compose(arena, engine);
+        // (…a font's unit measured in the styles of before the document moved, looked at again in those of after)
+        if moved && self.measures.borrow().iter().any(|measure| UNITS[measure.unit] != "%") {
+            self.look_again.set(true);
+        }
         self.synced = Some((arena.mutations, loaded, now));
     }
     fn play(&mut self, arena: &mut RealmArena, timeline: NodeId, now: f64) {
@@ -371,9 +376,10 @@ impl Smil {
         for (at, sample) in layers {
             let element = &self.elements[*at];
             let (Some(function), Some(animation)) = (&element.function, arena.get(element.id)) else { continue };
-            // (…XLink's `href`, by a prefix declared for it, the `href` of an element that has no other)
-            let name = animation.plain_attr("attributeName").unwrap_or("").trim_ascii();
-            let name = if n.plain_attr("href").is_none() && names_xlink_href(arena, element.id, name) { "href" } else { name };
+            let name = match animation.plain_attr("attributeName").unwrap_or("") {
+                prefixed if prefixed.contains(':') => if names_xlink_href(arena, element.id, prefixed) { "xlink:href" } else { "" },
+                name => name,
+            };
             match &*animation.local_name {
                 "animateMotion" => shown.motion = moved(arena, element.id, function, sample, shown.motion).or(shown.motion),
                 "animateTransform" => {
@@ -404,7 +410,7 @@ impl Smil {
                         };
                         let domain = Attribute { kind, px: &px, apart: copied };
                         let at = values.iter().position(|(of, ..)| of == name).unwrap_or_else(|| {
-                            let own = if name == "href" { n.svg_href() } else { n.plain_attr(name) };
+                            let own = if matches!(name, "href" | "xlink:href") { n.svg_href() } else { n.plain_attr(name) };
                             values.push((name.to_owned(), kind, own.and_then(|own| domain.parse(own)).or_else(|| domain.parse(initial)), false));
                             values.len() - 1
                         });
@@ -622,7 +628,7 @@ pub(crate) fn move_timeline<R>(d: &mut crate::dom::Dom, timeline: NodeId, change
     let answer = change(arena);
     if !arena.smil.elements.is_empty() {
         with(arena, |smil, arena| smil.seek(arena, timeline, now));
-        // (…and looked at as it is there at once, as in Firefox, Chrome waiting for the next frame: `matches()` asks for no update)
+        // (…and looked at as it is there at once: Chrome and Firefox — what asks for no update, `matches()`, too)
         sync_realm(d, cid);
     }
     Some(answer)
@@ -725,6 +731,13 @@ fn add_instance_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
         smil.timing.told_to(id, edge, now.plus(Time::from_ms(offset * 1000.0)), now);
         smil.stale();
     });
+    // (…an instance time "for the current time", as SVG Animations has it, at which it is looked at, as `move_timeline` has a seek's:
+    // Firefox, Chrome waiting for the next frame)
+    let Some(id) = nid_arg(scope, &args, 0) else { return };
+    let d = dom(scope);
+    if let Some(cid) = d.arena.get(id).map(|n| n.realm) {
+        sync_realm(d, cid);
+    }
 }
 // __dom.smilTakeEvents() -> [element, type, iteration, …]: what the calling realm's animation elements are owed, in order, as its
 // rendering update asks.

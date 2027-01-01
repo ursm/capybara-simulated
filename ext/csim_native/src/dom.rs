@@ -594,15 +594,16 @@ impl NodeData {
     }
     // …each it has or is given, by its key.
     pub(crate) fn shown_attributes(&self) -> impl Iterator<Item = (&str, &str)> {
-        let given = self.shown().into_iter().flat_map(|shown| &shown.attributes).filter(|(name, _)| self.plain_attr(name).is_none());
+        let given = self.shown().into_iter().flat_map(|shown| &shown.attributes).filter(|(name, _)| self.get_attr(name).is_none());
         let own = self.attributes.iter().map(|(key, value)| {
             let given = self.given_attr(key).filter(|_| self.attr_ns.iter().all(|(k, _, _)| k != key));
             (key.as_str(), given.unwrap_or(value))
         });
         own.chain(given.map(|(name, value)| (name.as_str(), value.as_str())))
     }
+    // …SVG 2's URL reference attribute (`svg_href`): each of the two by what it shows.
     pub(crate) fn shown_href(&self) -> Option<&str> {
-        self.given_attr("href").or_else(|| self.svg_href())
+        self.shown_attr("href").or_else(|| self.given_attr("xlink:href")).or_else(|| self.ns_attr(XLINK_NS, "href"))
     }
     // SVG 2's URL reference attribute, of an SVG element that has one: its `href`, even an empty one, else its XLink
     // `href`.

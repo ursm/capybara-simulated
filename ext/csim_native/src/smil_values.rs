@@ -300,7 +300,7 @@ pub(crate) fn kind(tag: &str, name: &str) -> Option<(Kind, &'static str)> {
         "side" if tag == "textPath" => (Kind::Keyword(&["left", "right"]), "left"),
         "viewBox" if matches!(tag, "svg" | "symbol" | "view" | "pattern" | "marker") => (Kind::Numbers { count: Count::Four, integers: false }, "0 0 0 0"),
         "preserveAspectRatio" if matches!(tag, "svg" | "symbol" | "view" | "pattern" | "marker" | "image" | "feImage") => (Kind::AspectRatio, "xMidYMid meet"),
-        "href" if gradient || matches!(tag, "use" | "image" | "pattern" | "filter" | "feImage" | "textPath" | "a") => (Kind::Text, ""),
+        "href" | "xlink:href" if gradient || matches!(tag, "use" | "image" | "pattern" | "filter" | "feImage" | "textPath" | "a") => (Kind::Text, ""),
         "target" if tag == "a" => (Kind::Text, ""),
         "gradientUnits" if gradient => (UNITS, "objectBoundingBox"),
         "patternUnits" if tag == "pattern" => (UNITS, "objectBoundingBox"),

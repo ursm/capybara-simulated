@@ -232,13 +232,15 @@ RSpec.describe 'what SVG animation elements show' do
       JS
     end
 
-    it 'has getElementsByClassName go by the class that is written, and the selectors by the one shown' do
-      expect(js(<<~HTML, <<~JS)).to eq([[false, 1, 0], [true, 1, 0], [false, 1, 0]])
-        <svg id=s><rect id=r class=a><set attributeName=class to=b begin=1s dur=2s /></rect></svg>
+    # (…a name asked for anew each time: a list a page holds, both engines renew only as the class that is written changes)
+    it 'has getElementsByClassName go by the class shown, as the selectors do' do
+      expect(js(<<~HTML, <<~JS)).to eq([[true, 1, 0], [false, 0, 1], [true, 1, 0]])
+        <svg id=s><rect id=r class="a0 a2 a4"><set attributeName=class to="b0 b2 b4" begin=1s dur=2s /></rect></svg>
       HTML
-        return at([0, 2, 4], () => [r.matches('.b'), ...['a', 'b'].map((name) => document.getElementsByClassName(name).length)]);
+        s.pauseAnimations();
+        return [0, 2, 4].map((t) => { s.setCurrentTime(t); return [r.matches('.a' + t), ...['a', 'b'].map((name) => document.getElementsByClassName(name + t).length)]; });
       JS
-      # (…a lone surrogate in it too, another attribute animated; and one in a namespace is no class)
+      # (…its own, a lone surrogate in it too, where another attribute is animated; and one in a namespace is no class)
       expect(js(<<~HTML, <<~'JS')).to eq([1, 0, 1, true, 0, false])
         <svg id=s><rect id=r x=0><animate attributeName=x from=1 to=2 dur=100s /></rect></svg>
       HTML
@@ -249,12 +251,53 @@ RSpec.describe 'what SVG animation elements show' do
       JS
     end
 
+    # (…Firefox's, where Chrome waits for the next frame: the text has an instance time "for the current time")
+    it 'is of the new state as beginElement() and endElement() return, for a selector too' do
+      expect(js('<svg id=s><a id=l><set id=a attributeName=href to="/z" begin=indefinite /></a></svg>', <<~JS)).to eq([false, true, false])
+        s.pauseAnimations();
+        const linked = () => l.matches(':link'), before = linked();
+        a.beginElement();
+        const begun = linked();
+        s.setCurrentTime(2);
+        a.endElement();
+        return [before, begun, linked()];
+      JS
+    end
+
     it "animates XLink's href by a prefix that is declared, and nothing by one that is not" do
       {'xmlns:xlink="http://www.w3.org/1999/xlink"' => ['#p', '#q'], '' => ['#p', '#p']}.each do |declared, hrefs|
         expect(js(<<~HTML, 'return at([0, 2], () => u.href.animVal)')).to eq(hrefs)
           <svg id=s #{declared}><use id=u xlink:href="#p"><set attributeName="xlink:href" to="#q" begin=1s dur=2s /></use></svg>
         HTML
       end
+    end
+
+    # (…of an animated `xlink:href` Firefox's, and the text's, which has that one's value wherever there is no `href`: Chrome's is none)
+    it 'has no base value of an XLink href while an animation gives the element the plain one' do
+      {'href' => ['', '/z'], 'xlink:href' => ['/own', '/z']}.each do |name, during|
+        expect(js(<<~HTML, 'return at([0, 2, 4], () => [l.href.baseVal, l.href.animVal])')).to eq([['/own', '/own'], during, ['/own', '/own']]), name
+          <svg id=s xmlns:xlink="http://www.w3.org/1999/xlink"><a id=l xlink:href="/own"><set attributeName="#{name}" to="/z" begin=1s dur=2s /></a></svg>
+        HTML
+      end
+    end
+
+    it 'takes the name of an attribute as it is written, white space too' do
+      expect(js(<<~HTML, "s.pauseAnimations(); return [r.x.animVal.value, style(r, 'fill'), r.transform.animVal.length, r.matches('.b'), l.matches(':link')]")).to eq([1, 'rgb(0, 0, 0)', 0, false, false])
+        <svg id=s><rect id=r x=1><set attributeName=" x " to=9 /><set attributeName=" fill " to=red /><animateTransform attributeName=" transform " from=9 to=9 dur=9s /><set attributeName=" class " to=b /></rect>
+          <a id=l><set attributeName=" href " to="/z" /></a></svg>
+      HTML
+    end
+
+    it "measures a font's unit in the style the element has as it is asked" do
+      expect(js('<svg id=s width=200 height=100></svg>', <<~JS)).to eq([20, 20, 30, 30])
+        s.pauseAnimations();
+        s.innerHTML = '<g id=g style="font-size: 10px"><rect id=r x=0 width=5 height=5><animate attributeName=x from=0 to=2em dur=4s /></rect></g>';
+        g.style.fontSize = '20px';
+        s.setCurrentTime(2);
+        const first = [r.x.animVal.value, r.getBBox().x];
+        g.style.fontSize = '30px';
+        return [...first, r.getBBox().x, r.x.animVal.value];
+      JS
     end
 
     it 'has the transform list an animateTransform makes' do
