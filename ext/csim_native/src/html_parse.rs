@@ -1801,6 +1801,19 @@ impl<'s> Build<'s> {
             }
         }
     }
+    // A fragment's scripts as preparing each at its end tag, where it was connected to nothing, leaves them (HTML "prepare
+    // the script element"): to run once they are inserted, as one `createElement` made is — but for one the markup ended in.
+    fn scripts_to_run(&self, scope: &mut v8::PinScope<'s, '_>) {
+        use crate::script::{SCRIPT_ALREADY_STARTED, SCRIPT_NOT_FORCE_ASYNC, SCRIPT_UNCLOSED};
+        let arena = crate::dom::realm(scope, self.cid);
+        for &id in self.nodes.iter().flatten() {
+            let Some(n) = arena.get(id).filter(|n| n.script_flags & (SCRIPT_ALREADY_STARTED | SCRIPT_UNCLOSED) == SCRIPT_ALREADY_STARTED) else { continue };
+            let force_async = if n.plain_attr("async").is_none() { SCRIPT_NOT_FORCE_ASYNC } else { 0 };
+            if let Some(n) = arena.get_mut_quietly(id) {
+                n.script_flags &= !(SCRIPT_ALREADY_STARTED | force_async);
+            }
+        }
+    }
     // Text into `parent` before `before` (none: last): into the text node there before it, where there is one — a script's
     // script text with it (trusted_types.rs).
     fn text(&mut self, scope: &mut v8::PinScope<'s, '_>, parent: crate::dom::NodeId, text: &str, before: Option<crate::dom::NodeId>) {
@@ -2163,14 +2176,15 @@ impl<'s> Build<'s> {
     }
 }
 
-// __dom.htmlParseFragment(html, wellFormed, contextNid, document, declarative, registry, registryObject, sanitizer) -> [count, nodes…, element, names, flags, …]: HTML's fragment parsing algorithm in the context of an
+// __dom.htmlParseFragment(html, wellFormed, contextNid, document, declarative, registry, registryObject, sanitizer, runScripts) -> [count, nodes…, element, names, flags, …]: HTML's fragment parsing algorithm in the context of an
 // element (none: a body), built by the engine — the nodes
 // in `document`, those in template contents in its inert template document — and answered as the parse's top-level nodes, out
 // of any parent, then the elements the bindings have steps for (`BUILT_*`), each with the names of its attributes whose
 // steps are theirs (undefined for none). With `declarative` (setHTMLUnsafe's), the declarative shadow roots the markup
 // makes are attached; with a `registry` code (ce_reactions.rs: 0 none), the context's registry association, which every
 // element made takes — `registryObject` the registry it names — and with a `sanitizer`, a configuration's text
-// (sanitizer.rs), what that leaves of the markup. [-1] for a parse a panic wound down.
+// (sanitizer.rs), what that leaves of the markup. With `runScripts` its scripts run once they are inserted, else they are
+// already started. [-1] for a parse a panic wound down.
 fn html_parse_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     parser_op(scope, None, &mut rv, &[-1], |scope, rv| {
         let mut standins = StandIns::default();
@@ -2214,6 +2228,9 @@ fn html_parse_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
             return;
         }
         build.finish(scope, None);
+        if args.get(8).is_true() {
+            build.scripts_to_run(scope);
+        }
         // (…the parse's nodes: the children of the root `<html>` it made, taken out of it)
         let arena = crate::dom::realm(scope, cid);
         let html_root = arena.get(root).and_then(|n| n.children.first().copied());

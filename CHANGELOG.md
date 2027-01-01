@@ -510,6 +510,14 @@
 - Each window, frame of another site and worker takes some 9 MB less: V8's snapshot is in memory once, where each had a copy
   (rusty_racer 0.2.11). And one that starts no longer stops the app server's threads while V8 makes it.
 
+### HTML insertion
+
+- **`appendHTML()`, `prependHTML()`, `beforeHTML()`, `afterHTML()` and `replaceWithHTML()`**, and their `Unsafe` counterparts, put
+  sanitized markup, or markup as it is, into an element or a shadow root and beside a node.
+- The `runScripts` option of `setHTMLUnsafe()` and its like has the scripts of the markup run.
+- Trusted Types make the options of a parse too: `createParserOptions`, a policy's and the `default` one's.
+- A script of a `createContextualFragment()` in an XML document does not run.
+
 ### Installation
 
 - The platform gems' extension is optimized by a profile of what it runs: the driver's own work — a visit, a click — takes about a
