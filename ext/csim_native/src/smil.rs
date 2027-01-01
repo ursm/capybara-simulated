@@ -28,10 +28,11 @@ pub(crate) fn is_animation_element(n: &crate::dom::NodeData) -> bool {
 pub(crate) struct Shown {
     pub(crate) attributes: Vec<(String, String)>,
     // …the names of a `class` among them.
-    pub(crate) classes: Vec<stylo_atoms::Atom>,
+    pub(crate) classes: Option<Vec<stylo_atoms::Atom>>,
     pub(crate) motion: Option<Affine>,
 }
 impl Shown {
+    #[cold]
     pub(crate) fn attribute(&self, name: &str) -> Option<&str> {
         self.attributes.iter().find(|(n, _)| n == name).map(|(_, value)| value.as_str())
     }
@@ -53,6 +54,7 @@ pub(crate) struct WithCopies<T> {
 }
 impl<T> WithCopies<T> {
     // …the one that is asked about: a copy's while its `<use>`'s instance is taken.
+    #[cold]
     pub(crate) fn here(&self) -> &T {
         let root = if self.copies.is_empty() { None } else { crate::svg_geometry::copied_from() };
         root.and_then(|root| self.copies.iter().find(|(roots, _)| roots.contains(&root))).map_or(&self.own, |(_, copy)| copy)
@@ -423,7 +425,7 @@ impl Smil {
                 styled.attributes.push((property, text.clone()));
             }
             if name == "class" {
-                shown.classes = text.split_ascii_whitespace().map(stylo_atoms::Atom::from).collect();
+                shown.classes = Some(text.split_ascii_whitespace().map(stylo_atoms::Atom::from).collect());
             }
             shown.attributes.push((name, text));
         }

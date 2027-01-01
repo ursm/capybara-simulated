@@ -572,25 +572,37 @@ impl NodeData {
     pub(crate) fn hyperlink_href(&self) -> Option<&str> {
         if self.ns == ns!(svg) { self.shown_href() } else { self.plain_attr("href") }
     }
-    // What its animation elements show of it, or of the copy of it being taken.
+    // Its style slot, made on first use.
+    #[inline]
+    pub(crate) fn style_slot(&self) -> &crate::style::StyleSlot {
+        self.style.get_or_init(|| Box::new(crate::style::StyleSlot::of(self)))
+    }
+    // What its animation elements show of it, or of the copy of it being taken. (Asked of every element the matcher comes to:
+    // one that nothing animates answers by the field alone.)
+    #[inline]
     pub(crate) fn shown(&self) -> Option<&crate::smil::Shown> {
         self.shown.as_ref().map(|shown| shown.here())
     }
-    // …the value it shows: the one an animation element gives it, or its own.
+    // …the value they give the attribute `local` of it.
+    #[inline]
+    pub(crate) fn given_attr(&self, local: &str) -> Option<&str> {
+        self.shown().and_then(|shown| shown.attribute(local))
+    }
+    // …the one it shows: that, or its own.
     pub(crate) fn shown_attr(&self, local: &str) -> Option<&str> {
-        self.shown().and_then(|shown| shown.attribute(local)).or_else(|| self.plain_attr(local))
+        self.given_attr(local).or_else(|| self.plain_attr(local))
     }
     // …each it has or is given, by its key.
     pub(crate) fn shown_attributes(&self) -> impl Iterator<Item = (&str, &str)> {
         let given = self.shown().into_iter().flat_map(|shown| &shown.attributes).filter(|(name, _)| self.plain_attr(name).is_none());
         let own = self.attributes.iter().map(|(key, value)| {
-            let given = self.shown().and_then(|shown| shown.attribute(key)).filter(|_| self.attr_ns.iter().all(|(k, _, _)| k != key));
+            let given = self.given_attr(key).filter(|_| self.attr_ns.iter().all(|(k, _, _)| k != key));
             (key.as_str(), given.unwrap_or(value))
         });
         own.chain(given.map(|(name, value)| (name.as_str(), value.as_str())))
     }
     pub(crate) fn shown_href(&self) -> Option<&str> {
-        self.shown().and_then(|shown| shown.attribute("href")).or_else(|| self.svg_href())
+        self.given_attr("href").or_else(|| self.svg_href())
     }
     // SVG 2's URL reference attribute, of an SVG element that has one: its `href`, even an empty one, else its XLink
     // `href`.
@@ -3748,11 +3760,11 @@ impl RealmArena {
     }
     // An element's style slot, made on first use.
     pub(crate) fn style_slot(&self, id: NodeId) -> Option<&crate::style::StyleSlot> {
-        self.get(id).filter(|n| n.kind == NodeKind::Element).map(|n| &**n.style.get_or_init(|| Box::new(crate::style::StyleSlot::of(n))))
+        self.get(id).filter(|n| n.kind == NodeKind::Element).map(NodeData::style_slot)
     }
     // Any node's style slot, made on first use — a shadow root's and a document's hold their children's selector flags.
     pub(crate) fn node_style_slot(&self, id: NodeId) -> Option<&crate::style::StyleSlot> {
-        self.get(id).map(|n| &**n.style.get_or_init(|| Box::new(crate::style::StyleSlot::of(n))))
+        self.get(id).map(NodeData::style_slot)
     }
     // An element's style slot if the engine ever made it — none for an element it never styled.
     pub(crate) fn existing_style_slot(&self, id: NodeId) -> Option<&crate::style::StyleSlot> {

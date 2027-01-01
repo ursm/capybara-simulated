@@ -269,8 +269,8 @@ impl StyleSlot {
 
     // `node`'s class names (`node` the element this slot is of), as atoms.
     fn classes<'a>(&'a self, node: &'a crate::dom::NodeData) -> &'a [Atom] {
-        if let Some(shown) = node.shown().filter(|shown| shown.attribute("class").is_some()) {
-            return &shown.classes;
+        if let Some(shown) = node.shown().and_then(|shown| shown.classes.as_ref()) {
+            return shown;
         }
         // SAFETY: no traversal writes the cell while a read of it is held — it is emptied only between traversals.
         unsafe { &*self.classes.get() }.get_or_init(|| node.plain_attr("class").unwrap_or("").split_ascii_whitespace().map(Atom::from).collect())
@@ -5838,7 +5838,12 @@ impl<'a> StyleNode<'a> {
     }
     #[inline]
     fn slot(&self) -> &'a StyleSlot {
-        self.arena().style_slot(self.id).expect("a styled element has a style slot")
+        self.node().style_slot()
+    }
+    #[inline]
+    fn classes(&self) -> &'a [Atom] {
+        let node = self.node();
+        node.style_slot().classes(node)
     }
     #[inline]
     fn data_cell(&self) -> &'a UnsafeCell<Option<ElementDataWrapper>> {
@@ -6212,7 +6217,7 @@ impl<'a> selectors::Element for StyleNode<'a> {
         self.slot().id.as_ref().is_some_and(|own| case.eq(own.as_bytes(), id.as_bytes()))
     }
     fn has_class(&self, name: &AtomIdent, case: CaseSensitivity) -> bool {
-        let mut classes = self.slot().classes(self.node()).iter();
+        let mut classes = self.classes().iter();
         match case {
             CaseSensitivity::CaseSensitive => classes.map(AtomIdent::cast).any(|c| c == name),
             CaseSensitivity::AsciiCaseInsensitive => classes.any(|c| c.eq_ignore_ascii_case(&name.0)),
@@ -6370,7 +6375,7 @@ impl<'a> TElement for StyleNode<'a> {
     where
         F: FnMut(&AtomIdent),
     {
-        for c in self.slot().classes(self.node()) {
+        for c in self.classes() {
             callback(AtomIdent::cast(c));
         }
     }
@@ -6448,10 +6453,12 @@ impl<'a> TElement for StyleNode<'a> {
     fn has_data(&self) -> bool {
         self.arena().style_slot(self.id).is_some_and(|s| unsafe { &*s.data.get() }.is_some())
     }
+    #[inline]
     fn borrow_data(&self) -> Option<ElementDataRef<'_>> {
         let slot = self.arena().style_slot(self.id)?;
         unsafe { &*slot.data.get() }.as_ref().map(|d| d.borrow())
     }
+    #[inline]
     fn mutate_data(&self) -> Option<ElementDataMut<'_>> {
         let slot = self.arena().style_slot(self.id)?;
         unsafe { &*slot.data.get() }.as_ref().map(|d| d.borrow_mut())
