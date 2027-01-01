@@ -99,13 +99,16 @@ impl RealmArena {
     fn first_marker(&mut self, scope: NodeId, asked: &[u16]) -> Option<NodeId> {
         let mut put = Vec::new();
         for id in std::mem::take(&mut self.markers.unread) {
-            let known = self.markers.names.contains_key(&id);
+            // (…one that had a name, moved or renamed: where it was in the order of that is nothing to go by)
+            if let Some(had) = self.markers.names.get(&id).and_then(|name| self.markers.named.get_mut(name)) {
+                had.ordered = None;
+            }
             self.markers.drop_name(id);
             let Some(name) = self.get(id).and_then(marker_name) else { continue };
             let named = self.markers.named.entry(name.clone()).or_default();
             named.ids.insert(id);
             // (…one new to a name asked for put in its place below, as the contents of a patch may hold the next's marker)
-            named.ordered.take_if(|_| known || name != *asked);
+            named.ordered.take_if(|_| name != *asked);
             if name == *asked {
                 put.push(id);
             }

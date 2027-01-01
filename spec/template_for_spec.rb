@@ -234,6 +234,18 @@ RSpec.describe 'template for' do
     expect(html(session, '#a')).to eq('x')
   end
 
+  it 'finds the first marker in the tree, one of them moved while it had no name' do
+    session = page(<<~HTML)
+      <!DOCTYPE html><div id=w><p><?marker name="m"></p><p><?marker name="m"></p><p><?marker name="m"></p><p>4<?marker name="m"></p></div>
+      <template for=m>A</template>
+      <script>var w = document.getElementById('w'), moved = w.children[2].lastChild; moved.data = '';</script>
+      <template for=m>B</template>
+      <script>w.append(moved); moved.data = 'name="m"';</script>
+      <template for=m>C</template>
+    HTML
+    expect(session.evaluate_script('[...w.children].map((p) => p.textContent)')).to eq(['A', 'B', '', '4C'])
+  end
+
   it 'finds its marker among thousands of one name, their patches holding others' do
     count   = 4000
     session = page('<!DOCTYPE html><div id=t></div>')
