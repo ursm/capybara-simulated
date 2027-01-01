@@ -119,6 +119,7 @@
 - In columns, the floats after a `break-after: column` box are in the next column where a block that clears them follows, and that
   block is below them.
 - A link around a block, in vertical writing, has the rectangles the browsers give it.
+- An `IntersectionObserver` in a frame of another site sees only what the page shows of the frame: nothing of one turned on its edge.
 
 ### Styles
 
