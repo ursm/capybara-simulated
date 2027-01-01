@@ -462,10 +462,10 @@ fn stuck_in(arena: &RealmArena, id: NodeId, carried: [f64; 2], port: [f64; 4]) -
     (dx != 0.0 || dy != 0.0).then_some([dx, dy])
 }
 
-// The sticky boxes that carry `id` as scroll container `source` scrolls, the outermost first, itself the last where it is one.
-pub(crate) fn sticky_boxes(arena: &RealmArena, id: NodeId, source: NodeId) -> Vec<NodeId> {
+// The sticky boxes that carry `id` as scroll container `source` scrolls along `axis`, the outermost first, itself the last where it is one.
+pub(crate) fn sticky_boxes(arena: &RealmArena, id: NodeId, source: NodeId, axis: usize) -> Vec<NodeId> {
     let around = std::iter::successors(Some(id), |&at| scrolled_by(arena, at).map(|(p, _)| p)).take_while(|&at| at != source);
-    let mut sticky: Vec<NodeId> = around.filter(|&at| sticky_box(arena, at).is_some() && scroller_around(arena, at).or(arena.layout_root) == Some(source)).collect();
+    let mut sticky: Vec<NodeId> = around.filter(|&at| sticky_box(arena, at).is_some() && scroller_along(arena, at, axis).or(arena.layout_root) == Some(source)).collect();
     sticky.reverse();
     sticky
 }
@@ -556,12 +556,28 @@ pub(crate) fn scroller_around(arena: &RealmArena, id: NodeId) -> Option<NodeId> 
         at = p;
     }
 }
-// The SCROLLPORT a sticky box sticks within, `[x, y, width, height]` in the document coordinates the boxes are in: its
-// nearest scroll container's padding box inset by its padding (Chrome pins a sticky child of a `border: 10px; padding:
-// 20px` scroller 30px in), or the viewport — each from where its own scroll has moved it to.
+// …and the nearest that scrolls along `axis`, past one that clips there, beside an axis it scrolls; None for the viewport.
+fn scroller_along(arena: &RealmArena, id: NodeId, axis: usize) -> Option<NodeId> {
+    let scrolls = |p: NodeId| box_style(arena, p).is_some_and(|s| crate::scroll_boxes::overflows(&s)[axis] != style::computed_values::overflow_x::T::Clip);
+    let around = std::iter::successors(scroller_around(arena, id), |&p| scroller_around(arena, p));
+    around.take_while(|&p| Some(p) != arena.layout_root).find(|&p| scrolls(p))
+}
+// The SCROLLPORT a sticky box sticks within, `[x, y, width, height]` in the document coordinates the boxes are in, each axis
+// that of "the nearest scroll container with a matching scrollable axis" (CSS Positioned Layout 3 §3.4): its padding box
+// inset by its padding (Chrome pins a sticky child of a `border: 10px; padding: 20px` scroller 30px in), or the viewport —
+// each from where its own scroll has moved it to.
 fn scrollport(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
+    let [across, down] = [0, 1].map(|axis| scroller_along(arena, id, axis));
+    let port = port_of(arena, across)?;
+    if across == down {
+        return Some(port);
+    }
+    let [_, y, _, h] = port_of(arena, down)?;
+    Some([port[0], y, port[2], h])
+}
+fn port_of(arena: &RealmArena, scroller: Option<NodeId>) -> Option<[f64; 4]> {
     let root = arena.layout_root?;
-    if let Some(p) = scroller_around(arena, id).filter(|&p| p != root) {
+    if let Some(p) = scroller {
         let pn = arena.get(p)?;
         let [x, y, w, h] = content_box(laid(arena, pn)?);
         return Some([x + pn.scroll[0], y + pn.scroll[1], w, h]);
