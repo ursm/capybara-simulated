@@ -87,6 +87,7 @@ RSpec.describe 'what SVG animation elements show' do
       return [...answers, wide()];
     JS
     expect(js(format(shape, 'width=20', 'by=50%'), ask)).to eq([['60%', 120], ['60%', 240], ['55%', 220]])
+    expect(js(format(shape, 'width=20', 'by=50%'), ask.sub('answers.push(wide());', ''))).to eq([['60%', 120], ['55%', 220]])
     expect(js(format(shape, 'width=10%', 'by=10'), ask).first).to eq(['30', 30])
   end
 
@@ -290,6 +291,14 @@ RSpec.describe 'what SVG animation elements show' do
       it "has #{what}" do
         expect(js("<svg id=s>#{shapes}<use id=u href=#r y=60 /></svg>", 'await wait(50); return [r, u].map((el) => el.getBoundingClientRect().width)')).to eq(widths)
       end
+    end
+
+    # …each length of a sum by the font and the viewport of the copy
+    it 'adds up lengths of its own' do
+      shape = '<rect id=r width=10 height=9><animate attributeName=width %s dur=1s fill=freeze /></rect>'
+      ask   = 's.pauseAnimations(); s.setCurrentTime(2); await wait(50); return [r, u].map((el) => el.getBoundingClientRect().width)'
+      expect(js("<svg id=s width=200 height=100 font-size=10>#{format(shape, 'by=1em')}<use id=u href=#r y=50 font-size=30 /></svg>", ask)).to eq([20, 40])
+      expect(js("<svg id=s width=200 height=100><svg width=40 height=40>#{format(shape, 'by=50%')}</svg><use id=u href=#r y=50 /></svg>", ask)).to eq([30, 110])
     end
 
     it 'is where the original was, but for a transform or a motion in what it copies' do

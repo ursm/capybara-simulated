@@ -378,6 +378,8 @@ pub(crate) type Length = Vec<[f64; 2]>;
 pub(crate) struct Attribute<'a> {
     pub(crate) kind: Kind,
     pub(crate) px: &'a dyn Fn(f64, usize) -> Option<f64>,
+    // Whether what is of two units stays so, for whoever reads it to say how far apart they are: a list's has no sums.
+    pub(crate) apart: bool,
 }
 const NO_UNIT: usize = 0;
 const DEGREES: [f64; 5] = [1.0, 1.0, 180.0 / std::f64::consts::PI, 0.9, 360.0];
@@ -418,12 +420,13 @@ impl Attribute<'_> {
                 return Some(vec![[a * of_a + b * of_b, unit_a]]);
             }
         }
-        let px = self.user_units(a).zip(self.user_units(b)).zip((self.px)(1.0, unit as usize));
+        let apart = matches!(self.kind, Kind::Length(_));
+        let px = if self.apart && apart { None } else { self.user_units(a).zip(self.user_units(b)).zip((self.px)(1.0, unit as usize)) };
         let terms = || [(a, of_a), (b, of_b)].iter().flat_map(|&(length, of)| length.iter().map(move |&[v, unit]| [v * of, unit])).collect();
         match px {
             Some(((a, b), one)) if one == 0.0 => Some(vec![[a * of_a + b * of_b, NO_UNIT as f64]]),
             Some(((a, b), one)) => Some(vec![[(a * of_a + b * of_b) / one, unit]]),
-            None => matches!(self.kind, Kind::Length(_)).then(terms),
+            None => apart.then(terms),
         }
     }
     // A math function's: in user units, and what of it is a percentage apart where that has none yet.
@@ -608,7 +611,7 @@ mod tests {
     // What `attrs` make of an attribute of the kind `kind` that is `under`, at each of `points`.
     fn shown(kind: Kind, under: &str, attrs: &[(&str, &'static str)], points: &[(f64, u64)]) -> Vec<String> {
         let px = |number: f64, unit: usize| Some(number * [1.0, 2.0, 16.0][unit.min(2)]);
-        let domain = Attribute { kind, px: &px };
+        let domain = Attribute { kind, px: &px, apart: false };
         let base = domain.parse(under);
         let Some(f) = function("animate", attrs) else { return vec!["none".to_owned()] };
         points.iter().map(|&(p, i)| f.show(&domain, &at(p, i), base.as_ref()).map_or("none".to_owned(), |v| domain.text(&v))).collect()
@@ -652,6 +655,14 @@ mod tests {
     fn a_length_is_in_the_unit_it_comes_from_then_in_the_one_it_goes_to() {
         assert_eq!(shown(LENGTH, "0", &[("from", "0"), ("to", "10em")], &[(0.25, 0), (0.5, 0)]), ["40", "80"]);
         assert_eq!(shown(Kind::Lengths(Axis::Horizontal), "1 2 3", &[("by", "10")], &HALVES), ["1 2 3", "6 2 3", "8.5 2 3"]);
+    }
+
+    #[test]
+    fn a_length_of_two_units_stays_apart_where_that_is_asked() {
+        let domain = Attribute { kind: LENGTH, px: &|number, _| Some(number), apart: true };
+        let [ten, twice] = ["10", "2em"].map(|text| domain.parse(text).unwrap());
+        assert_eq!(domain.text(&domain.sum(&ten, &twice).unwrap()), "calc(10px + 2em)");
+        assert_eq!(domain.text(&domain.mix(&ten, &twice, 0.25).unwrap()), "calc(7.5px + 0.5em)");
     }
 
     #[test]

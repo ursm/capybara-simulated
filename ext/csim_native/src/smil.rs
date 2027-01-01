@@ -44,8 +44,8 @@ pub(crate) struct StyledBy {
     pub(crate) properties: Vec<(&'static str, Vec<(Rc<Function>, Sample)>)>,
 }
 
-// What animations come to on an element; and on its copy in the instance a `<use>` makes of an element some of them are not in,
-// with the elements they are so short of: a copy has the animations that were copied with it (Chrome and Firefox).
+// What animations come to on an element; and on its copy in the instance a `<use>` makes of any of some elements it is in, where that
+// is something else: a copy has the animations that were copied with it, and a font and a viewport of its own (Chrome and Firefox).
 #[derive(Clone, PartialEq, Debug, Default)]
 pub(crate) struct WithCopies<T> {
     pub(crate) own: T,
@@ -87,6 +87,8 @@ pub(crate) struct Smil {
     synced: Option<(u64, bool, f64)>,
     // …and whether some percentage had nothing laid out to be of, which is looked at again.
     unresolved: std::cell::Cell<bool>,
+    // …and whether what lengths of two units come to went by the layout or a font, which a frame looks at again.
+    relative: std::cell::Cell<bool>,
     // The time each timeline was played to.
     played: FxHashMap<NodeId, Time>,
     events: Vec<(NodeId, Happening)>,
@@ -216,6 +218,7 @@ impl Smil {
     // began last on top — of two that began together the one timed by the other, or the later in the document.
     fn compose(&mut self, arena: &mut RealmArena, mut engine: Option<&mut StyleEngine>) {
         self.unresolved.set(false);
+        self.relative.set(false);
         let mut targets: FxHashMap<NodeId, Vec<(usize, Sample)>> = FxHashMap::default();
         for (at, element) in self.elements.iter().enumerate() {
             let time = self.timing.get(element.id).and_then(|t| self.played.get(&t.timeline).copied());
@@ -227,8 +230,12 @@ impl Smil {
         let mut shown = FxHashSet::default();
         for (target, mut layers) in targets {
             self.stack(&mut layers);
-            let layers = WithCopies { copies: self.copied_layers(arena, target, &layers), own: layers };
-            let on = layers.map(|layers| self.shown_on(arena, target, layers));
+            let before = self.relative.replace(false);
+            let own = self.shown_on(arena, target, &layers, false);
+            let copies = self.copied_layers(arena, target, &layers, self.relative.get());
+            let copies = copies.into_iter().map(|(roots, layers)| (roots, self.shown_on(arena, target, &layers, true))).collect();
+            self.relative.set(before || self.relative.get());
+            let on = WithCopies { own, copies };
             let (shows, by) = (on.map(|(shows, _)| shows.clone()), on.map(|(_, by)| by.clone()));
             if by.own != StyledBy::default() {
                 styled.insert(target, by);
@@ -249,20 +256,26 @@ impl Smil {
             arena.mutations += 1;
         }
     }
-    // …those of them that are in each element round `target` which not all are in, one that a `<use>` may copy.
-    fn copied_layers(&self, arena: &RealmArena, target: NodeId, layers: &[(usize, Sample)]) -> Vec<(Vec<NodeId>, Vec<(usize, Sample)>)> {
-        let mut copies: Vec<(Vec<NodeId>, Vec<(usize, Sample)>)> = Vec::new();
-        for root in std::iter::successors(Some(target), |&id| arena.get(id)?.parent) {
-            let copied: Vec<_> = layers.iter().filter(|(at, _)| arena.shadow_including_inclusive_ancestor(root, self.elements[*at].id)).copied().collect();
-            if copied.len() == layers.len() {
-                break;
-            }
-            match copies.last_mut().filter(|(_, last)| last.len() == copied.len()) {
-                Some((roots, _)) => roots.push(root),
-                None => copies.push((vec![root], copied)),
-            }
+    // …those of them that are in each element round `target`, which a `<use>` may copy: of the ones not all are in, or, `all`, of every
+    // one.
+    fn copied_layers(&self, arena: &RealmArena, target: NodeId, layers: &[(usize, Sample)], all: bool) -> Vec<(Vec<NodeId>, Vec<(usize, Sample)>)> {
+        let around = |id: NodeId| std::iter::successors(Some(id), |&id| arena.get(id)?.parent);
+        let inside = |&(at, _): &(usize, Sample)| arena.get(self.elements[at].id).is_some_and(|n| n.parent == Some(target));
+        if !all && layers.iter().all(inside) {
+            return Vec::new();
         }
-        copies
+        let roots: Vec<NodeId> = around(target).collect();
+        // (…the innermost that each is in: as many out of the target as the two have elements round them in common)
+        let innermost = |(at, _): &(usize, Sample)| {
+            let own: Vec<NodeId> = around(self.elements[*at].id).collect();
+            roots.len() - roots.iter().rev().zip(own.iter().rev()).take_while(|(a, b)| a == b).count()
+        };
+        let layers: Vec<(usize, (usize, Sample))> = layers.iter().map(|layer| (innermost(layer), *layer)).collect();
+        let mut bounds: Vec<usize> = layers.iter().map(|&(from, _)| from).chain([0]).chain(all.then_some(roots.len())).collect();
+        bounds.sort_unstable();
+        bounds.dedup();
+        let copied = |from: usize| layers.iter().filter(|(innermost, _)| *innermost <= from).map(|(_, layer)| *layer).collect();
+        bounds.windows(2).map(|span| (roots[span[0]..span[1]].to_vec(), copied(span[0]))).collect()
     }
     // The layers of a target, in the document's order, put in the sandwich's.
     fn stack(&self, layers: &mut [(usize, Sample)]) {
@@ -282,7 +295,8 @@ impl Smil {
             }
         }
     }
-    fn shown_on(&self, arena: &RealmArena, target: NodeId, layers: &[(usize, Sample)]) -> (Shown, StyledBy) {
+    // What `layers` come to on `target`, or, `copied`, on a copy of it.
+    fn shown_on(&self, arena: &RealmArena, target: NodeId, layers: &[(usize, Sample)], copied: bool) -> (Shown, StyledBy) {
         let (mut shown, mut styled) = (Shown::default(), StyledBy::default());
         let Some(n) = arena.get(target) else { return (shown, styled) };
         let tag = &*n.local_name;
@@ -329,7 +343,11 @@ impl Smil {
                             }
                             unit => lengths.unit(unit).map(|px| number * px),
                         };
-                        let domain = Attribute { kind, px: &px };
+                        let px = |number: f64, unit: usize| {
+                            self.relative.set(self.relative.get() || !UNITS[unit].is_empty());
+                            px(number, unit)
+                        };
+                        let domain = Attribute { kind, px: &px, apart: copied };
                         let at = values.iter().position(|(of, ..)| of == name).unwrap_or_else(|| {
                             let own = if name == "href" { n.svg_href() } else { n.plain_attr(name) };
                             values.push((name.to_owned(), kind, own.and_then(|own| domain.parse(own)).or_else(|| domain.parse(initial)), false));
@@ -352,7 +370,7 @@ impl Smil {
         }
         for (name, kind, value, _) in values.into_iter().filter(|(.., animated)| *animated) {
             let Some(value) = value else { continue };
-            let text = Attribute { kind, px: &|_, _| None }.text(&value);
+            let text = Attribute { kind, px: &|_, _| None, apart: false }.text(&value);
             if let Some(property) = crate::hints::geometry_property(tag, &name) {
                 styled.attributes.push((property, text.clone()));
             }
@@ -651,9 +669,18 @@ fn add_instance_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
         smil.stale();
     });
 }
-// __dom.smilTakeEvents() -> [element, type, iteration, …]: what the calling realm's animation elements are owed, in order.
+// __dom.smilTakeEvents() -> [element, type, iteration, …]: what the calling realm's animation elements are owed, in order, as its
+// rendering update asks — by whose layout what goes by one is looked at again.
 fn take_events_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
+    if dom(scope).arena.realm_state(cid).is_some_and(|s| s.smil.relative.get()) {
+        if crate::walk_ops::lay_out_shown(scope, cid).is_err() {
+            return;
+        }
+        if let Some(arena) = dom(scope).arena.enter_known(cid) {
+            arena.smil.unresolved.set(true);
+        }
+    }
     let Some(arena) = dom(scope).arena.enter_known(cid) else { return };
     if arena.smil.events.is_empty() {
         return;
