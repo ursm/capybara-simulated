@@ -239,6 +239,70 @@ RSpec.describe 'Media element state' do
     expect(s.evaluate_script('[sourcedSync, sourced.networkState, sourcedEvents.join()]')).to eq([3, 3, 'emptied,loadstart'])
   end
 
+  # HTML: "the user agent must queue a microtask that runs the following steps"; Chrome 159 and Firefox 162 both select once
+  # the task is over, the microtasks queued later and the listeners still to come run, and ahead of a timer set next.
+  it 'selects a resource once the task is over' do
+    s = media_session
+    s.execute_script(<<~'JS')
+      window.log = [];
+      window.v = document.createElement('video');
+      window.note = (at) => log.push(at + v.networkState + v.currentSrc.split('/').pop());
+      v.src = '/m.webm';
+      queueMicrotask(() => { note('m'); queueMicrotask(() => note('mm')); });
+      setTimeout(() => note('t'));
+    JS
+    poll_until { s.evaluate_script('log.length') == 3 }
+    expect(s.evaluate_script('log')).to eq(%w[m3 mm3 t2m.webm])
+
+    s.execute_script(<<~'JS')
+      log.length = 0;
+      requestAnimationFrame(() => { v.src = '/m.webm?2'; });
+      requestAnimationFrame(() => { note('frame'); setTimeout(() => note('t')); });
+    JS
+    poll_until { s.evaluate_script('log.length') == 2 }
+    expect(s.evaluate_script('log')).to eq(['frame3m.webm', 't2m.webm?2'])
+
+    # (…those of several elements in the order they were asked for, and of one that a frame gone since made)
+    s.execute_script(<<~'JS')
+      log.length = 0;
+      const video = (of, name) => {
+        const e = of.createElement('video');
+        e.onloadstart = () => log.push(name);
+        e.src = '/m.webm';
+        return document.body.appendChild(e);
+      };
+      const frame = document.body.appendChild(document.createElement('iframe'));
+      video(document, 'a');
+      window.framed = video(frame.contentDocument, 'framed');
+      video(document, 'b');
+      frame.remove();
+    JS
+    poll_until { s.evaluate_script("log.includes('b')") }
+    expect(s.evaluate_script("[log.filter((name) => name !== 'framed').join(), framed.currentSrc.split('/').pop()]")).to eq(%w[a,b m.webm])
+  end
+
+  # …so what a parsed element selects waits for the scripts the parser goes on to in the task: both.
+  it 'selects what a parsed element has once the scripts after it have run' do
+    page = <<~HTML
+      <!DOCTYPE html><meta charset=utf-8><body>
+      <video id=v src="/a.webm"></video><video id=w><source id=c type="video/webm"></video>
+      <script>
+        window.log = [v.networkState + v.currentSrc];
+      </script><p>x</p><script>
+        log.push(v.networkState + v.currentSrc);
+        v.src = '/b.webm';
+        c.src = '/c.webm';
+      </script>
+    HTML
+    requests = []
+    s = simulated_session(lambda {|env|
+      env['PATH_INFO'] == '/' ? [200, {'content-type' => 'text/html'}, [page]] : (requests << env['PATH_INFO']; [404, {'content-type' => 'text/plain'}, ['no']])
+    }).tap {|session| session.visit '/' }
+
+    expect(s.evaluate_script('log')).to eq(%w[3 3])
+    expect(requests.grep(/webm/).uniq).to contain_exactly('/b.webm', '/c.webm')
+  end
+
   # A page that serves a video at `/m.webm` (any query) and a 404 elsewhere, `requests` the paths and queries it was
   # asked for.
   def media_session(requests = [])

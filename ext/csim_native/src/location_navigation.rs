@@ -289,6 +289,11 @@ fn navigate(scope: &mut v8::PinScope<'_, '_>, cid: i32, begun: Begun) -> Option<
         }
         return Some(());
     }
+    // (…in place of the document's declarative refresh — but one handed to external software: Firefox 162, Chrome 159 letting
+    // go of the refresh all the same)
+    if begun.initiator.is_some() && !crate::navigation_fetch::hands_off(&begun.url) {
+        realm(scope, cid).cancel_refresh(cid);
+    }
     // A frame's is its container's to plan, so the child realm is never disposed while its own Location's setter is on the
     // stack…
     if framed {

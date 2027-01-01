@@ -172,6 +172,10 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 }
 
 impl ScriptLists {
+    // Whether the parser's script prepared `id` is still to run.
+    pub(crate) fn has_prepared(&self, id: u32) -> bool {
+        self.prepared.iter().any(|p| p.id == id)
+    }
     // Whether the element `el` is one it waits on: a style sheet's owner whose sheet is still to come in, a script prepared and
     // still to run — what blocks rendering for as long, where it does (render_blocking.rs).
     pub(crate) fn holds(&self, el: NodeId) -> bool {

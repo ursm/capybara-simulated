@@ -295,6 +295,16 @@ RSpec.describe '::details-content' do
     expect(heights).to eq(details.transform_values { [20] * 5 })
   end
 
+  # Chrome 159's figure; Firefox 162's marker is 4px wider.
+  it 'is as wide as the summary a browser makes, where it has none of its own' do
+    css = 'body { font: 16px serif } details { float: left; clear: left }'
+    s = visited('<details></details><details open>a</details><details style="display: inline-block"></details>', css)
+    expect(s.evaluate_script('Array.from(document.querySelectorAll("details"), (d) => d.offsetWidth)')).to eq([62, 62, 62])
+    # (…the spacing of its label's letters alone, the case they are put in, unkerned, and the indent of its line)
+    styled = ['text-transform: uppercase', 'text-indent: 20px', 'word-spacing: 20px', 'letter-spacing: 3px'].map {|style| %(<details style="#{style}"></details>) }
+    expect(visited(styled.join, css).evaluate_script('Array.from(document.querySelectorAll("details"), (d) => d.offsetWidth)')).to eq([83, 82, 62, 83])
+  end
+
   it 'is painted, its opacity over all it holds, with its own `::after`' do
     css = <<~CSS
       ::details-content { background: #0f0; opacity: .5; height: 60px }

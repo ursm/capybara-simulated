@@ -106,6 +106,17 @@ RSpec.describe 'render blocking' do
 
     expect(log_of(%(#{body}<link rel="stylesheet" href="/slow.css" onload="log.push('sheet')"><body>text))).to                              start_with('sheet')
     expect(log_of(%(#{body}<link rel="expect" href="#z" blocking="render"><body>text<script src="/slow.js"></script><p id="z">end</p>))).to start_with('ran')
+    expect(log_of(%(#{body}<script src="/slow.js"></script><body>text))).to                                                                 start_with('ran')
+  end
+
+  # (…the observer's callback run at the script's end tag, ahead of its preparation: WPT remove-attr-script-keeps-blocking.html)
+  it "holds a page whose mutation observer made its body to the script whose end tag it ran at" do
+    observer = <<~JS
+      new MutationObserver(() => { if (document.getElementById('z') && !document.body) document.body = document.createElement('body') })
+        .observe(document, {childList: true, subtree: true})
+    JS
+
+    expect(log_of(%(<script>#{observer}</script><script id="z" src="/slow.js"></script><body>text))).to start_with('ran')
   end
 
   # HTML: a document "allows adding render-blocking elements", and is so render-blocked, while "the body element of document is
@@ -171,6 +182,13 @@ RSpec.describe 'render blocking' do
     expect(log_of("#{script}<script>s.blocking = ''</script>")).to eq(%w[frame ran load])
     # (…one out of the document: the text, and Chrome; Firefox holds on)
     expect(log_of("#{script}<script>s.remove()</script>")).to      start_with('frame')
+  end
+
+  it 'holds a page to the script its parser waits on in the head, taken out or put in the body meanwhile' do
+    ['remove()', 'parentNode.nextSibling.append(s)'].each do |move|
+      body = "document.documentElement.append(document.createElement('body'))"
+      expect(log_of(%(<script>#{body}; setTimeout(() => s.#{move}, 50)</script><script id="s" src="/slow.js"></script>))).to start_with('ran')
+    end
   end
 
   it 'holds a page whose script made its body to the script its parser waits on in the head' do

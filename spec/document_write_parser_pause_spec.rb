@@ -351,4 +351,60 @@ RSpec.describe 'a script document.write wrote that is not ready' do
       </script>
     HTML
   end
+
+  # …and what a MutationObserver writes as the parser pops a `<script>` takes the document's place before that is run: the microtask
+  # checkpoint at a script's end tag, before "prepare the script element" (HTML §13.2.6.4.8; Chrome 159, Firefox 162).
+  it "writes from a MutationObserver's callback as a script ends, which is not run" do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!DOCTYPE html><meta charset=utf-8><script>
+      new MutationObserver((records, observer) => {
+        if (!document.getElementById('ended')) return;
+        observer.disconnect();
+        document.write('<p>written</p>');
+        document.close();
+      }).observe(document.documentElement, {childList: true, subtree: true});
+      </script>
+      <p>first</p><script id=ended>window.ran = true;</script>
+    HTML
+    session.visit '/'
+    expect(session.evaluate_script('[document.body.innerHTML, window.ran]')).to eq(['<p>written</p>', nil])
+  end
+
+  # …"if […] the JavaScript execution context stack is empty": not within a script's own `write`.
+  it "calls no MutationObserver at a script's end a script writes" do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!DOCTYPE html><meta charset=utf-8><script>
+      window.seen = [];
+      new MutationObserver(() => {
+        if (document.getElementById('a') && !seen.includes('observed')) seen.push('observed');
+      }).observe(document, {childList: true, subtree: true});
+      document.write('<p id=a></p><script type="text/template"><\\/script>');
+      seen.push('data block written');
+      document.write('<script>seen.push("run")<\\/script>');
+      seen.push('script written');
+      </script>
+    HTML
+    session.visit '/'
+    expect(session.evaluate_script('seen')).to eq(['data block written', 'run', 'script written', 'observed'])
+  end
+
+  # (…which is not in the document yet: HTML cleans up after the callback with the checkpoint)
+  it 'runs the microtasks of a connectedCallback before the script after it' do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!DOCTYPE html><meta charset=utf-8><script>
+      window.seen = [];
+      customElements.define('x-a', class extends HTMLElement {
+        connectedCallback() {
+          Promise.resolve().then(() => {
+            const script = document.getElementById('s');
+            seen.push(`microtask ${script}`);
+            script?.remove();
+          });
+        }
+      });
+      </script><x-a></x-a><script id="s">seen.push('script')</script>
+    HTML
+    session.visit '/'
+    expect(session.evaluate_script('seen')).to eq(['microtask null', 'script'])
+  end
 end

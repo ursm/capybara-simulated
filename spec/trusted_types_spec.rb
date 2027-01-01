@@ -316,6 +316,24 @@ RSpec.describe 'Trusted Types' do
     JS
   end
 
+  # Chrome 159 alike; Firefox 162 asks the policy nothing of it, and runs nothing either.
+  it "runs no javascript: URL of a frame its default policy removed" do
+    session = visit("require-trusted-types-for 'script'")
+    expect(session.evaluate_async_script(<<~JS)).to eq([0, 0, false])
+      const [done] = arguments;
+      const frame  = document.createElement('iframe');
+      let loads = 0;
+      window.ran   = 0;
+      frame.onload = () => { loads++; };
+      frame.src    = 'javascript:parent.ran++';
+      document.body.append(frame);
+      const policy = {createScript: (s) => { frame.remove(); return s; }};
+      trustedTypes.createPolicy('default', policy);
+      frame.contentWindow.trustedTypes.createPolicy('default', policy);
+      setTimeout(() => done([ran, loads, frame.isConnected]), 100);
+    JS
+  end
+
   # What a user does, and what the driver runs, is no script of the page's.
   it "leaves the driver's own scripts and a user's input alone" do
     session = visit("require-trusted-types-for 'script'", '<div id="e" contenteditable>x</div><input id="i">')

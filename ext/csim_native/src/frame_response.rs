@@ -226,6 +226,10 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
         FrameSource::Javascript(url) => {
             let parsed = realm(scope, cid).frame_place(container).is_some();
             r.javascript = crate::javascript_urls::allowed(scope, cid, &url, Some(container), parsed).map(|url| crate::url_ops::javascript_url_source(&url));
+            // (…nothing in a frame the default Trusted Types policy took out of its document as it was asked: Chrome)
+            if !realm(scope, cid).is_connected(container) {
+                return Ok(code(scope, FRAME_KEPT, 0.0));
+            }
             r.url = url;
         }
         FrameSource::Fetch(url) => {

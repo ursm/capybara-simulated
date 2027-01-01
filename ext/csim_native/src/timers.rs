@@ -169,6 +169,8 @@ pub(crate) struct EventLoop {
     // that leaves the agent carries.
     pub(crate) agent_epoch: Option<f64>,
     seq: u64,
+    // …and that of the tasks queued to run next (`queue_next`), all ahead of it (`IN_SEQUENCE`).
+    next: u64,
     // The tasks it has taken, and the `BEHIND` ones queued — their realm, their key — each with that count as it last was
     // not due, what its wait is counted from (one gone with its realm found out by the next `step_past_behind`).
     tasks_run: u64,
@@ -210,6 +212,9 @@ pub(crate) struct EventLoop {
     asked: bool,
 }
 
+// Where the event loop's sequence begins, past the tasks queued to run next.
+const IN_SEQUENCE: u64 = 1 << 40;
+
 impl EventLoop {
     // The time what it schedules now counts from: its clock's, or where it is led to (`led`).
     pub(crate) fn now(&self) -> f64 {
@@ -223,8 +228,8 @@ impl EventLoop {
     // bring (`SPECULATIVE`), each after the tasks queued by now and before any queued from now on — as many as
     // `SPECULATIVE_PLACES`, past which they are queued as any task is (script_fetch.rs `parserBegins`).
     pub(crate) fn reserve_speculative(&mut self) -> std::ops::Range<u64> {
-        let from = self.seq + 1;
-        self.seq += SPECULATIVE_PLACES;
+        let from = self.seq.max(IN_SEQUENCE) + 1;
+        self.seq = from + SPECULATIVE_PLACES - 1;
         from..self.seq + 1
     }
     // A realm's list, or the realms, changed: the task due first is to be found again.
@@ -232,7 +237,7 @@ impl EventLoop {
         self.first.set(None);
     }
     fn next_seq(&mut self) -> u64 {
-        self.seq += 1;
+        self.seq = self.seq.max(IN_SEQUENCE) + 1;
         self.seq
     }
 }
@@ -1147,6 +1152,18 @@ pub(crate) fn queue_task_in(scope: &mut v8::PinScope<'_, '_>, task: v8::Local<'_
 // with whatever else is due now (a `storage` event's: HTML "queue a global task on the DOM manipulation task source",
 // storage_areas.rs). Its key; none for a realm that takes no tasks.
 pub(crate) fn queue_task_at(scope: &mut v8::PinScope<'_, '_>, realm: i32, task: v8::Local<'_, v8::Function>, args: &[v8::Local<'_, v8::Value>]) -> Option<i64> {
+    queue_at(scope, realm, task, args, false)
+}
+// …one that runs next, ahead of whatever else is due now but those queued so before it: the end of the task that queues it, for
+// what both browsers leave until then (media.rs `select_soon`) — on the event loop of the realm's top-level document, which a frame
+// gone meanwhile takes none from.
+pub(crate) fn queue_next(scope: &mut v8::PinScope<'_, '_>, realm: i32, task: v8::Local<'_, v8::Function>) -> Option<i64> {
+    let arena = &mut dom(scope).arena;
+    let top = arena.top_level_realm(realm);
+    let realm = if arena.takes_timers(top) { top } else { realm };
+    queue_at(scope, realm, task, &[], true)
+}
+fn queue_at(scope: &mut v8::PinScope<'_, '_>, realm: i32, task: v8::Local<'_, v8::Function>, args: &[v8::Local<'_, v8::Value>], next: bool) -> Option<i64> {
     let handler = v8::Global::new(scope, v8::Local::<v8::Value>::from(task));
     let list: v8::Local<v8::Value> = v8::Array::new_with_elements(scope, args).into();
     let list = v8::Global::new(scope, list);
@@ -1160,7 +1177,13 @@ pub(crate) fn queue_task_at(scope: &mut v8::PinScope<'_, '_>, realm: i32, task: 
     let key = arena.task_keys.last;
     arena.task_keys.realms.insert(key, realm);
     let due = arena.event_loop.clock;
-    let seq = arena.task_place(realm, false);
+    let seq = if next {
+        let event_loop = &mut arena.event_loop;
+        (event_loop.next, event_loop.seq) = (event_loop.next + 1, event_loop.seq.max(IN_SEQUENCE));
+        event_loop.next
+    } else {
+        arena.task_place(realm, false)
+    };
     arena.event_loop.changed();
     let timer = Timer { due, turn: IN_TURN, seq, handler, args: Some(list), period: None, nesting: 0, held: false, ready };
     arena.enter(realm).timers.add(key, timer);

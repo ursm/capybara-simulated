@@ -119,7 +119,7 @@ const PICKER: u32 = 1 << 2; // an input whose activation shows a picker: the use
 const IMAGE: u32 = 1 << 3; // an image button: the coordinate its click selected
 const SUBMIT: u32 = 1 << 4; // a submit button: its form owner submitted
 const RESET: u32 = 1 << 5; // a reset button: its form owner reset
-const SUMMARY: u32 = 1 << 6; // the summary for its details: those toggled
+const SUMMARY: u32 = 1 << 6; // the summary for its details, or a details element clicked on the one it lacks: those toggled
 const INVOKER: u32 = 1 << 7; // a command or popover invoker that activated no form: its command
 const LABEL: u32 = 1 << 8; // a label clicked on itself or on what of it is no interactive content: its control clicked
 const HYPERLINK: u32 = 1 << 9; // a hyperlink outside an editing host: followed
@@ -170,6 +170,8 @@ fn activation_steps(arena: &RealmArena, act: NodeId, target: Option<NodeId>, was
             if arena.is_details_summary(act) {
                 steps |= SUMMARY;
             }
+        } else if arena.lacks_summary(act) {
+            steps |= SUMMARY;
         } else if form.is_none() && invocation(arena, act, target).is_some() {
             steps |= INVOKER;
         }

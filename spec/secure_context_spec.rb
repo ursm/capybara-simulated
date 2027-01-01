@@ -220,6 +220,22 @@ RSpec.describe 'a secure context' do
     end
   end
 
+  # CryptoKey is a secure context's alone: HTML StructuredDeserialize, "If the interface identified by interfaceName is not exposed in
+  # targetRealm, then throw a "DataCloneError" DOMException".
+  it 'reads no CryptoKey sent to a context not secure, which hears a messageerror', :every_host_local do
+    heard = %w[http://a.test/ http://localhost/framed-local].map {|opener|
+      session.visit(opener)
+      session.execute_script("window.heard = []; for (const type of ['message', 'messageerror']) addEventListener(type, (e) => heard.push(type, String(e.data)))")
+      popup = session.window_opened_by { session.execute_script("open('http://localhost/frame')") }
+      session.within_window(popup) do
+        expect(session).to have_css('p')
+        session.execute_script("crypto.subtle.generateKey({name: 'HMAC', hash: 'SHA-256'}, true, ['sign']).then((key) => opener.postMessage(key, '*'))")
+      end
+      session.evaluate_async_script("const done = arguments[0], look = () => heard.length ? done(heard) : setTimeout(look, 10); look()")
+    }
+    expect(heard).to eq([%w[messageerror null], ['message', '[object CryptoKey]']])
+  end
+
   # (…no stand-in where a suite names the same host itself)
   it 'is not `http://www.example.com` where `app_host` names it' do
     previous = Capybara.app_host

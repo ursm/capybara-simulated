@@ -841,12 +841,12 @@ fn key_scroll_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
         _ => scroll_move(scope, cid, p, to),
     };
 }
-// __dom.wheelScroll(nid, dx, dy) -> whether anything scrolled: the scroll a wheel turned by (dx, dy) over `nid` makes, as its
-// `wheel` event's default action: of the nearest box out from it a user scrolls along an axis it is turned in, and which has a
-// way to go there.
+// __dom.wheelScroll(nid, dx, dy, x, y) -> whether anything scrolled: the scroll a wheel turned by (dx, dy) at the viewport point
+// (x, y) over `nid` makes, as its `wheel` event's default action: of the nearest box out from it — from the box it generates
+// there, a `::before` that scrolls — a user scrolls along an axis it is turned in, and which has a way to go there.
 fn wheel_scroll_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = nid_arg(scope, &args, 0) else { return };
-    let by = point_arg(scope, &args, 1);
+    let (by, [x, y]) = (point_arg(scope, &args, 1), point_arg(scope, &args, 3));
     let cid = realm_id(scope);
     if lay_out_scroller(scope, cid, id).is_err() {
         return;
@@ -860,7 +860,8 @@ fn wheel_scroll_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
         });
         (to != [None; 2]).then_some((p, to))
     };
-    let Some((p, to)) = scrolled_from(arena, id).find_map(goes) else { return rv.set_bool(false) };
+    let generated = arena.get(id).and_then(|n| n.generated_boxes().find(|&g| rendered_box(arena, g).is_some_and(|[left, top, w, h]| x >= left && x < left + w && y >= top && y < top + h)));
+    let Some((p, to)) = scrolled_from(arena, generated.unwrap_or(id)).find_map(goes) else { return rv.set_bool(false) };
     let to = snapped(arena, p, to, Aim::Way);
     relative_move(scope, cid, p, to);
     rv.set_bool(true);

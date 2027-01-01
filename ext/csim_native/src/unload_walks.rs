@@ -362,7 +362,10 @@ impl RealmArena {
             }
             let step = if requests {
                 ABORT_REQUESTS
-            } else if at_once || self.document_states.lifecycle(doc).is_parsing() {
+            } else if at_once {
+                self.cancel_refresh(realm);
+                ABORT_NOW
+            } else if self.document_states.lifecycle(doc).is_parsing() {
                 ABORT_NOW
             } else {
                 ABORT_TASK
@@ -379,6 +382,9 @@ impl RealmArena {
             return None;
         }
         walk.kind = Kind::Abort { requests: false, root_done: true, at_once };
+        if at_once {
+            self.cancel_refresh(root);
+        }
         Some((root, ABORT_NOW))
     }
     // Every walk and build begun after number `mark` still open ended — none should be: the host's entry into the isolate
