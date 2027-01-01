@@ -7,6 +7,7 @@
 // `beginElement()` are kept, until the timeline is seeked back ("Resetting element state").
 
 use crate::dom::NodeId;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 // A time or a duration of a timeline, in microseconds: sums are exact, so two elements timed to meet do.
@@ -52,7 +53,7 @@ pub(crate) enum Edge {
     End,
 }
 
-// One condition of a begin or end list. What has no time of its own, `indefinite`, is in none of these.
+// One condition of a begin or end list.
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) enum Condition {
     Offset(Time),
@@ -60,6 +61,8 @@ pub(crate) enum Condition {
     // An event of the element `base` names, or of the animation's target.
     Event { base: Option<String>, name: String, offset: Time },
     Repeat { base: String, count: u64, offset: Time },
+    // …which begins nothing, and as an end is after every other.
+    Indefinite,
 }
 
 fn digits(s: &str) -> Option<f64> {
@@ -155,7 +158,7 @@ fn condition(s: &str) -> Option<Condition> {
         (Some(base), "begin", None) => Some(Condition::Sync { base, edge: Edge::Begin, offset }),
         (Some(base), "end", None) => Some(Condition::Sync { base, edge: Edge::End, offset }),
         (Some(base), "repeat", Some(n)) => Some(Condition::Repeat { base, count: digits(n)? as u64, offset }),
-        (None, "indefinite", None) => None,
+        (None, "indefinite", None) => Some(Condition::Indefinite),
         (base, _, None) => Some(Condition::Event { base, name, offset }),
         _ => None,
     }
@@ -234,7 +237,7 @@ impl Spec {
         self.begin.iter().chain(&self.end).filter_map(|c| match c {
             Condition::Sync { base, .. } | Condition::Repeat { base, .. } => Some(base.as_str()),
             Condition::Event { base, .. } => base.as_deref(),
-            Condition::Offset(_) => None,
+            Condition::Offset(_) | Condition::Indefinite => None,
         })
     }
 }
@@ -331,6 +334,18 @@ impl Timed {
             self.iteration = (now.since(current.begin).0.max(0) / self.spec.dur.0) as u64;
         }
     }
+    // The elements whose intervals or iterations begin it.
+    fn begun_by(&self) -> impl Iterator<Item = NodeId> {
+        self.spec.begin.iter().filter_map(|c| match c {
+            Condition::Sync { base, .. } | Condition::Repeat { base, .. } => self.base(base),
+            _ => None,
+        })
+    }
+    // Whether it has never been, and is to be by an iteration of `base` after `iteration`.
+    fn awaits_repeat_of(&self, base: NodeId, iteration: u64) -> bool {
+        let awaits = |c: &Condition| matches!(c, Condition::Repeat { base: name, count, .. } if *count > iteration && self.base(name) == Some(base));
+        self.past.is_empty() && if self.state == State::Active { self.spec.end.iter().any(awaits) } else { self.spec.begin.iter().any(awaits) }
+    }
     // The interval under way, or the last one.
     fn played(&self) -> Option<Interval> {
         if self.state == State::Active { self.current } else { self.past.last().copied() }
@@ -366,6 +381,8 @@ pub(crate) struct Timing {
     // …by the timeline they are on, and by each element they are timed by.
     on: Filed,
     timed_by: Filed,
+    // Those that go round for ever, each begun by the last, and those a round begins (`endless`).
+    rounds: OnceCell<BTreeSet<NodeId>>,
     serials: u64,
 }
 impl Timing {
@@ -391,6 +408,7 @@ impl Timing {
         self.timed_by.get(&base).into_iter().flatten().filter_map(|&id| Some((id, self.elements.get(&id)?)))
     }
     fn file(&mut self, id: NodeId) {
+        self.rounds.take();
         let Some(timed) = self.elements.get(&id) else { return };
         self.on.entry(timed.timeline).or_default().insert(id);
         for &(_, base) in &timed.bases {
@@ -398,6 +416,7 @@ impl Timing {
         }
     }
     fn unfile(&mut self, id: NodeId) {
+        self.rounds.take();
         let Some(timed) = self.elements.get(&id) else { return };
         unfile_from(&mut self.on, timed.timeline, id);
         for &(_, base) in &timed.bases {
@@ -448,7 +467,8 @@ impl Timing {
                         time.is_definite().then(|| Instance { time: time.plus(*offset), of: Some((i.serial, *edge)) })
                     }));
                 }
-                Condition::Event { .. } | Condition::Repeat { .. } => {}
+                Condition::Indefinite if edge == Edge::End => out.push(Instance { time: Time::INDEFINITE, of: None }),
+                Condition::Event { .. } | Condition::Repeat { .. } | Condition::Indefinite => {}
             }
         }
         out.sort_by_key(|i| i.time);
@@ -541,6 +561,14 @@ impl Timing {
             self.settle([id].into());
         }
     }
+    // …by a method, at `now`: an end does nothing to one that is not active, if only as of now (Chrome and Firefox; the text has any
+    // call make an instance time, and the engines part where the one that begins it is of the same turn).
+    pub(crate) fn told_to(&mut self, id: NodeId, edge: Edge, time: Time, now: Time) {
+        let active = |t: &Timed| t.state == State::Active || t.current.is_some_and(|c| c.begin <= now);
+        if edge == Edge::Begin || self.elements.get(&id).is_some_and(active) {
+            self.add_instance(id, edge, time);
+        }
+    }
     // An event whose instance times are `time` after the conditions' offsets: "event-sensitivity" has a begin do nothing
     // while the element is active, but where it may restart, and an end while it isn't.
     pub(crate) fn hear(&mut self, id: NodeId, edge: Edge, time: Time) {
@@ -568,14 +596,32 @@ impl Timing {
     fn step_of(&self, timed: &Timed) -> Option<(Time, Edge)> {
         Timing::next_step(timed, || self.instances(timed, Edge::Begin)).filter(|(time, _)| time.is_definite())
     }
-    // When something next happens on `timeline`, but to those that go round and round, each begun by the end of the last, once they
-    // have been round: nobody waits for the end of that.
+    // When something next happens on `timeline`, but to those that are `endless`, once they have been round: nobody waits for the end
+    // of that.
     pub(crate) fn next_time(&self, timeline: NodeId) -> Option<Time> {
-        let on = self.on(timeline).filter(|&(id, t)| t.past.is_empty() || !self.goes_round(id));
-        on.filter_map(|(_, t)| self.step_of(t)).map(|(time, _)| time).min()
+        let awaited = self.on(timeline).filter(|(id, t)| t.past.is_empty() || !self.endless().contains(id));
+        let times = awaited.flat_map(|(id, t)| {
+            // (…an iteration that one that has never been is to begin or end by, too)
+            let repeat = t.next_iteration().filter(|_| self.timed_by(id).any(|(_, by)| by.awaits_repeat_of(id, t.iteration)));
+            self.step_of(t).map(|(time, _)| time).into_iter().chain(repeat)
+        });
+        times.min()
     }
-    fn goes_round(&self, id: NodeId) -> bool {
-        self.led_by(id).contains(&id)
+    // The elements a round of syncbases begins again and again, those in it and those after it: what is left once each begun by none
+    // that is left is taken out.
+    fn endless(&self) -> &BTreeSet<NodeId> {
+        self.rounds.get_or_init(|| {
+            let begun_by = |id: &NodeId| self.elements.get(id).into_iter().flat_map(Timed::begun_by);
+            let mut left: BTreeSet<NodeId> = self.elements.keys().copied().collect();
+            let mut due: VecDeque<NodeId> = left.iter().copied().collect();
+            while let Some(id) = due.pop_front() {
+                if left.contains(&id) && !begun_by(&id).any(|base| left.contains(&base)) {
+                    left.remove(&id);
+                    due.extend(self.timed_by(id).map(|(id, _)| id));
+                }
+            }
+            left
+        })
     }
     // What next happens on `timeline`, up to `now`. Ends come before the begins of the same time, so that a begin has all the ends to
     // go by.
@@ -586,7 +632,7 @@ impl Timing {
     // The elements on `timeline` that go round and round and are behind `now` are on from there.
     fn take_on(&mut self, timeline: NodeId, now: Time) {
         let Some((_, (from, _))) = self.due(timeline, now) else { return };
-        let behind: Vec<NodeId> = self.on(timeline).filter(|&(id, t)| self.step_of(t).is_some_and(|(time, _)| time <= now) && self.goes_round(id)).map(|(id, _)| id).collect();
+        let behind: Vec<NodeId> = self.on(timeline).filter(|&(id, t)| self.step_of(t).is_some_and(|(time, _)| time <= now) && self.endless().contains(&id)).map(|(id, _)| id).collect();
         for id in behind {
             if let Some(current) = self.elements.get_mut(&id).and_then(|t| t.current.as_mut()) {
                 (current.begin, current.end) = (current.begin.plus(now.since(from)), current.end.plus(now.since(from)));

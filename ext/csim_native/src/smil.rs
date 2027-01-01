@@ -72,9 +72,6 @@ pub(crate) struct Smil {
     styled: FxHashMap<NodeId, StyledBy>,
 }
 
-fn time_of(ms: f64) -> Time {
-    Time::from_ms(ms)
-}
 // The element an animation element is of (SVG Animations §4.2): the one its `href` names, or, with none, its parent. (One it names
 // that is no SVG element is none: Chrome and Firefox.)
 fn target_of(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
@@ -157,14 +154,14 @@ impl Smil {
     fn play(&mut self, arena: &mut RealmArena, timeline: NodeId, now: f64) {
         let svg = arena.svg_timeline(timeline);
         let Some(begun_at) = svg.begun_at() else { return };
-        let time = time_of(svg.time(now));
+        let time = Time::from_ms(svg.time(now));
         let mut told = match self.played.insert(timeline, time) {
             Some(before) if time < before => self.timing.seek(timeline, before, time),
             Some(before) => self.timing.advance(timeline, Some(before), time),
             // (…one that is seeked as it begins from there on)
             None => {
                 let mut told = self.timing.advance(timeline, None, Time::ZERO);
-                let begun_at = time_of(begun_at).min(time);
+                let begun_at = Time::from_ms(begun_at).min(time);
                 if begun_at > Time::ZERO {
                     told.extend(self.timing.seek(timeline, Time::ZERO, begun_at));
                 }
@@ -184,7 +181,7 @@ impl Smil {
     }
     // `timeline`, whose time was `before`, is at another.
     fn seek(&mut self, arena: &mut RealmArena, timeline: NodeId, now: f64) {
-        let time = time_of(arena.svg_timeline(timeline).time(now));
+        let time = Time::from_ms(arena.svg_timeline(timeline).time(now));
         if let Some(was) = self.played.get_mut(&timeline).map(|at| std::mem::replace(at, time)) {
             let mut told = self.timing.seek(timeline, was, time);
             self.tell(arena, &mut told);
@@ -346,7 +343,8 @@ impl Smil {
             if !self.played.contains_key(&timeline) {
                 return Some(0.0);
             }
-            let next = [self.timing.next_time(timeline), self.timing.next_repeat(timeline).filter(|_| repeats).map(|(time, _)| time)].into_iter().flatten().min()?;
+            let repeat = if repeats { self.timing.next_repeat(timeline) } else { None };
+            let next = self.timing.next_time(timeline).into_iter().chain(repeat.map(|(time, _)| time)).min()?;
             (!svg.is_paused()).then(|| (next.ms() - svg.time(now)).max(0.0))
         };
         self.timing.timelines().filter_map(delay).reduce(f64::min)
@@ -520,7 +518,7 @@ impl RealmArena {
         let now = self.event_loop.now();
         let svg = crate::svg_geometry::outer_svg(self, id).and_then(|svg| Some((svg, self.svg_timelines.get(&svg).filter(|t| t.begun_at().is_some())?.time(now))));
         if let Some((svg, time)) = svg {
-            self.smil.played.entry(svg).or_insert(time_of(time));
+            self.smil.played.entry(svg).or_insert(Time::from_ms(time));
         }
         self.smil_timing_steps(id);
     }
@@ -590,15 +588,15 @@ fn current_time_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let arena = &mut dom(scope).arena;
     let now = arena.event_loop.now();
     let time = crate::svg_geometry::outer_svg(arena, id).filter(|&svg| arena.is_connected(svg)).map_or(0.0, |svg| arena.svg_timeline(svg).time(now));
-    rv.set_double(seconds(time_of(time)));
+    rv.set_double(seconds(Time::from_ms(time)));
 }
 // __dom.smilAddInstance(animation, end, offset) -> `beginElement()` or, `end`, `endElement()`, `offset` seconds from now.
 fn add_instance_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let edge = if args.get(1).is_true() { Edge::End } else { Edge::Begin };
     let offset = args.get(2).number_value(scope).unwrap_or(0.0);
     of_element(scope, &args, |smil, id, timeline| {
-        let at = smil.time_on(timeline).plus(time_of(offset * 1000.0));
-        smil.timing.add_instance(id, edge, at);
+        let now = smil.time_on(timeline);
+        smil.timing.told_to(id, edge, now.plus(Time::from_ms(offset * 1000.0)), now);
         smil.stale();
     });
 }

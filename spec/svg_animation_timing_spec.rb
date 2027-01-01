@@ -37,6 +37,11 @@ RSpec.describe 'the timing of SVG animation elements' do
     'begin=indefinite dur=3s'                => '',
     'begin=-1s dur=3s'                       => '01',
     'dur=5s max=2s'                          => '01',
+    'begin=2s end="indefinite;1s"'           => '23456789',
+    'begin="0s;2s" end="1s;indefinite"'      => '023456789',
+    'begin=2s end=1s'                        => '',
+    # (…as what is no condition at all: SMIL 3 "treated as though "indefinite" were specified")
+    'begin=2s end="foo;1s"'                  => '23456789',
     'begin=b.begin+1s dur=1s'                => '4',
     'begin=b.end dur=1s'                     => '5',
     'end=2s'                                 => '01',
@@ -73,7 +78,7 @@ RSpec.describe 'the timing of SVG animation elements' do
   # (…at once, as Firefox has it, where Chrome shows it at the next frame; the end that is due stands for the begin made since, as
   # Chrome has it, where Firefox drops it)
   it 'begins and ends an element as a script says' do
-    expect(js('<svg id=s><rect id=r><set id=a attributeName=x to=5 begin=indefinite dur=4s /></rect></svg>', <<~JS)).to eq([0, 5, 1, 0, 0, 5, 0])
+    expect(js('<svg id=s><rect id=r><set id=a attributeName=x to=5 begin=indefinite dur=4s /></rect></svg>', <<~JS)).to eq([0, 5, 1, 0, 0, 5, 5])
       s.pauseAnimations();
       s.setCurrentTime(1);
       const answers = [x()];
@@ -87,8 +92,43 @@ RSpec.describe 'the timing of SVG animation elements' do
       answers.push(x());
       s.setCurrentTime(3.5);
       answers.push(x());
+      // (…an end told to one not begun yet is none)
       s.setCurrentTime(4.5);
       return [...answers, x()];
+    JS
+  end
+
+  # (…the last Firefox's, where Chrome goes on with the interval: of a begin and an end in one turn the text has both)
+  it 'ends nothing for a method of an element that is not active' do
+    expect(js('<svg id=s><rect id=r><animate id=a attributeName=x from=0 to=100 begin="2s;indefinite" dur=10s /></rect></svg>', <<~JS)).to eq([8, ['b'], 20, 0, ['b', 'e']])
+      const told = [];
+      for (const type of ['begin', 'end']) a.addEventListener(type + 'Event', () => told.push(type[0]));
+      const at = (time) => { s.setCurrentTime(time); return Math.round(x()); };
+      s.pauseAnimations();
+      at(1);
+      a.endElementAt(1.5);
+      const answers = [at(2.8)];
+      await frame(); await frame();
+      answers.push([...told], at(4));
+      a.endElementAt(1);
+      answers.push(at(5.5));
+      await frame(); await frame();
+      return [...answers, told];
+    JS
+    expect(js('<svg id=s><rect id=r><animate id=a attributeName=x from=0 to=100 begin=indefinite dur=10s /></rect></svg>', <<~JS)).to eq([['b'], 1, 5, 'InvalidStateError'])
+      const told = [];
+      for (const type of ['begin', 'end']) a.addEventListener(type + 'Event', () => told.push(type[0]));
+      s.pauseAnimations();
+      s.setCurrentTime(1);
+      a.endElement();
+      a.beginElement();
+      await frame(); await frame();
+      const answers = [[...told], a.getStartTime()];
+      a.endElementAt(1);
+      s.setCurrentTime(1.5);
+      answers.push(x());
+      s.setCurrentTime(2.5);
+      return [...answers, caught(() => a.getStartTime())];
     JS
   end
 
@@ -247,6 +287,40 @@ RSpec.describe 'the timing of SVG animation elements' do
     session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><svg><rect width=9 height=9><set id=a attributeName=x to=5 dur=.5s begin="0s;b.end" /></rect><rect id=q width=9 height=9 visibility=hidden><set id=b attributeName=visibility to=visible begin=a.end dur=.5s /></rect></svg>']] })
     session.visit '/'
     expect(session).to have_css('#q', wait: 3)
+  end
+
+  # …as one of CSS's does, which is waited for until it has begun and been once round.
+  describe 'an animation that never ends, to a waiting finder' do
+    # How far the page's clock goes as a finder waits for what never comes, in milliseconds.
+    define_method :waited do |*animations, script: ''|
+      shapes  = animations.map {|attributes| "<rect width=9 height=9><animate attributeName=x from=0 to=9 #{attributes} /></rect>" }.join
+      session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=utf-8><svg>#{shapes}</svg><script>#{script}</script>"]] })
+      session.visit '/'
+      expect(session).to have_no_css('.late', wait: 0.1)
+      expect(session.has_css?('.late', wait: 1)).to be false
+      session.evaluate_script('performance.now()')
+    end
+
+    {
+      'one of itself'                            => [0..300, 'dur=.5s repeatCount=indefinite'],
+      'a ring'                                   => [300..1000, 'id=a dur=.3s begin="0;b.end"', 'id=b dur=.3s begin=a.end'],
+      'a ring that others begin by'              => [600..1200, 'id=a dur=.6s begin="0;c.end+.25s"', 'dur=.6s begin="a.begin+.1s"', 'id=c dur=.6s begin="a.begin+.2s"'],
+      'a ring that others begin by one another'  => [300..1000, 'id=a dur=.3s begin="0;b.end"', 'id=b dur=.3s begin=a.end', 'id=c dur=.1s begin=b.begin+.1s', 'dur=.1s begin=c.end'],
+      'a ring that others end by'                => [300..1000, 'id=a dur=.3s begin="0;b.end"', 'id=b dur=.3s begin=a.end', 'dur=9s begin="0;a.end" end="b.begin;a.begin"'],
+      'two rings'                                => [300..1200, 'id=a dur=.3s begin="0;b.end"', 'id=b dur=.3s begin=a.end', 'id=c dur=.2s begin="0;d.end"', 'id=d dur=.2s begin=c.end'],
+      'one that another begins at the third of'  => [1500..2500, 'id=a dur=.5s repeatCount=indefinite', 'dur=.5s begin="a.repeat(3)"'],
+      'one that another ends at the third of'    => [1500..2500, 'id=a dur=.5s repeatCount=indefinite', 'dur=indefinite begin=0 end="a.repeat(3)"'],
+      'a ring that another begins long after'    => [2000..3000, 'id=a dur=.3s begin="0;b.end"', 'id=b dur=.3s begin=a.end', 'dur=.3s begin="a.begin+2s"']
+    }.each do |what, (clock, *animations)|
+      it "is waited for no longer than it is new, of #{what}" do
+        expect(waited(*animations)).to be_between(clock.begin, clock.end)
+      end
+    end
+
+    it 'is waited for no longer than it is new, of a ring an event began' do
+      going = 'addEventListener("load", () => document.querySelector("rect").dispatchEvent(new Event("go")))'
+      expect(waited('id=a dur=.3s begin="go;b.end"', 'id=b dur=.3s begin=a.end', script: going)).to be_between(300, 1000)
+    end
   end
 
   it 'leaves a waiting finder and the clock alone where an animation never ends' do
