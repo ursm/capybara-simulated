@@ -199,7 +199,16 @@ RSpec.describe 'grid baseline alignment' do
       %(<div class="m" style="#{grid};align-items:baseline"><div class="m" style="box-sizing:border-box;height:50%;padding-top:10px"> <i></i> </div><div class="m">b</div></div>) =>
         [[0, 0, 300, 22], [0, 0, 60, 11], [60, 0, 60, 22]],
       %(<div class="m" style="#{grid};align-items:baseline"><div class="m" style="box-sizing:border-box;height:50%;padding-top:10px"><i style="padding-left:5px"></i></div><div class="m">b</div></div>) =>
-        [[0, 0, 300, 32], [0, 0, 60, 16], [60, 10, 60, 22]]
+        [[0, 0, 300, 32], [0, 0, 60, 16], [60, 10, 60, 22]],
+      %(<div class="m" style="#{grid};align-items:baseline"><div class="m" style="box-sizing:border-box;height:50%;padding-top:10px"><span style="white-space:pre-line">&#10;&#10;</span></div><div class="m">b</div></div>) =>
+        [[0, 0, 300, 54], [0, 0, 60, 27], [60, 10, 60, 22]],
+      # (…nor is a table's caption, a box of another writing mode or a list box with no option one)
+      %(<div class="m" style="#{grid};align-items:baseline"><div class="m" style="box-sizing:border-box;height:50%;padding-top:10px"><table><caption>q</caption></table></div><div class="m">b</div></div>) =>
+        [[0, 0, 300, 32], [0, 0, 60, 16], [60, 0, 60, 22]],
+      %(<div class="m" style="#{grid};align-items:baseline"><div class="m" style="box-sizing:border-box;height:50%;padding-top:10px"><div style="writing-mode:vertical-rl">q</div></div><div class="m">b</div></div>) =>
+        [[0, 0, 300, 22], [0, 0, 60, 11], [60, 0, 60, 22]],
+      %(<div class="m" style="#{grid};align-items:baseline"><select size="3" class="m" style="box-sizing:border-box;height:50%;padding-top:10px;margin:0;font:inherit;width:60px"></select><div class="m">b</div></div>) =>
+        [[0, 0, 300, 81], [0, 0, 60, 41], [60, 0, 60, 22]]
     )
   end
 end

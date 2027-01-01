@@ -8258,7 +8258,7 @@ fn owns_text(runs: &[Pending]) -> bool {
     })
 }
 // Does white space alone make a line under `mode`?
-fn white_space_only_is_content(text: &[u16], mode: u8) -> bool {
+pub(crate) fn white_space_only_is_content(text: &[u16], mode: u8) -> bool {
     if text.is_empty() {
         return false;
     }

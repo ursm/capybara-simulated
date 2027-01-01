@@ -1227,14 +1227,16 @@ struct Pass<'a> {
 }
 impl Pass<'_> {
     // Whether box `c` has a baseline of its own to give (`child_baselines`), before it is laid out: a line, a control's
-    // text, a row of cells, or a box that has one — a flex or grid container any item.
+    // text, a row of cells, or a box in its flow that has one — a flex or grid container any item, a table none by a caption.
     fn has_baseline(&self, c: usize) -> bool {
         let item = self.inputs[c].get();
+        let holds_items = matches!(item.display, DISPLAY_FLEX | DISPLAY_GRID);
+        let is_caption = |k: usize| item.display == DISPLAY_TABLE && table_captions(c, self.inputs, self.children).any(|cap| cap == k);
         let gives = |&k: &usize| {
             let kid = self.inputs[k].get();
-            kid.out_of_flow == 0 && kid.float_kind == 0 && !kid.opposes(&item) && (matches!(item.display, DISPLAY_FLEX | DISPLAY_GRID) || self.has_baseline(k))
+            kid.out_of_flow == 0 && kid.float_kind == 0 && !kid.opposes(&item) && (holds_items || !kid.orthogonal && !is_caption(k) && self.has_baseline(k))
         };
-        let writes = item.form_control && !matches!(item.control_baseline, 0 | 3);
+        let writes = item.form_control && !matches!(item.control_baseline, 0 | 2 | 3);
         let in_cells = item.display == DISPLAY_TABLE_ROW && !self.children[c].is_empty();
         !item.contained && (writes || in_cells || self.makes_line(&item) || self.children[c].iter().any(gives))
     }
@@ -1243,7 +1245,7 @@ impl Pass<'_> {
     fn makes_line(&self, item: &Input) -> bool {
         let runs = item.run_start.max(0) as usize..(item.run_start + item.run_count).max(0) as usize;
         self.runs[runs.clone()].iter().zip(&self.run_texts[runs]).any(|(run, text)| match run.kind {
-            RUN_TEXT => text.as_deref().is_some_and(|t| !t.is_empty() && crate::walk::preserving(run.ws_mode) || t.iter().any(|&u| !is_ws_u16(u))),
+            RUN_TEXT => text.as_deref().is_some_and(|t| t.iter().any(|&u| !is_ws_u16(u)) || crate::walk::white_space_only_is_content(t, run.ws_mode)),
             RUN_ATOMIC | RUN_BR | RUN_WBR => true,
             RUN_OPEN => run.plain != 0.0,
             RUN_CLOSE => run.lands,
