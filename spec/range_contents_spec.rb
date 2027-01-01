@@ -182,6 +182,38 @@ RSpec.describe 'range contents' do
     ])
   end
 
+  # DOM's insert takes the offset after the node before it inserts it, and "set the end" is an IndexSizeError past the parent's length
+  # (Chrome and Firefox).
+  it 'puts the end of a collapsed range after what it inserted once the scripts in it have run' do
+    session.visit '/'
+    cases = {
+      'i'            => [nil, 'script,#text,b', 0, 3],
+      'b'            => [nil, 'i,script,#text', 1, 3],
+      'script'       => [nil, 'i,#text,b', 1, 3],
+      ':is(i, b)'    => ['IndexSizeError', 'script,#text', 0, 0],
+      '*'            => ['IndexSizeError', '#text', 0, 0]
+    }
+    got = session.evaluate_script(<<~JS)
+      #{cases.keys.to_json}.map((gone) => {
+        const root = document.createElement('div');
+        root.id = 'r';
+        root.innerHTML = '<i></i><b></b>';
+        document.body.append(root);
+        const range = document.createRange(), fragment = document.createDocumentFragment(), script = document.createElement('script');
+        script.textContent = `document.querySelectorAll('#r ${gone}').forEach((e) => e.remove())`;
+        fragment.append(script, 'x');
+        range.setStart(root, 1);
+        let error = null;
+        try { range.insertNode(fragment); } catch (e) { error = e.name; }
+        const names = [...root.childNodes].map((n) => n.nodeName.toLowerCase()).join();
+        const ends = [range.startOffset, range.endOffset];
+        root.remove();
+        return [error, names, ...ends];
+      })
+    JS
+    expect(cases.keys.zip(got).to_h).to eq(cases)
+  end
+
   it 'extracts from a point nested deeper than a stack goes' do
     session.visit '/'
     expect(session.evaluate_script(<<~JS)).to eq([15_000, 'b', 'a'])
