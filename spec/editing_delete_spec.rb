@@ -116,7 +116,7 @@ RSpec.describe 'deleting in an editing host' do
   end
 
   # …none, and Backspace goes on from its start: `delete` twice, of a selection from the end of a text to that of its block
-  # (Firefox; Chrome takes a character at the first too).
+  # (Firefox; Chrome takes a character at the first too) — but one in a non-editable island, which stays as it is (both).
   it 'collapses a selection that holds nothing' do
     html = lambda {|markup, from, to|
       session.evaluate_script(<<~JS)
@@ -132,6 +132,7 @@ RSpec.describe 'deleting in an editing host' do
     expect(html.call('<p>ab</p>', 'p', 'p')).to eq(['<p>ab</p> true', '<p>a</p> true'])
     expect(html.call('<p>a<b>bc</b>d</p>', 'b', 'b')).to eq(['<p>a<b>bc</b>d</p> true', '<p>a<b>b</b>d</p> true'])
     expect(html.call('<ul><li>ab</li></ul>', 'li', 'li')).to eq(['<ul><li>ab</li></ul> true', '<ul><li>a</li></ul> true'])
+    expect(html.call('<p contenteditable="false">ab</p>', 'p', 'p')).to all(end_with('</p> false'))
   end
 
   # …the innerHTML a deletion leaves, the caret at the node `at` (a script expression over `e`, the host) and `offset`.

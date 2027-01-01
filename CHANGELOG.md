@@ -351,6 +351,7 @@
 
 ### Navigation
 
+- Backspace or Delete over a selection that holds nothing collapses it, so that the next one deletes: it did nothing, however often.
 - Each download a script or a click begins is requested, though a link, a form or another download follows in the same task.
 - A form submitted or a link followed after `history.back()` has its `navigate` event and its `beforeunload`, as the traversal has.
 - A page that reloads itself on every load no longer ends a visit in a `SystemStackError`.
