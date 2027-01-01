@@ -23,12 +23,16 @@ pub(crate) struct TextGeometry {
     // lines no piece is on (`Blank`).
     index: std::cell::OnceCell<Index>,
 }
+// The runs a node's text is in: one, most often.
+type NodeRuns = smallvec::SmallVec<[usize; 2]>;
 struct Index {
-    by_node: FxHashMap<NodeId, Vec<usize>>,
+    by_node: FxHashMap<NodeId, NodeRuns>,
     spaces_by_run: FxHashMap<usize, std::ops::Range<usize>>,
     by_run: Vec<std::ops::Range<usize>>,
     // (…these found when first asked for: a caret in a field's text needs none)
     blanks: std::cell::OnceCell<Vec<Blank>>,
+    // (…and where the text of each node asked of is: `text_box`)
+    boxes: std::cell::RefCell<FxHashMap<NodeId, Option<[f64; 4]>>>,
 }
 // The text geometry with the kept pass's runs — what the queries read.
 #[derive(Clone, Copy)]
@@ -41,9 +45,10 @@ pub(crate) struct TextView<'a> {
     runs: &'a [Run],
     texts: &'a [RunText],
     pub(crate) marks: &'a [PaintMark],
-    by_node: &'a FxHashMap<NodeId, Vec<usize>>,
+    by_node: &'a FxHashMap<NodeId, NodeRuns>,
     by_run: &'a [std::ops::Range<usize>],
     blanks: &'a std::cell::OnceCell<Vec<Blank>>,
+    boxes: &'a std::cell::RefCell<FxHashMap<NodeId, Option<[f64; 4]>>>,
 }
 // An EMPTY line — no piece on it — and the places a caret on it is at, each with its left edge, in the document as the
 // line's top and its height `h` are, moving with `owner`'s box: one a `<br>` ends, the place before the `<br>` (its box an
@@ -321,8 +326,8 @@ fn line_ends(g: &TextView, line: &std::ops::Range<usize>) -> [f64; 2] {
 }
 
 // The runs each node's text is in, by its marks' sources…
-fn by_node(marks: &[PaintMark]) -> FxHashMap<NodeId, Vec<usize>> {
-    let mut out: FxHashMap<NodeId, Vec<usize>> = FxHashMap::with_capacity_and_hasher(marks.len(), Default::default());
+fn by_node(marks: &[PaintMark]) -> FxHashMap<NodeId, NodeRuns> {
+    let mut out: FxHashMap<NodeId, NodeRuns> = FxHashMap::with_capacity_and_hasher(marks.len(), Default::default());
     for m in marks {
         for s in m.sources.iter() {
             let list = out.entry(s.node).or_default();
@@ -733,7 +738,7 @@ impl RealmArena {
             for (k, (_, r)) in g.spaces.iter().enumerate() {
                 spaces_by_run.entry(r[0] as usize).or_insert(k..k).end = k + 1;
             }
-            Index { by_node, spaces_by_run, by_run, blanks: Default::default() }
+            Index { by_node, spaces_by_run, by_run, blanks: Default::default(), boxes: Default::default() }
         });
         Some(ask(&TextView {
             arena: self,
@@ -746,7 +751,8 @@ impl RealmArena {
             marks: &prior.paint,
             by_node: &index.by_node,
             by_run: &index.by_run,
-            blanks: &index.blanks
+            blanks: &index.blanks,
+            boxes: &index.boxes
         }))
     }
 
@@ -1168,11 +1174,16 @@ impl RealmArena {
     // What `node`'s text takes up on its lines together, `[x, y, w, h]` in the layout's coordinates, each piece its font's content
     // box tall — None for text not rendered.
     pub(crate) fn text_box(&self, g: &TextView, node: NodeId) -> Option<[f64; 4]> {
+        *g.boxes.borrow_mut().entry(node).or_insert_with(|| self.pieces_box(g, node))
+    }
+    fn pieces_box(&self, g: &TextView, node: NodeId) -> Option<[f64; 4]> {
         let rects = g.pieces_of(node).filter_map(|i| {
             let r = &g.rows[i];
             let mark = g.mark(r[0] as usize)?;
             let (a, b) = self.run_range(mark, node, 0, u32::MAX)?;
-            let [left, right] = self.piece_rect(g, i, a, b)?;
+            // (…a whole piece with nothing beside it where its line has it: of a long text, none is measured)
+            let whole = a <= r[1] as u32 && b >= r[2] as u32 && r[10] as u8 & (BESIDE_BEFORE | BESIDE_AFTER) == 0 && r[TEXT_ROW_ROOM] == 0.0 && r[TEXT_ROW_ROOM + 1] == 0.0;
+            let [left, right] = if whole { [r[3], r[3] + r[6]] } else { self.piece_rect(g, i, a, b)? };
             let [top, h] = mark.band_of(r);
             Some(text_row_rect(r, [left, top, right - left, h]))
         });

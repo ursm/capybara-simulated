@@ -127,6 +127,10 @@ pub(crate) struct TreeOrder {
     // …and whether each box is SKIPPED (rendered.rs `Skipped`), by its place in `preorder`: laid out, but hit not at all,
     // and hiding nothing — found on the walk that orders them, its parent's answer carried down.
     skipped: Vec<bool>,
+    // …and the places in it of the texts asked for, each with those beside it (`Painting::text_place`), and how many of those in
+    // a box were asked for alone.
+    text_places: RefCell<FxHashMap<NodeId, f64>>,
+    text_asks: RefCell<FxHashMap<NodeId, u32>>,
 }
 // The layout a kept one is of: the state of the document it was made of, and its number.
 type LayoutAt = ([u32; 3], u32);
@@ -216,10 +220,6 @@ pub(crate) struct Painting<'a> {
     unseen: RefCell<FxHashMap<(NodeId, bool, bool), bool>>,
     // The runs of the layout's text, where a hit asks where that is drawn (text_geometry.rs `with_text`).
     prior: Option<&'a crate::walk::Prior>,
-    // …and the places in the tree of the texts asked for, each with those beside it (`text_place`).
-    text_places: RefCell<FxHashMap<NodeId, f64>>,
-    // …and how many of those in a box were asked for alone.
-    text_asks: RefCell<FxHashMap<NodeId, u32>>,
 }
 
 // The effects that composite a subtree as ONE image before it meets the page: an opacity below 1, a blend mode, an
@@ -264,8 +264,6 @@ impl<'a> Painting<'a> {
             painted: FxHashMap::default(),
             unseen: RefCell::default(),
             prior: None,
-            text_places: RefCell::default(),
-            text_asks: RefCell::default(),
         }
     }
 
@@ -665,7 +663,7 @@ impl<'a> Painting<'a> {
     fn text_place(&self, text: NodeId) -> f64 {
         use crate::dom::{BEFORE, CHECKMARK, FIRST_LETTER, MARKER};
         const ALONE: u32 = 8;
-        if let Some(&place) = self.text_places.borrow().get(&text) {
+        if let Some(&place) = self.tree.text_places.borrow().get(&text) {
             return place;
         }
         let Some((up, node)) = flat_parent(self.arena, text).and_then(|up| Some((up, self.arena.get(up)?))) else { return f64::NAN };
@@ -675,7 +673,7 @@ impl<'a> Painting<'a> {
             Some(self.past(self.tree.ends[boxed] - 1, depth))
         };
         let beside = crate::geometry::flat_children(self.arena, node);
-        let alone = *self.text_asks.borrow_mut().entry(up).and_modify(|asks| *asks += 1).or_insert(1) <= ALONE;
+        let alone = *self.tree.text_asks.borrow_mut().entry(up).and_modify(|asks| *asks += 1).or_insert(1) <= ALONE;
         if alone {
             let before = beside.iter().position(|&c| c == text).unwrap_or(0);
             if let Some(place) = beside[..before].iter().rev().copied().find_map(after) {
@@ -689,7 +687,7 @@ impl<'a> Painting<'a> {
         if alone {
             return first;
         }
-        let (mut place, mut places) = (first, self.text_places.borrow_mut());
+        let (mut place, mut places) = (first, self.tree.text_places.borrow_mut());
         // (…a generated box's is none of them)
         places.insert(text, first);
         for &c in beside {
@@ -1300,6 +1298,10 @@ fn merge_sort<T: Clone>(items: &mut [T], before: &dyn Fn(&T, &T) -> bool) {
     let mid = items.len() / 2;
     merge_sort(&mut items[..mid], before);
     merge_sort(&mut items[mid..], before);
+    // (…two halves in order as they are: layers come in tree order, which most paint in)
+    if !before(&items[mid], &items[mid - 1]) {
+        return;
+    }
     let (left, right) = (items[..mid].to_vec(), items[mid..].to_vec());
     let (mut i, mut j) = (0, 0);
     for slot in items.iter_mut() {

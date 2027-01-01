@@ -1716,9 +1716,10 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
         }
     }
     // (…the text after a box in the one they are in over that, as a hit has it: each in its own turn — but of a block whose first
-    // line is drawn apart)
+    // line is drawn apart, or whose boxes are all a `<br>`'s, which draw nothing)
+    let drawn = |&c: &NodeId| !arena.get(c).is_some_and(|n| n.is_html_named("br") && crate::geometry::laid(arena, n).is_none());
     let mut text_boxes = FxHashMap::default();
-    let mixed: Vec<NodeId> = contents.keys().copied().filter(|&el| !crate::geometry::box_children(arena, el).is_empty() && painted.first_lines.iter().all(|line| line.block != el)).collect();
+    let mixed: Vec<NodeId> = contents.keys().copied().filter(|&el| crate::geometry::box_children(arena, el).iter().any(drawn) && painted.first_lines.iter().all(|line| line.block != el)).collect();
     if !mixed.is_empty() {
         let painting = crate::hit_test::Painting::new(arena, Some(&*p.engine));
         arena.with_text(prior, |g| {
