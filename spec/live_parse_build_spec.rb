@@ -133,4 +133,120 @@ RSpec.describe 'a page parse the engine builds' do
     session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] }).tap {|s| s.visit '/' }
     expect(session.evaluate_script('window.log')).to eq(%w[else out here])
   end
+
+  # …and hears of each move as it is made, before what follows it is parsed — of one the adoption agency makes too (Chrome,
+  # Firefox).
+  it 'tells a custom element of its moves as they are made' do
+    page = <<~HTML
+      <!DOCTYPE html><meta charset="utf-8"><body><script>
+      window.log = [];
+      const path = (el) => [el.parentNode, el.parentNode.parentNode].map((n) => n.localName + n.childNodes.length).join();
+      customElements.define('x-m', class extends HTMLElement {
+        static observedAttributes = ['a'];
+        attributeChangedCallback() { document.body.append(this); }
+        connectedCallback() { log.push(`in ${path(this)} ${this.childNodes.length} ${document.querySelector('x-l') === null}`); }
+        disconnectedCallback() { log.push(`out ${path(this)}`); }
+      });
+      </script><div><b><p><x-m></x-m>1</b>2</p><x-l></x-l></div><script>window.agency = log.splice(0)</script>
+      <section><x-m a=1>text<i></i></x-m><x-l></x-l></section>
+    HTML
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] }).tap {|s| s.visit '/' }
+    expect(session.evaluate_script('agency')).to                                             eq(['in p1,b1 0 true', 'out p2,div2', 'in p2,div2 0 true', 'out b2,p1', 'in b2,p1 0 true'])
+    expect(session.evaluate_script('log.map((l) => l.split(" ")[0] + l.split(" ")[2])')).to eq(%w[in0 outundefined in0])
+  end
+
+  # …nor left unconnected is anything else in there: a script runs, a frame loads (Chrome, Firefox).
+  it 'connects all that the adoption agency puts in the page for the first time' do
+    page = <<~HTML
+      <!DOCTYPE html><meta charset="utf-8"><body><script>window.log = [];</script>
+      <div><b><script>document.currentScript.parentNode.remove()</script><button>
+      <script>log.push(`ran ${document.querySelector('x-l') === null}`)</script><iframe onload="log.push('loaded')"></iframe>
+      </b></button></div><x-l></x-l><script>log.push('next')</script>
+    HTML
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] }).tap {|s| s.visit '/' }
+    expect(session.evaluate_script('log')).to eq(['ran true', 'loaded', 'next'])
+  end
+
+  # A chunk holds back only what the next one may still change: not a character reference its `;` ends, nor a name there is
+  # no reference of, nor the text of a CDATA section (Chrome).
+  it 'shows what was written as far as nothing can change it' do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><iframe></iframe>']] }).tap {|s| s.visit '/' }
+    written = session.evaluate_script(<<~'JS')
+      ['a&amp;', 'a&notin;', 'a&nosuch', 'a&#65;', 'a&amp', 'a&', 'a\r', 'a<', '<svg><![CDATA[a]', '<svg><![CDATA[a]]b'].map((html) => {
+        const d = document.querySelector('iframe').contentDocument;
+        d.open();
+        d.write(html);
+        const text = d.body.textContent;
+        d.close();
+        return text;
+      })
+    JS
+    expect(written).to eq(['a&', 'a∉', 'a&nosuch', 'aA', 'a', 'a', "a\n", 'a', 'a', 'a]]b'])
+  end
+
+  # Nor is one told twice that the adoption agency puts in the page from where a script had taken what it was parsed in.
+  it 'tells a custom element once of its first connection' do
+    page = <<~HTML
+      <!DOCTYPE html><meta charset="utf-8"><body><script>
+      window.log = [];
+      customElements.define('x-m', class extends HTMLElement {
+        connectedCallback() { log.push('in'); }
+        disconnectedCallback() { log.push('out'); }
+      });
+      </script><div><b><script>document.currentScript.parentNode.remove()</script><button><x-m></x-m></b></button></div>
+    HTML
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] }).tap {|s| s.visit '/' }
+    expect(session.evaluate_script('log')).to eq(%w[in out in])
+  end
+
+  # …nor is what the script itself took out, which the adoption agency puts back, left unconnected (Chrome, Firefox).
+  it 'connects again what a script took out and the adoption agency puts back' do
+    page = <<~HTML
+      <!DOCTYPE html><meta charset="utf-8"><body><script>
+      window.log = [];
+      customElements.define('x-m', class extends HTMLElement {
+        connectedCallback() { log.push('in'); }
+        disconnectedCallback() { log.push('out'); }
+      });
+      </script><a><div id=d><x-m></x-m><script>d.remove()</script></a>t</div><script>window.parsed = log.splice(0)</script>
+      <a><div id=e><script>e.remove()</script><x-m></x-m><script>log.push('ran')</script></a>t</div>
+    HTML
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] }).tap {|s| s.visit '/' }
+    expect(session.evaluate_script('parsed')).to eq(%w[in out in out in])
+    expect(session.evaluate_script('log')).to    eq(%w[ran in out in])
+  end
+
+  # …and adopted from where the script put it: DOM "insert" (Chrome, Firefox).
+  it 'adopts what a script put in another document and the adoption agency puts back' do
+    ['document.implementation.createHTMLDocument("").body', 'document.querySelector("template").content'].each do |elsewhere|
+      page = <<~HTML
+        <!DOCTYPE html><meta charset="utf-8"><body><template></template><script>
+        window.log = [];
+        customElements.define('x-m', class extends HTMLElement {
+          constructor() { super(); log.push('made'); }
+          adoptedCallback() { log.push('adopted'); }
+        });
+        </script><b><p id=a><x-m></x-m><script>#{elsewhere}.append(a)</script></b>1<x-m></x-m><script>log.push('ran')</script>
+      HTML
+      session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] }).tap {|s| s.visit '/' }
+      expect(session.evaluate_script('log')).to eq(%w[made adopted adopted made ran]), elsewhere
+      expect(session.evaluate_script('[...a.querySelectorAll("*"), a].every((el) => el.ownerDocument === document)')).to be(true), elsewhere
+    end
+  end
+
+  it 'puts back what a script took out of a document with no browsing context' do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html>']] }).tap {|s| s.visit '/' }
+    written = session.evaluate_script(<<~JS)
+      (() => {
+        const d = document.implementation.createHTMLDocument('');
+        d.open();
+        d.write('<b><p>x');
+        d.querySelector('p').remove();
+        d.write('</b>t');
+        d.close();
+        return d.body.innerHTML;
+      })()
+    JS
+    expect(written).to eq('<b></b><p><b>x</b>t</p>')
+  end
 end

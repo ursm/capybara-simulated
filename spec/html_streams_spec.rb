@@ -164,6 +164,19 @@ RSpec.describe 'the HTML streaming methods' do
     expect(run(session, "log.length = 0; const w = open(d); await w.write('<b><div><x-m></x-m></b></div>'); await w.close(); return log")).to eq(moves)
   end
 
+  # HTML "create an element for the token" enqueues the upgrade before "insert an element at the adjusted insertion location"
+  # pushes an element queue: on the backup element queue, which the insertion into no document runs nothing of.
+  it 'upgrades a custom element it puts in no document after the script that follows' do
+    expect(run(visit, <<~JS)).to eq(%w[script made])
+      window.log = [];
+      customElements.define('x-u', class extends HTMLElement { constructor() { super(); log.push('made'); } });
+      const w = open(d, {runScripts: true});
+      await w.write('<div><script>document.currentScript.parentNode.remove()</script><x-u></x-u></div><script>log.push("script")</script>');
+      await later();
+      return log;
+    JS
+  end
+
   it 'gives an open style element a sheet, and a textarea its value, as it closes them' do
     expect(run(visit, <<~JS)).to eq([[true, 'rgb(0, 0, 0)'], [false, 'rgb(255, 0, 0)'], 'a', 'ab'])
       const shown = () => [d.querySelector('style').sheet === null, getComputedStyle(d).color];

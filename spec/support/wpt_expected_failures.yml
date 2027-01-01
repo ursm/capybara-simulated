@@ -3514,13 +3514,6 @@ domparsing/stream-html-parser-blocking-script.html:
 - Removing iframe while stream is blocked on external script errors the stream with
   InvalidStateError and does not execute scripts
 - Removing iframe while stream is idle errors the stream with InvalidStateError
-domparsing/stream-html-reentrancy-customized-builtin.html:
-- 'streamAppendHTMLUnsafe: abort() from a foster-parented custom element reaction
-  in table text keeps patch markers at </template>'
-- 'streamHTMLUnsafe: abort() from a foster-parented custom element reaction in table
-  text keeps patch markers at </template>'
-- 'streamPrependHTMLUnsafe: abort() from a foster-parented custom element reaction
-  in table text keeps patch markers at </template>'
 domxpath/absolute-location-path-attribute-context.html:
 - "/ selects nothing when the context node is an attribute without an element"
 editing/event.html:
@@ -7409,27 +7402,6 @@ html/semantics/scripting-1/the-script-element/module/type.html:
 - type="module "
 html/semantics/scripting-1/the-script-element/text-module/charset-2.html:
 - Text module should be loaded as utf-8 even though document's encoding is windows-1250
-html/semantics/scripting-1/the-template-element/template-for/stream-append-has-invalidation.html:
-- ":has() invalidation when streaming <template for>"
-html/semantics/scripting-1/the-template-element/template-for/stream-append-with-template-for.html:
-- streamAppendHTMLUnsafe applies <template for>
-html/semantics/scripting-1/the-template-element/template-for/stream-head-scope.html:
-- streamAfterHTMLUnsafe targeting body patches markers in body without touching head
-- streamAppendHTMLUnsafe targeting body patches markers in body without touching head
-- streamBeforeHTMLUnsafe targeting body patches markers in body without touching head
-- streamHTMLUnsafe on documentElement allows template in body to patch head
-- streamHTMLUnsafe targeting body patches markers in body without touching head
-- streamPrependHTMLUnsafe targeting body patches markers in body without touching
-  head
-- streamReplaceWithHTMLUnsafe targeting body patches markers in body without touching
-  head
-html/semantics/scripting-1/the-template-element/template-for/template-for-adopt-node.html:
-- Adopting a detached container from an iframe preserves its patch markers
-- Adopting a detached container from createHTMLDocument preserves its patch markers
-- Moving a container from createHTMLDocument into the document preserves its patch
-  markers
-html/semantics/scripting-1/the-template-element/template-for/template-for-body-scope.html:
-- appendHTMLUnsafe on the document's body does not patch markers in head
 html/semantics/scripting-1/the-template-element/template-for/template-for-cross-document-dynamic-markup-insertion.html:
 - Moving scope to a third document during the removal loop keeps guarding scope's
   original node document
@@ -7460,104 +7432,11 @@ html/semantics/scripting-1/the-template-element/template-for/template-for-cross-
   patch target moved to another document
 - document.writeln() on parser's Document throws InvalidStateError in pagehide when
   patch target moved to another document
-html/semantics/scripting-1/the-template-element/template-for/template-for-empty-hash.html:
-- empty hash matches marker without name attribute
-html/semantics/scripting-1/the-template-element/template-for/template-for-empty.html:
-- A template with an empty for attribute is ignored and attached to the DOM
-html/semantics/scripting-1/the-template-element/template-for/template-for-eof.html:
-- EOF should finalize patching
-html/semantics/scripting-1/the-template-element/template-for/template-for-foster-parenting.html:
-- Foster parenting inside <template for> keeps content in the target (stream)
-- Foster parenting out of a tr inside <template for> keeps content in the target (stream)
-html/semantics/scripting-1/the-template-element/template-for/template-for-html-setters.html:
-- Setter afterHTMLUnsafe should patch targets inside the fragment
-- Setter appendHTMLUnsafe should patch targets inside the fragment
-- Setter beforeHTMLUnsafe should patch targets inside the fragment
-- Setter createContextualFragment should patch targets inside the fragment
-- Setter innerHTML should patch targets inside the fragment
-- Setter insertAdjacentHTML should patch targets inside the fragment
-- Setter outerHTML should patch targets inside the fragment
-- Setter prependHTMLUnsafe should patch targets inside the fragment
-- Setter replaceWithHTMLUnsafe should patch targets inside the fragment
 html/semantics/scripting-1/the-template-element/template-for/template-for-invokes-pagehide-with-end.html:
 - Patching only removes elements that were present when patching is prepared (with
   <?end>)
 html/semantics/scripting-1/the-template-element/template-for/template-for-invokes-pagehide-without-end.html:
 - Patching only removes elements that were present when patching is prepared
-html/semantics/scripting-1/the-template-element/template-for/template-for-multiple-cases.html:
-- 'Empty marker name with <?marker> - stream '
-- Empty marker name with <?marker> - stream with 2 chunks
-- Empty marker name with <?marker> - stream with 4 chunks
-- 'Empty marker name with <?start> and <?end> - stream '
-- Empty marker name with <?start> and <?end> - stream with 2 chunks
-- Empty marker name with <?start> and <?end> - stream with 4 chunks
-- 'Empty patch with only start deletes to the end of the parent - stream '
-- Empty patch with only start deletes to the end of the parent - stream with 2 chunks
-- Empty patch with only start deletes to the end of the parent - stream with 4 chunks
-- 'Empty patch with start and end deletes the range - stream '
-- Empty patch with start and end deletes the range - stream with 2 chunks
-- Empty patch with start and end deletes the range - stream with 4 chunks
-- 'Empty patch with void marker inserts nothing - stream '
-- Empty patch with void marker inserts nothing - stream with 2 chunks
-- Empty patch with void marker inserts nothing - stream with 4 chunks
-- 'Hash in marker name - stream '
-- Hash in marker name - stream with 2 chunks
-- Hash in marker name - stream with 4 chunks
-- 'Interleaved markers (a) - stream '
-- Interleaved markers (a) - stream with 2 chunks
-- Interleaved markers (a) - stream with 4 chunks
-- 'Interleaved markers (b) - stream '
-- Interleaved markers (b) - stream with 2 chunks
-- Interleaved markers (b) - stream with 4 chunks
-- 'Multiple named markers - stream '
-- Multiple named markers - stream with 2 chunks
-- Multiple named markers - stream with 4 chunks
-- 'Multiple named markers with same name only replaces first one - stream '
-- Multiple named markers with same name only replaces first one - stream with 2 chunks
-- Multiple named markers with same name only replaces first one - stream with 4 chunks
-- 'Multiple templates for same marker - stream '
-- Multiple templates for same marker - stream with 2 chunks
-- Multiple templates for same marker - stream with 4 chunks
-- 'Nested named markers - replace inner - stream '
-- Nested named markers - replace inner - stream with 2 chunks
-- Nested named markers - replace inner - stream with 4 chunks
-- 'Nested named markers - replace outer - stream '
-- Nested named markers - replace outer - stream with 2 chunks
-- Nested named markers - replace outer - stream with 4 chunks
-- 'Non-marker processing instruction with matching name is ignored - stream '
-- Non-marker processing instruction with matching name is ignored - stream with 2
-  chunks
-- Non-marker processing instruction with matching name is ignored - stream with 4
-  chunks
-- 'Simple replacement with only start - stream '
-- Simple replacement with only start - stream with 2 chunks
-- Simple replacement with only start - stream with 4 chunks
-- 'Simple replacement with start and end - stream '
-- Simple replacement with start and end - stream with 2 chunks
-- Simple replacement with start and end - stream with 4 chunks
-- 'Stray end processing instruction with matching name is ignored - stream '
-- Stray end processing instruction with matching name is ignored - stream with 2 chunks
-- Stray end processing instruction with matching name is ignored - stream with 4 chunks
-- 'Unclosed element in template content with only start - stream '
-- Unclosed element in template content with only start - stream with 2 chunks
-- Unclosed element in template content with only start - stream with 4 chunks
-- 'Unclosed element in template content with start and end - stream '
-- Unclosed element in template content with start and end - stream with 2 chunks
-- Unclosed element in template content with start and end - stream with 4 chunks
-- 'Unclosed element in template content with void marker - stream '
-- Unclosed element in template content with void marker - stream with 2 chunks
-- Unclosed element in template content with void marker - stream with 4 chunks
-- 'Void marker at end - stream '
-- Void marker at end - stream with 2 chunks
-- Void marker at end - stream with 4 chunks
-- 'Void marker at start - stream '
-- Void marker at start - stream with 2 chunks
-- Void marker at start - stream with 4 chunks
-- 'Void marker in the middle - stream '
-- Void marker in the middle - stream with 2 chunks
-- Void marker in the middle - stream with 4 chunks
-html/semantics/scripting-1/the-template-element/template-for/template-for-nested-patch.html:
-- Nested <template for> patches via the shared target (stream)
 html/semantics/scripting-1/the-template-element/template-for/template-for-only-html-001.html:
 - 'HTML partial updates: template with contentmethod does not work in XHTML'
 html/semantics/scripting-1/the-template-element/template-for/template-for-pagehide-dynamic-markup-insertion.html:
@@ -7577,30 +7456,6 @@ html/semantics/scripting-1/the-template-element/template-for/template-for-pagehi
   (via document.write)
 - document.writeln() in pagehide throws InvalidStateError during prepare content patching
   (via streamAppendHTMLUnsafe)
-html/semantics/scripting-1/the-template-element/template-for/template-for-sanitization.html:
-- "<template for> attribute is sanitized away with removeAttributes in a fragment"
-- "<template for> is sanitized away with removeElements in a fragment"
-html/semantics/scripting-1/the-template-element/template-for/template-for-sanitizer-config.html:
-- 'setHTML: comments: false with processingInstructions allowing the marker patches'
-- 'setHTMLUnsafe: allow-lists that keep template and for still patch'
-- 'setHTMLUnsafe: comments: false keeps markers and patches'
-- 'setHTMLUnsafe: comments: false with processingInstructions allowing the marker
-  patches'
-- 'setHTMLUnsafe: removeAttributes for an attribute inside the template still patches'
-- 'setHTMLUnsafe: removeElements for an element inside the template still patches'
-- 'setHTMLUnsafe: replaceWithChildrenElements for an element inside the template still
-  patches'
-- 'setHTMLUnsafe: text around a removed element merges into one text node'
-html/semantics/scripting-1/the-template-element/template-for/template-for-scoped-custom-element-registry.html:
-- 'Streaming into a shadow root with a scoped registry: element patched directly into
-  the shadow root uses the scoped registry'
-html/semantics/scripting-1/the-template-element/template-for/template-for-shadow-root.html:
-- markers are respected in imperative shadow root with streaming
-html/semantics/scripting-1/the-template-element/template-for/template-for-shadowrootmode-not-attached.html:
-- 'setHTMLUnsafe with a host replaced with its children: patches'
-html/semantics/scripting-1/the-template-element/template-for/template-for-unclosed-content.html:
-- Unclosed element in <template for> with <?marker> still removes markers (stream)
-- Unclosed element in <template for> with <?start>/<?end> still removes markers (stream)
 html/webappapis/dynamic-markup-insertion/document-write/write-active-document.html:
 - document.write only writes to active documents
 html/webappapis/dynamic-markup-insertion/opening-the-input-stream/event-listeners.window.js:
@@ -7864,63 +7719,6 @@ sanitizer-api/sanitizer-a-navigation.html:
 - "[UNSAFE] [setHTMLUnsafe] MathML <a> with both href (javascript:) and xlink:href
   (safe)"
 - "[UNSAFE] [setHTMLUnsafe] MathML <a> with href only"
-sanitizer-api/sanitizer-parseHTML.html:
-- parseHTMLUnsafe testcase 7, "<?a b?><html><body>x<?c d?></body></html><?e f?>"
-sanitizer-api/sanitizer-processing-instructions.html:
-- ShadowRoot.setHTML testcase agnostic/0, "<?target data?>"
-- ShadowRoot.setHTML testcase agnostic/1, "<?target data?>"
-- ShadowRoot.setHTML testcase agnostic/4, "<?target-1 data?><?target-2 data?>"
-- ShadowRoot.setHTML testcase agnostic/5, "<?target-1 data?><?target-2 data?>"
-- ShadowRoot.setHTML testcase agnostic/6, "<div><?target data?></div>"
-- ShadowRoot.setHTMLUnsafe testcase agnostic/0, "<?target data?>"
-- ShadowRoot.setHTMLUnsafe testcase agnostic/1, "<?target data?>"
-- ShadowRoot.setHTMLUnsafe testcase agnostic/2, "<?Target data?>"
-- ShadowRoot.setHTMLUnsafe testcase agnostic/3, "<?target data?>"
-- ShadowRoot.setHTMLUnsafe testcase agnostic/4, "<?target-1 data?><?target-2 data?>"
-- ShadowRoot.setHTMLUnsafe testcase agnostic/5, "<?target-1 data?><?target-2 data?>"
-- ShadowRoot.setHTMLUnsafe testcase agnostic/6, "<div><?target data?></div>"
-- ShadowRoot.setHTMLUnsafe testcase agnostic/7, "<div><?unlisted-target data?></div>"
-- ShadowRoot.setHTMLUnsafe testcase unsafe-only/0, "<?target data?>"
-- ShadowRoot.setHTMLUnsafe testcase unsafe-only/1, "<?target data?>"
-- ShadowRoot.setHTMLUnsafe testcase unsafe-only/2, "<div><?target data?></div>"
-- ShadowRoot.setHTMLUnsafe testcase unsafe-only/3, "<div><?target data?></div>"
-- ShadowRoot.setHTMLUnsafe testcase unsafe-only/4, "<div><?target data?></div>"
-- parseHTML testcase agnostic/0, "<?target data?>"
-- parseHTML testcase agnostic/1, "<?target data?>"
-- parseHTML testcase agnostic/4, "<?target-1 data?><?target-2 data?>"
-- parseHTML testcase agnostic/5, "<?target-1 data?><?target-2 data?>"
-- parseHTML testcase agnostic/6, "<div><?target data?></div>"
-- parseHTMLUnsafe testcase agnostic/0, "<?target data?>"
-- parseHTMLUnsafe testcase agnostic/1, "<?target data?>"
-- parseHTMLUnsafe testcase agnostic/2, "<?Target data?>"
-- parseHTMLUnsafe testcase agnostic/3, "<?target data?>"
-- parseHTMLUnsafe testcase agnostic/4, "<?target-1 data?><?target-2 data?>"
-- parseHTMLUnsafe testcase agnostic/5, "<?target-1 data?><?target-2 data?>"
-- parseHTMLUnsafe testcase agnostic/6, "<div><?target data?></div>"
-- parseHTMLUnsafe testcase agnostic/7, "<div><?unlisted-target data?></div>"
-- parseHTMLUnsafe testcase unsafe-only/0, "<?target data?>"
-- parseHTMLUnsafe testcase unsafe-only/1, "<?target data?>"
-- parseHTMLUnsafe testcase unsafe-only/2, "<div><?target data?></div>"
-- parseHTMLUnsafe testcase unsafe-only/3, "<div><?target data?></div>"
-- parseHTMLUnsafe testcase unsafe-only/4, "<div><?target data?></div>"
-- setHTML testcase agnostic/0, "<?target data?>"
-- setHTML testcase agnostic/1, "<?target data?>"
-- setHTML testcase agnostic/4, "<?target-1 data?><?target-2 data?>"
-- setHTML testcase agnostic/5, "<?target-1 data?><?target-2 data?>"
-- setHTML testcase agnostic/6, "<div><?target data?></div>"
-- setHTMLUnsafe testcase agnostic/0, "<?target data?>"
-- setHTMLUnsafe testcase agnostic/1, "<?target data?>"
-- setHTMLUnsafe testcase agnostic/2, "<?Target data?>"
-- setHTMLUnsafe testcase agnostic/3, "<?target data?>"
-- setHTMLUnsafe testcase agnostic/4, "<?target-1 data?><?target-2 data?>"
-- setHTMLUnsafe testcase agnostic/5, "<?target-1 data?><?target-2 data?>"
-- setHTMLUnsafe testcase agnostic/6, "<div><?target data?></div>"
-- setHTMLUnsafe testcase agnostic/7, "<div><?unlisted-target data?></div>"
-- setHTMLUnsafe testcase unsafe-only/0, "<?target data?>"
-- setHTMLUnsafe testcase unsafe-only/1, "<?target data?>"
-- setHTMLUnsafe testcase unsafe-only/2, "<div><?target data?></div>"
-- setHTMLUnsafe testcase unsafe-only/3, "<div><?target data?></div>"
-- setHTMLUnsafe testcase unsafe-only/4, "<div><?target data?></div>"
 sanitizer-api/sethtml-with-declarative-shadow-root.html:
 - shadowRoot.referenceTarget does not propagate to the shadow root when shadowrootreferencetarget
   is removed by sanitizer

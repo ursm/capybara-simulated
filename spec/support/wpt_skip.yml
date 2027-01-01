@@ -198,7 +198,3 @@
 "navigation-api/navigate-event/defer/tentative/defer-restore-callback-abort.html": >-
   Its pop-up navigates to `?next` once `navigateEvent.deferPageSwap` (unratified, `tentative/`) has thrown, which is the test's
   own page again: it opens another pop-up, and that one the next.
-# …nor this one's: to be run again once `<?start?>` is a processing instruction of HTML's (the branch htmlpi1).
-"html/semantics/scripting-1/the-template-element/template-for/template-for-duplicate-scope-and-mutations.html": >-
-  `while (walker.nextNode()?.nodeName !== "start") {}` never ends where the walker meets no processing instruction: the
-  parser has yet to make one of `<?start name="old-a">`.

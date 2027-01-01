@@ -209,7 +209,7 @@ pub(crate) struct Listed {
     pub(crate) module: bool,
     pub(crate) is_async: bool,
     pub(crate) url: Option<String>,
-    // …by the parser of a streamed fragment, whose own list it is on (html-tree-builder.js `endFragment`).
+    // …by the parser of a streamed fragment, whose own list it is on (html-tree-builder.js `runFragment`).
     pub(crate) streamed: bool,
 }
 
