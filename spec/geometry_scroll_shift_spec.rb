@@ -166,4 +166,28 @@ RSpec.describe 'the scroll shift' do
     at = 'st.getBoundingClientRect().y'
     expect(s.evaluate_script("(() => { const was = #{at}; sc.scrollTop = 40; return #{at} - was })()")).to eq(0)
   end
+
+  # …each axis within the nearest that scrolls in it (CSS Positioned Layout 3 §3.4, "the nearest scroll container with a
+  # matching scrollable axis"): Chrome 159's, where Firefox 162 takes the nearest for both.
+  it 'sticks a box along each axis to the nearest scroller of that axis' do
+    sticky = '<div style="width:600px;height:600px"><div id="st" style="position:sticky;left:0;top:0;width:20px;height:20px"></div></div>'
+    at     = ->(inner, x, y) {
+      s = page(%(<div id="sc" style="overflow:auto;width:100px;height:100px"><div style="#{inner}">#{sticky}</div><div style="width:600px;height:600px"></div></div>))
+      s.evaluate_script("(sc.scrollTo(#{x}, #{y}), [st.getBoundingClientRect().x, st.getBoundingClientRect().y])")
+    }
+    expect(at.call('overflow:clip auto;width:400px;height:50px', 100, 20)).to eq([0, -20])
+    expect(at.call('overflow:auto clip;width:80px;height:400px', 0, 100)).to eq([0, 0])
+    expect(at.call('overflow:auto clip;width:80px;height:400px', 100, 100)).to eq([-100, 0])
+  end
+
+  # …beside what carries that one: the sticky box round a scroller across alone, or a fixed one, which the page's scrolling
+  # leaves where it is. Chrome 159 and Firefox 162.
+  it 'sticks a box in a scroller of one axis that is in a stuck or a fixed box' do
+    across = '<div style="overflow:auto clip;width:200px;height:80px"><div style="width:600px;height:80px">' \
+             '<div id="st" style="position:sticky;left:0;top:0;width:20px;height:20px"></div></div></div>'
+    at     = ->(markup) { page(markup).evaluate_script('(scrollTo(0, 300), st.getBoundingClientRect().y)') }
+    expect(at.call(%(<header style="position:sticky;top:0">#{across}</header>))).to eq(0)
+    expect(at.call(%(<div style="position:fixed;top:10px">#{across}</div>))).to eq(10)
+    expect(at.call('<div style="position:fixed;top:10px"><div id="st" style="position:sticky;top:0;height:20px"></div><p></p></div>')).to eq(10)
+  end
 end

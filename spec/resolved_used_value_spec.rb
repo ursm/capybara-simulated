@@ -197,4 +197,27 @@ RSpec.describe 'CSSOM resolved values' do
     expect(read.call('border-style: hidden; outline-style: none')).to eq(['0px', '0px', '0px', '0px', '0px', '2px', '3px', '1px', 10])
     expect(read.call('border-style: solid')).to eq(['1px', '1px', '1px', '1px', '1px', '2px', '3px', '1px', 12])
   end
+
+  # css-sizing-3 §3.1.1: "the resolved value of this keyword is zero for boxes of all [CSS2] display types … when aspect-ratio
+  # is auto. It also resolves to zero when no box is generated". (…as Firefox has it, 2027-01-01; Chrome says zero of an
+  # `aspect-ratio` too)
+  it 'reports an automatic minimum of a flex or grid item, or a box with an aspect ratio' do
+    session = session_for(<<~HTML)
+      <div id=ratio style="aspect-ratio: 1"></div><div id=block></div><div style="display: flex"><i id=item></i><i id=gone style="display: none"></i></div>
+      <div id=none style="aspect-ratio: 1; display: none"></div><div id=contents style="aspect-ratio: 1; display: contents"></div>
+    HTML
+    expect(%w[ratio block item gone none contents].map {|id| read(session, id, 'minWidth', 'minHeight') }).to eq(
+      [%w[auto auto], %w[0px 0px], %w[auto auto], %w[0px 0px], %w[0px 0px], %w[0px 0px]]
+    )
+  end
+
+  # HTML §15.5.3, of a one-line text control: "the used value of the 'line-height' property must be a length value that is no
+  # smaller than what the used value would be for 'line-height: normal'". (…Firefox, 2027-01-01; Chrome reports the declared)
+  it 'reports a text field\'s line height as no less than the normal one' do
+    session = session_for('<input id=low style="line-height: 1px"><input id=high style="line-height: 90px"><input id=zoomed style="line-height: 1px; zoom: 2"><p id=p style="line-height: 1px">x</p>')
+    normal = session.evaluate_script('(() => { low.style.lineHeight = "normal"; const box = document.createElement("div"); box.style.font = getComputedStyle(low).font; box.style.lineHeight = "normal"; box.textContent = "x"; document.body.append(box); low.style.lineHeight = "1px"; return box.offsetHeight })()')
+    low, high, zoomed, paragraph = %w[low high zoomed p].flat_map {|id| read(session, id, 'lineHeight') }
+    expect([low, high, paragraph]).to eq(["#{normal}px", '90px', '1px'])
+    expect(zoomed.to_f).to be_within(1).of(normal)
+  end
 end

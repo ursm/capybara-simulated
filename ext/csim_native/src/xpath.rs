@@ -874,12 +874,13 @@ fn element_of(arena: &RealmArena, owner: NodeId) -> Option<XNode> {
     arena.get(owner).filter(|n| n.kind != NodeKind::Other).map(|_| XNode::Node(owner))
 }
 
-// One evaluation: the arena, the document's kind, the root of the context's tree (what `/` and id() search — a
-// detached subtree's own root, as Blink has it), the resolved prefixes, and what it memoizes while the tree holds still.
+// One evaluation: the arena, the document's kind, the root of the context's tree (what `/` is — a detached
+// subtree's own root), the context's node document, the resolved prefixes, and what it memoizes while the tree holds still.
 struct Eval<'a> {
     arena: &'a RealmArena,
     html: bool,
     root: XNode,
+    document: Option<NodeId>,
     namespaces: &'a HashMap<String, String>,
     string_values: RefCell<FxHashMap<XNode, Rc<Str>>>,
     absolute: RefCell<FxHashMap<*const Expr, Rc<Vec<XNode>>>>,
@@ -1617,18 +1618,20 @@ impl<'a> Eval<'a> {
         })
     }
 
-    // The element of each of `ids`, in tree order: the first with it, as XPath 1.0 §4.1 "selects elements by their unique ID".
+    // The element of each of `ids`, in tree order: the first with it, as XPath 1.0 §4.1 "selects elements by their unique
+    // ID" — which are a document's, or a shadow tree's in one. (…what is in neither asks its node document: Chrome's, and WPT
+    // dom/xpath-evaluation-detached-nodes.html's, where Firefox searches the detached tree; the REC knows no such tree)
     fn elements_by_id(&self, ids: Vec<Str>) -> Vec<XNode> {
         let mut out = Vec::new();
         if ids.is_empty() {
             return out;
         }
         let mut wanted: HashSet<String> = ids.iter().map(|t| String::from_utf16_lossy(t)).collect();
-        // (…from the root itself, which is an element in a detached tree)
-        let mut stack = match self.root {
-            XNode::Node(root) => vec![root],
-            XNode::Attr(..) => Vec::new(),
+        let own = match self.root {
+            XNode::Node(root) => self.data(root).filter(|n| n.kind == NodeKind::Document || n.host.is_some()).map(|_| root),
+            XNode::Attr(..) => None,
         };
+        let mut stack = Vec::from_iter(own.or(self.document));
         while let Some(c) = stack.pop() {
             let Some(n) = self.data(c) else { continue };
             match n.kind {
@@ -1824,16 +1827,18 @@ pub(crate) fn evaluate(
     arena: &RealmArena,
     text: &[u16],
     context: XNode,
+    document: Option<NodeId>,
     html: bool,
     namespaces: &HashMap<String, String>,
     result_type: u32,
 ) -> Result<Answer, XError> {
-    on_deep_stack(|| evaluate_here(arena, text, context, html, namespaces, result_type))
+    on_deep_stack(|| evaluate_here(arena, text, context, document, html, namespaces, result_type))
 }
 fn evaluate_here(
     arena: &RealmArena,
     text: &[u16],
     context: XNode,
+    document: Option<NodeId>,
     html: bool,
     namespaces: &HashMap<String, String>,
     result_type: u32,
@@ -1851,6 +1856,7 @@ fn evaluate_here(
         arena,
         html,
         root,
+        document,
         namespaces,
         string_values: RefCell::new(FxHashMap::default()),
         absolute: RefCell::new(FxHashMap::default()),

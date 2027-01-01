@@ -364,27 +364,35 @@ fn unstick(shift: &mut [f64; 2], delta: Option<[f64; 2]>) {
 // viewport with the page, and a sticky header stopped covering what it covers.
 pub(crate) fn sticky_delta(arena: &RealmArena, id: NodeId) -> Option<[f64; 2]> {
     sticky_box(arena, id)?;
-    // …those of the sticky boxes around it in its scroller first, from the outermost in: each carries what is in it
+    // …those of the sticky boxes around it in its scroller along each axis first, from the outermost in: each carries what is
+    // in it
     let mut around = Vec::new();
     let mut carried = [0.0; 2];
+    let mut within = [true; 2];
     let mut at = id;
     while let Some((p, _)) = scrolled_by(arena, at) {
-        if arena.get(p).and_then(|n| laid(arena, n)).is_some_and(|b| b.clip & CLIP_SCROLLS != 0 || is_fixed(b)) {
+        if arena.get(p).and_then(|n| laid(arena, n)).is_some_and(is_fixed) {
+            break;
+        }
+        within = [0, 1].map(|axis| within[axis] && !scrolls_along(arena, p, axis));
+        if within == [false; 2] {
             break;
         }
         if sticky_box(arena, p).is_some() {
             if let Some(&by) = memo(arena).carried.get(&p) {
-                carried = by;
+                carried = [0, 1].map(|axis| if within[axis] { by[axis] } else { 0.0 });
                 break;
             }
-            around.push(p);
+            around.push((p, within));
         }
         at = p;
     }
-    for of in around.into_iter().rev() {
-        let [dx, dy] = stuck(arena, of, carried).unwrap_or([0.0; 2]);
-        carried = [carried[0] + dx, carried[1] + dy];
-        memo(arena).carried.insert(of, carried);
+    for (of, within) in around.into_iter().rev() {
+        let by = stuck(arena, of, carried).unwrap_or([0.0; 2]);
+        carried = [0, 1].map(|axis| if within[axis] { carried[axis] + by[axis] } else { 0.0 });
+        if within == [true; 2] {
+            memo(arena).carried.insert(of, carried);
+        }
     }
     stuck(arena, id, carried)
 }
@@ -462,10 +470,10 @@ fn stuck_in(arena: &RealmArena, id: NodeId, carried: [f64; 2], port: [f64; 4]) -
     (dx != 0.0 || dy != 0.0).then_some([dx, dy])
 }
 
-// The sticky boxes that carry `id` as scroll container `source` scrolls, the outermost first, itself the last where it is one.
-pub(crate) fn sticky_boxes(arena: &RealmArena, id: NodeId, source: NodeId) -> Vec<NodeId> {
+// The sticky boxes that carry `id` as scroll container `source` scrolls along `axis`, the outermost first, itself the last where it is one.
+pub(crate) fn sticky_boxes(arena: &RealmArena, id: NodeId, source: NodeId, axis: usize) -> Vec<NodeId> {
     let around = std::iter::successors(Some(id), |&at| scrolled_by(arena, at).map(|(p, _)| p)).take_while(|&at| at != source);
-    let mut sticky: Vec<NodeId> = around.filter(|&at| sticky_box(arena, at).is_some() && scroller_around(arena, at).or(arena.layout_root) == Some(source)).collect();
+    let mut sticky: Vec<NodeId> = around.filter(|&at| sticky_box(arena, at).is_some() && scroller_along(arena, at, axis).or(arena.layout_root) == Some(source)).collect();
     sticky.reverse();
     sticky
 }
@@ -550,25 +558,48 @@ pub(crate) fn scroller_around(arena: &RealmArena, id: NodeId) -> Option<NodeId> 
     let mut at = id;
     loop {
         let (p, scrolls_it) = scrolled_by(arena, at)?;
-        if scrolls_it && arena.get(p).and_then(|n| laid(arena, n)).is_some_and(|b| b.clip & CLIP_SCROLLS != 0) {
+        if scrolls_it && is_scroller(arena, p) {
             return Some(p);
         }
         at = p;
     }
 }
-// The SCROLLPORT a sticky box sticks within, `[x, y, width, height]` in the document coordinates the boxes are in: its
-// nearest scroll container's padding box inset by its padding (Chrome pins a sticky child of a `border: 10px; padding:
-// 20px` scroller 30px in), or the viewport — each from where its own scroll has moved it to.
+fn is_scroller(arena: &RealmArena, id: NodeId) -> bool {
+    arena.get(id).and_then(|n| laid(arena, n)).is_some_and(|b| b.clip & CLIP_SCROLLS != 0)
+}
+// …whether it scrolls along `axis`, and does not clip there beside an axis it scrolls.
+fn scrolls_along(arena: &RealmArena, id: NodeId, axis: usize) -> bool {
+    let clips = || box_style(arena, id).is_some_and(|s| crate::scroll_boxes::overflows(&s)[axis] == style::computed_values::overflow_x::T::Clip);
+    is_scroller(arena, id) && !clips()
+}
+// …and the nearest that scrolls `id` along `axis`; None for the viewport.
+fn scroller_along(arena: &RealmArena, id: NodeId, axis: usize) -> Option<NodeId> {
+    let around = std::iter::successors(scroller_around(arena, id), |&p| scroller_around(arena, p));
+    around.take_while(|&p| Some(p) != arena.layout_root).find(|&p| scrolls_along(arena, p, axis))
+}
+// The SCROLLPORT a sticky box sticks within, `[x, y, width, height]` in the document coordinates the boxes are in, each axis
+// that of "the nearest scroll container with a matching scrollable axis" (CSS Positioned Layout 3 §3.4): its padding box
+// inset by its padding (Chrome pins a sticky child of a `border: 10px; padding: 20px` scroller 30px in), or the viewport —
+// each from where its own scroll has moved it to, the viewport of a box in a fixed one where it is.
 fn scrollport(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
+    let [across, down] = [0, 1].map(|axis| scroller_along(arena, id, axis));
+    let port = port_of(arena, id, across)?;
+    if across == down {
+        return Some(port);
+    }
+    let [_, y, _, h] = port_of(arena, id, down)?;
+    Some([port[0], y, port[2], h])
+}
+fn port_of(arena: &RealmArena, id: NodeId, scroller: Option<NodeId>) -> Option<[f64; 4]> {
     let root = arena.layout_root?;
-    if let Some(p) = scroller_around(arena, id).filter(|&p| p != root) {
+    if let Some(p) = scroller {
         let pn = arena.get(p)?;
         let [x, y, w, h] = content_box(laid(arena, pn)?);
         return Some([x + pn.scroll[0], y + pn.scroll[1], w, h]);
     }
     // (…the viewport, past the root or past an element in the top layer, the root's sibling)
     let [w, h] = arena.viewport;
-    let scroll = arena.get(root)?.scroll;
+    let scroll = if scrolls_with_page(arena, id) { arena.get(root)?.scroll } else { [0.0; 2] };
     Some([scroll[0], scroll[1], w, h])
 }
 
@@ -715,15 +746,19 @@ pub(crate) fn clamped_scrolls(arena: &RealmArena, scrollers: &[NodeId]) -> Vec<(
 }
 // The range `id`'s scroll offsets may take in each axis, `[min, max]`: from 0 to how far its region reaches past its
 // scrollport — the viewport for the root, else its padding box — or to 0 from minus that where it scrolls from its far
-// edge — and nowhere where the region fits as it is, which its size to a whole pixel (`scroll_size`) may not. None for a node
-// with no box.
+// edge — and nowhere where the region fits as it is, which its size to a whole pixel (`scroll_size`) may not, or along an
+// axis of `overflow: clip`, which "forbids scrolling entirely" (CSS Overflow 3 §3.1) beside one that scrolls too. None for a
+// node with no box.
 pub(crate) fn scroll_range(arena: &RealmArena, id: NodeId) -> Option<[[f64; 2]; 2]> {
     let ([w, h, from_left, from_top], [port_w, port_h]) = region_and_port(arena, id)?;
-    let span = |size: f64, port: f64, from_start: f64| {
-        let reach = if exceeds_port(size, port) { (size.round() - port).max(0.0) } else { 0.0 };
+    // (…a text field clips in both, and scrolls its text all the same: Chrome, Firefox)
+    let clips = |style: Arc<ComputedValues>| crate::scroll_boxes::overflows(&style).map(|o| o == style::computed_values::overflow_x::T::Clip);
+    let [still_x, still_y] = box_style(arena, id).filter(|_| Some(id) != arena.layout_root).map(clips).filter(|&on| on != [true; 2]).unwrap_or_default();
+    let span = |size: f64, port: f64, from_start: f64, still: bool| {
+        let reach = if !still && exceeds_port(size, port) { (size.round() - port).max(0.0) } else { 0.0 };
         if from_start == 1.0 { [0.0, reach] } else { [-reach, 0.0] }
     };
-    Some([span(w, port_w, from_left), span(h, port_h, from_top)])
+    Some([span(w, port_w, from_left, still_x), span(h, port_h, from_top, still_y)])
 }
 // …how far that reaches, to no whole pixel.
 pub(crate) fn scroll_reach(arena: &RealmArena, id: NodeId) -> Option<[f64; 2]> {

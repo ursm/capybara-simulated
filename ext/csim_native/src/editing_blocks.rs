@@ -12,7 +12,7 @@ type Scope<'s, 'i> = v8::PinScope<'s, 'i>;
 
 pub(crate) const LISTS: [&str; 2] = ["ol", "ul"];
 // The blocks an alignment is put on, rather than round.
-const ALIGNED: [&str; 9] = ["div", "h1", "h2", "h3", "h4", "h5", "h6", "p", "table"];
+const ALIGNED: [&str; 10] = ["center", "div", "h1", "h2", "h3", "h4", "h5", "h6", "p", "table"];
 // "A formattable block name": those `formatBlock` takes.
 // (…the sections and `blockquote` too, where the draft has the blocks of a single line alone: Chrome, Firefox and its tests)
 pub(crate) const FORMATTABLE_BLOCKS: [&str; 21] = [
@@ -323,9 +323,8 @@ impl Draft<'_, '_> {
             }
         })
     }
-    // "To indent a list node list of consecutive sibling nodes, …" — in the `quotation` an indentation is, or (`plain`) in
-    // the page's, as what an outdentation leaves of one is.
-    fn indent_nodes(&mut self, scope: &mut Scope<'_, '_>, nodes: &[NodeId], plain: bool) -> Option<()> {
+    // "To indent a list node list of consecutive sibling nodes, …" — in the `quotation` an indentation is.
+    fn indent_nodes(&mut self, scope: &mut Scope<'_, '_>, nodes: &[NodeId]) -> Option<()> {
         let Some(&first) = nodes.first() else { return Some(()) };
         let parent = self.parent(scope, first)?;
         if let Some(tag) = LISTS.into_iter().find(|&tag| self.is_html(scope, parent, &[tag])) {
@@ -333,7 +332,7 @@ impl Draft<'_, '_> {
             return self.wrap(scope, items, |t, n| t.is_html(n, &[tag]), |d, scope| Some(Some(d.element(scope, tag)))).map(|_| ());
         }
         // (…in one of its own, beside another too: Chrome, Firefox)
-        let quote = self.wrap(scope, nodes, |_, _| false, |d, scope| Some(Some(if plain { d.element(scope, "blockquote") } else { d.quotation(scope) })))?;
+        let quote = self.wrap_alone(scope, nodes, Self::quotation)?;
         if let Some(quote) = quote {
             self.fix_disallowed_ancestors(scope, quote)?;
         }
@@ -357,12 +356,19 @@ impl Draft<'_, '_> {
         let mut nodes = VecDeque::from(self.ask(scope, |t| t.itemed(&nodes, range)));
         while !nodes.is_empty() {
             let list = self.run(scope, &mut nodes, |_, _, _, _| true);
-            self.indent_nodes(scope, &list, false)?;
+            // (…the white space beside the blocks at their ends left out: Chrome, Firefox)
+            let shown = self.ask(scope, |t| {
+                let first = list.iter().position(|&n| !t.is_whitespace(n))?;
+                let last = list.iter().rposition(|&n| !t.is_whitespace(n))?;
+                let start = if t.is_block(list[first]) { first } else { 0 };
+                Some(start..=if t.is_block(list[last]) { last } else { list.len() - 1 })
+            });
+            self.indent_nodes(scope, shown.map_or(&list[..], |shown| &list[shown]))?;
         }
         Some(())
     }
     // "To outdent a node node, …": it, or the nodes of a line, together (Chrome, Firefox, where the draft has each on its
-    // own).
+    // own), or of the lines of one element in the quotation, which stays one (Firefox).
     fn outdent_nodes(&mut self, scope: &mut Scope<'_, '_>, nodes: &[NodeId]) -> Option<()> {
         let (&node, &last) = (nodes.first()?, nodes.last()?);
         let (editable, indentation) = self.ask(scope, |t| (t.is_editable(node), t.is_indentation(node)));
@@ -373,30 +379,59 @@ impl Draft<'_, '_> {
             return self.remove_preserving_descendants(scope, node);
         }
         let (between, holder) = self.ask(scope, |t| t.indentation_of(node));
-        let Some(holder) = holder else {
+        if holder.is_none() {
             return if self.is_html(scope, node, &LISTS) { self.undo_list(scope, node) } else { Some(()) };
-        };
-        // (…out of the one it is in, what stays in it as the page wrote it: Chrome, Firefox)
-        if between.is_empty() {
-            return self.split_parent(scope, nodes);
         }
-        // (…each element of them indented without the one that leads to `node`)
-        let path: Vec<NodeId> = between.into_iter().chain([holder]).collect();
-        for k in (0..path.len()).rev() {
-            let (ancestor, first, last) = if k == 0 { (path[k], node, last) } else { (path[k], path[k - 1], path[k - 1]) };
-            let line_end = self.ask(scope, |t| {
-                let br = t.arena.sibling(last, 1).filter(|&n| t.is_html(n, &["br"]))?;
-                (t.is_inline(last) && !t.is_html(last, &["br"])).then_some(br)
-            });
-            if let Some(br) = line_end {
-                self.remove(scope, br)?;
+        // (…out of the one it is in, and of each element between, split round it: what stays is as the page wrote it — Chrome,
+        // Firefox)
+        let (ends, _) = self.ask(scope, |t| t.indentation_of(last));
+        let (mut first, _) = self.with_blank_edges(scope, node, node)?;
+        for element in between {
+            if self.sibling(scope, first, -1).is_some() {
+                self.part(scope, element, first)?;
             }
-            let children = self.children(scope, ancestor);
-            let at = |node: NodeId| children.iter().position(|&c| c == node);
-            self.indent_nodes(scope, &children[..at(first)?], true)?;
-            self.indent_nodes(scope, &children[at(last)? + 1..], true)?;
+            (first, _) = self.with_blank_edges(scope, element, element)?;
         }
-        self.outdent_nodes(scope, &[holder])
+        let (_, mut last) = self.with_blank_edges(scope, last, last)?;
+        last = self.with_line_end(scope, last);
+        for element in ends {
+            let mut part = element;
+            if let Some(next) = self.sibling(scope, last, 1) {
+                self.part(scope, element, next)?;
+                part = self.sibling(scope, element, -1)?;
+                first = if first == element { part } else { first };
+            }
+            (_, last) = self.with_blank_edges(scope, part, part)?;
+            last = self.with_line_end(scope, last);
+        }
+        let holder = self.parent(scope, first)?;
+        let children = self.children(scope, holder);
+        let at = |node: NodeId| children.iter().position(|&c| c == node);
+        self.split_lines_out(scope, &children[at(first)?..=at(last)?])
+    }
+    // The `<br>` that ends the line of `last`, which goes with it (Chrome, Firefox); else `last`.
+    fn with_line_end(&mut self, scope: &mut Scope<'_, '_>, last: NodeId) -> NodeId {
+        let br = self.ask(scope, |t| {
+            let br = t.arena.sibling(last, 1).filter(|&n| t.is_html(n, &["br"]));
+            br.filter(|_| t.is_inline(last) && !t.is_html(last, &["br"]))
+        });
+        br.unwrap_or(last)
+    }
+    // The children `first` to `last` of an element, and the white space that is all there is before them, or after.
+    fn with_blank_edges(&mut self, scope: &mut Scope<'_, '_>, first: NodeId, last: NodeId) -> Option<(NodeId, NodeId)> {
+        self.ask(scope, |t| {
+            let mut edge = |node: NodeId, step: isize| {
+                let mut at = node;
+                while let Some(beside) = t.arena.sibling(at, step) {
+                    if !t.is_whitespace(beside) {
+                        return node;
+                    }
+                    at = beside;
+                }
+                at
+            };
+            Some((edge(first, -1), edge(last, 1)))
+        })
     }
     // (…a list in no indentation element: its items out of it — it a `div` where it has a style to keep)
     fn undo_list(&mut self, scope: &mut Scope<'_, '_>, list: NodeId) -> Option<()> {
@@ -439,16 +474,33 @@ impl Draft<'_, '_> {
         });
         let mut nodes = VecDeque::from(nodes);
         while let Some(&first) = nodes.front() {
-            let item = !self.is_html(scope, first, &LISTS) && self.parent(scope, first).is_some_and(|p| self.is_html(scope, p, &LISTS));
-            if !item {
-                let line = self.line(scope, &mut nodes);
-                self.outdent_nodes(scope, &line)?;
+            if !self.is_item(scope, first) {
+                let mut lines = self.line(scope, &mut nodes);
+                let shared = self.outermost_in_indentation(scope, first);
+                while let Some(&next) = nodes.front().filter(|_| shared.is_some()) {
+                    if self.is_item(scope, next) || self.outermost_in_indentation(scope, next) != shared {
+                        break;
+                    }
+                    lines.extend(self.line(scope, &mut nodes));
+                }
+                self.outdent_nodes(scope, &lines)?;
                 continue;
             }
             let items = self.run(scope, &mut nodes, |d, scope, _, next| !d.is_html(scope, next, &LISTS));
             self.take_out(scope, &items)?;
         }
         Some(())
+    }
+    // Whether `node` is what a list holds, but another list.
+    fn is_item(&mut self, scope: &mut Scope<'_, '_>, node: NodeId) -> bool {
+        !self.is_html(scope, node, &LISTS) && self.parent(scope, node).is_some_and(|p| self.is_html(scope, p, &LISTS))
+    }
+    // The outermost element round `node` in the quotation it is outdented from.
+    fn outermost_in_indentation(&mut self, scope: &mut Scope<'_, '_>, node: NodeId) -> Option<NodeId> {
+        self.ask(scope, |t| {
+            let (between, holder) = t.indentation_of(node);
+            between.last().copied().filter(|_| holder.is_some() && t.is_editable(node) && !t.is_indentation(node))
+        })
     }
 
     // ── alignment ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -467,7 +519,7 @@ impl Draft<'_, '_> {
         let aligned = self.ask(scope, |t| {
             let extended = t.block_extend(range);
             let says = |t: &mut Terms<'_>, n: NodeId| {
-                t.is_editable_in(n, host) && !t.is_inline(n) && (t.arena.get(n).is_some_and(|d| d.plain_attr("align").is_some()) || t.is_html(n, &["center"]) || !t.inline_value(n, "text-align").is_empty())
+                t.is_editable_in(n, host) && !t.is_inline(n) && (t.arena.get(n).is_some_and(|d| d.plain_attr("align").is_some()) || !t.inline_value(n, "text-align").is_empty())
             };
             t.contained_in(extended, |t, n| t.arena.is_element(n) && says(t, n) && !kept(t, n), false)
         });
@@ -475,10 +527,8 @@ impl Draft<'_, '_> {
             self.set_attribute(scope, element, "align", None);
             self.set_style(scope, element, "text-align", None);
             let bare = realm(scope, self.edit.cid).get(element).is_some_and(|n| n.attributes.is_empty());
-            if bare && self.is_html(scope, element, &["span", "center"]) {
+            if bare && self.is_html(scope, element, &["span"]) {
                 self.remove_preserving_descendants(scope, element)?;
-            } else if self.is_html(scope, element, &["center"]) {
-                self.set_tag_name(scope, element, "div")?;
             }
         }
         // (…one that said another by the new one, though it have that without)

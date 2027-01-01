@@ -127,6 +127,14 @@ RSpec.describe 'CSS Typed OM values' do
       )
     end
 
+    # (…a logical corner's radius: Chrome 159's and WPT logical.html's, where Firefox 162 has a plain one and the draft nothing yet)
+    it 'is of its interface for a logical corner too' do
+      expect_answers(
+        'CSSStyleValue.parse("border-start-end-radius", "1px")' => 'UnitValue 1px',
+        '(document.body.attributeStyleMap.set("border-start-end-radius", CSS.px(3)), document.body.computedStyleMap().get("border-start-end-radius"))' => 'UnitValue 3px'
+      )
+    end
+
     it 'is plain where the property takes more than a value and a keyword' do
       expect_answers(
         'CSSStyleValue.parse("background-position-x", "10%")' => 'Style 10%',

@@ -84,7 +84,15 @@ pub(crate) fn resolved_value(engine: &mut StyleEngine, arena: &RealmArena, id: N
         Err(_) => false,
     };
     if !any(&layouts) && !(any(&crate::anchors::is_position_try_property) && is_anchored(engine, arena, id, pseudo, now)) {
-        return engine.property_value(arena, id, &property, pseudo, now).map_or(Resolved::None, Resolved::Value);
+        let Some(value) = engine.property_value(arena, id, &property, pseudo, now) else { return Resolved::None };
+        if pseudo.is_none() && property == PropertyId::NonCustom(LonghandId::LineHeight.into()) {
+            let own = value.strip_suffix("px").and_then(|own| own.parse::<f64>().ok());
+            let least = own.and_then(|own| field_line_height(engine, arena, id, now).filter(|&least| own < least));
+            if let Some(least) = least {
+                return Resolved::Value(px_text(least));
+            }
+        }
+        return Resolved::Value(value);
     }
     let Some(style) = engine.computed_style(arena, id, pseudo, now) else { return Resolved::None };
     // (…a box only where the element is rendered: one that is not has none, whatever the last layout left it)
@@ -116,6 +124,16 @@ pub(crate) fn resolved_value(engine: &mut StyleEngine, arena: &RealmArena, id: N
         Err(_) => None,
     };
     value.map_or(Resolved::None, Resolved::Value)
+}
+
+// The least a text field's `line-height` comes to, in px without its zoom: what `normal` does (HTML §15.5.3: "the used value of the
+// 'line-height' property must be a length value that is no smaller than what the used value would be for 'line-height: normal'";
+// Firefox). None for any other element.
+fn field_line_height(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, now: f64) -> Option<f64> {
+    arena.get(id).filter(|n| n.is_html_named("input") && n.input_has(crate::input_types::FREE_TEXT))?;
+    let style = engine.computed_style(arena, id, None, now)?;
+    let normal = crate::style_fonts::normal_line_height(&arena.faces, style.get_font())?;
+    Some(f64::from(style.effective_zoom.unzoom(normal.px())))
 }
 
 // Whether `id` — or its `pseudo`-element — is a box an anchor places, whose computed values themselves the layout has a say
@@ -254,7 +272,9 @@ impl Reader<'_> {
         }
         let Some(b) = self.boxed else { return true };
         let Some(style) = box_style(self.arena, b) else { return true };
-        let ruby_part = style.get_box().clone_display().outside() == style::values::specified::box_::DisplayOutside::InternalRuby;
+        // (…but one HTML lays out as a block container whatever its display: a button, a fieldset or the legend of one)
+        let as_block = || self.arena.get(b).is_some_and(|n| matches!(n.rendering_tag(), "button" | "fieldset")) || crate::geometry::rendered_legend(self.arena, b);
+        let ruby_part = crate::walk::is_ruby_internal(style.get_box().clone_display().inside()) && !as_block();
         ruby_part || is_boxless(self.arena, b, &style) || inline_by_display(self.arena, b, &style)
     }
 

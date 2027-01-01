@@ -146,14 +146,14 @@ RSpec.describe 'Web Animations' do
 
   it 'reports its computed timing' do
     s = page
-    expect(s.evaluate_script(<<~JS)).to eq([0.25, 1, 1000, 3000])
+    expect(s.evaluate_script(<<~JS)).to eq([0.25, 1, 1000, 3000, 0])
       (function () {
         const anim = document.getElementById('a').animate({ opacity: [0, 1] },
                        { duration: 1000, iterations: 3, direction: 'alternate' });
         anim.pause();
         anim.currentTime = 1750;
         const t = anim.effect.getComputedTiming();
-        return [t.progress, t.currentIteration, t.duration, t.activeDuration];
+        return [t.progress, t.currentIteration, t.duration, t.activeDuration, t.startTime];
       })()
     JS
   end

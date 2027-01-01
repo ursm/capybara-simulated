@@ -37,6 +37,10 @@ pub(crate) fn figures(faces: &crate::walk::SharedFaces, style: &style::propertie
     })
 }
 
+// What a `line-height` of `normal` comes to in `font`, in zoomed px — None where its face is not told yet.
+pub(crate) fn normal_line_height(faces: &crate::walk::SharedFaces, font: &style::properties::style_structs::Font) -> Option<Length> {
+    Metrics { faces: faces.clone() }.normal_line_height(font)
+}
 // …those of the initial font, 16px of the standard one: what an image's document, which has no style here, is in.
 pub(crate) fn initial_figures() -> Option<crate::cssom_decl::FontBase> {
     const SIZE: f64 = 16.0;

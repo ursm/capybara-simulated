@@ -23,7 +23,12 @@ RSpec.describe 'Service Worker Try Activate' do
             let release;
             const released = new Promise((r) => { release = r; });
             new BroadcastChannel('release').onmessage = () => release();
-            self.addEventListener('activate', (e) => { if (version === '1') e.waitUntil(released); });
+            let activated = false;
+            self.addEventListener('activate', (e) => { activated = true; if (version === '1') e.waitUntil(released); });
+            self.onmessage = async (e) => {
+              const value = await self.skipWaiting();
+              e.source.postMessage([value === undefined, activated, self.registration.active.state]);
+            };
           JS
           [200, {'content-type' => 'text/javascript'}, [body]]
         else [404, {'content-type' => 'text/plain'}, ['nope']]
@@ -58,5 +63,32 @@ RSpec.describe 'Service Worker Try Activate' do
       'installed while activating',
       'redundant activated'
     ])
+  end
+
+  # SW §4.1.4: skipWaiting() runs Try Activate and then resolves its promise — so once the activate event of a worker that
+  # was waiting has been dispatched, its state "activating" still; and at once where the active one can't go yet.
+  it 'resolves the skipWaiting() of a waiting worker once it has had its activate event, or can have none yet' do
+    session = simulated_session(app)
+    session.visit '/'
+    session.execute_script(<<~JS)
+      window.log = [];
+      const reached = (w, state) => new Promise((resolve) => {
+        if (w.state === state) return resolve();
+        w.addEventListener('statechange', () => { if (w.state === state) resolve(); });
+      });
+      navigator.serviceWorker.onmessage = (e) => log.push(e.data);
+      const waiting = async (v, state) => {
+        const r1 = await navigator.serviceWorker.register('/scope/sw.js?v=' + v, {scope: '/scope/' + v});
+        await reached(r1.installing, state);
+        const frame = document.createElement('iframe');
+        if (state === 'activated') await new Promise((done) => { frame.onload = done; frame.src = '/scope/' + v; document.body.append(frame); });
+        const r2 = await navigator.serviceWorker.register('/scope/sw.js?v=next', {scope: '/scope/' + v});
+        const w2 = r2.installing;
+        await reached(w2, 'installed');
+        w2.postMessage('skip');
+      };
+      waiting('0', 'activated').then(() => waiting('1', 'activating')).catch((e) => log.push(String(e)));
+    JS
+    expect(poll_until { session.evaluate_script('log.length >= 2 && log') }).to eq([[true, true, 'activating'], [true, false, 'activating']])
   end
 end

@@ -15,6 +15,15 @@ use crate::editing_terms::{Kept, Overrides, Point, Range, Style, Terms, RECORDED
 
 type Scope<'s, 'i> = v8::PinScope<'s, 'i>;
 
+// What "wrap" takes along of what is beside its nodes: the white space and the `<br>` that ends their line, one of the two,
+// each alone.
+#[derive(Clone, Copy, PartialEq)]
+enum Taken {
+    Around,
+    Blanks,
+    LineEnd,
+}
+
 pub(crate) struct Draft<'s, 'a> {
     pub(crate) edit: Edit<'s, 'a>,
     // The active range's start and end, and any other points a command keeps through its changes.
@@ -288,18 +297,23 @@ impl<'s, 'a> Draft<'s, 'a> {
         criteria: impl Fn(&mut Terms<'_>, NodeId) -> bool,
         instructions: impl FnOnce(&mut Self, &mut Scope<'_, '_>) -> Option<Option<NodeId>>,
     ) -> Option<Option<NodeId>> {
-        self.wrap_nodes(scope, nodes, true, criteria, instructions)
+        self.wrap_nodes(scope, nodes, Taken::Around, criteria, instructions)
+    }
+    // …in an element `instructions` makes, the white space beside them left where it is (Chrome, Firefox: a quotation an
+    // indentation makes; the draft takes it along).
+    pub(crate) fn wrap_alone(&mut self, scope: &mut Scope<'_, '_>, nodes: &[NodeId], instructions: impl FnOnce(&mut Self, &mut Scope<'_, '_>) -> NodeId) -> Option<Option<NodeId>> {
+        self.wrap_nodes(scope, nodes, Taken::LineEnd, |_, _| false, |d, scope| Some(Some(instructions(d, scope))))
     }
     // …a node of a line, into the inline sibling beside it alone, the `<br>` that ends the line left where it is:
     // `<b>a</b>[b]<br>c`, bold, is `<b>ab</b><br>c` (Chrome, Firefox; the draft takes the `<br>` along).
     pub(crate) fn wrap_beside(&mut self, scope: &mut Scope<'_, '_>, node: NodeId, criteria: impl Fn(&mut Terms<'_>, NodeId) -> bool) -> Option<Option<NodeId>> {
-        self.wrap_nodes(scope, &[node], false, criteria, |_, _| Some(None))
+        self.wrap_nodes(scope, &[node], Taken::Blanks, criteria, |_, _| Some(None))
     }
     fn wrap_nodes(
         &mut self,
         scope: &mut Scope<'_, '_>,
         nodes: &[NodeId],
-        line_end: bool,
+        taken: Taken,
         criteria: impl Fn(&mut Terms<'_>, NodeId) -> bool,
         instructions: impl FnOnce(&mut Self, &mut Scope<'_, '_>) -> Option<Option<NodeId>>,
     ) -> Option<Option<NodeId>> {
@@ -313,16 +327,17 @@ impl<'s, 'a> Draft<'s, 'a> {
             }
             let last = nodes[nodes.len() - 1];
             if let Some(br) = t.arena.sibling(last, 1).filter(|&n| t.is_html(n, &["br"])) {
-                if line_end && t.is_inline(last) && !t.is_html(last, &["br"]) {
+                if taken != Taken::Blanks && t.is_inline(last) && !t.is_html(last, &["br"]) {
                     nodes.push_back(br);
                 }
             }
             // (…the white space round the items of a list left where it is: Chrome, Firefox)
             let listed = t.parent_is_html(last, &crate::editing_blocks::LISTS);
-            while let Some(before) = t.arena.sibling(nodes[0], -1).filter(|&n| !listed && !t.is_visible(n) && !t.is_html(n, &["br"])) {
+            let left = listed || taken == Taken::LineEnd;
+            while let Some(before) = t.arena.sibling(nodes[0], -1).filter(|&n| !left && !t.is_visible(n) && !t.is_html(n, &["br"])) {
                 nodes.push_front(before);
             }
-            while let Some(after) = t.arena.sibling(nodes[nodes.len() - 1], 1).filter(|&n| !listed && !t.is_visible(n) && (line_end || !t.is_html(n, &["br"]))) {
+            while let Some(after) = t.arena.sibling(nodes[nodes.len() - 1], 1).filter(|&n| !left && !t.is_visible(n) && (taken == Taken::Around || !t.is_html(n, &["br"]))) {
                 nodes.push_back(after);
             }
             let ends = [(nodes[0], -1), (nodes[nodes.len() - 1], 1)];
@@ -415,6 +430,13 @@ impl<'s, 'a> Draft<'s, 'a> {
     // what came before them in a copy of it and what came after them staying in it — it gone where that leaves nothing —
     // each line's end kept.
     pub(crate) fn split_parent(&mut self, scope: &mut Scope<'_, '_>, nodes: &[NodeId]) -> Option<()> {
+        self.split_out(scope, nodes, false)
+    }
+    // …the `<br>` that ends the last of their lines staying, before a block though it is (Chrome, Firefox as they outdent).
+    pub(crate) fn split_lines_out(&mut self, scope: &mut Scope<'_, '_>, nodes: &[NodeId]) -> Option<()> {
+        self.split_out(scope, nodes, true)
+    }
+    fn split_out(&mut self, scope: &mut Scope<'_, '_>, nodes: &[NodeId], keeps_break: bool) -> Option<()> {
         let (&first, &last) = (nodes.first()?, nodes.last()?);
         let Some(original) = self.parent(scope, first) else { return Some(()) };
         let Some(outer) = self.parent(scope, original).filter(|_| self.ask(scope, |t| t.is_editable(original))) else { return Some(()) };
@@ -454,7 +476,7 @@ impl<'s, 'a> Draft<'s, 'a> {
         if self.children(scope, original).is_empty() {
             self.remove(scope, original)?;
             self.break_after(scope, last, precedes)?;
-        } else {
+        } else if !keeps_break {
             self.remove_extraneous_before(scope, original)?;
         }
         if self.sibling(scope, last, 1).is_none() {
@@ -473,6 +495,19 @@ impl<'s, 'a> Draft<'s, 'a> {
             self.move_to_end(scope, before, clone)?;
         }
         Some(())
+    }
+    // `element` split round its children `first` to `last`: the part of it that has those alone.
+    pub(crate) fn isolate(&mut self, scope: &mut Scope<'_, '_>, element: NodeId, first: NodeId, last: NodeId) -> Option<NodeId> {
+        if self.sibling(scope, first, -1).is_some() {
+            self.part(scope, element, first)?;
+        }
+        match self.sibling(scope, last, 1) {
+            Some(next) => {
+                self.part(scope, element, next)?;
+                self.sibling(scope, element, -1)
+            }
+            None => Some(element),
+        }
     }
     fn break_after(&mut self, scope: &mut Scope<'_, '_>, node: NodeId, precedes: bool) -> Option<()> {
         if precedes && !self.ask(scope, |t| t.precedes_line_break(node)) {

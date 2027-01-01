@@ -269,8 +269,8 @@ impl<'i> Parser<'i> for CsimParser<'_> {
 
     // A pseudo-element is no element, so a selector naming one matches none (`querySelector('div::before')` is null) —
     // but only one the CSS specifications define parses; any other is a SyntaxError. The set Chrome and Firefox both
-    // accept, and `::spelling-error` / `::grammar-error`, which CSS Pseudo-Elements 4 defines (Firefox has neither), and a
-    // customizable select's, CSS Forms 1's (Chrome) — and any `::-webkit-…`, "valid at parse time" and matching nothing
+    // accept, and `::search-text` / `::spelling-error` / `::grammar-error`, which CSS Pseudo-Elements 4 defines (Firefox has
+    // none of them), and a customizable select's, CSS Forms 1's (Chrome) — and any `::-webkit-…`, "valid at parse time" and matching nothing
     // (Selectors 4, "Pseudo-elements … `-webkit-`"; Chrome and Firefox).
     fn parse_pseudo_element(
         &self,
@@ -281,7 +281,7 @@ impl<'i> Parser<'i> for CsimParser<'_> {
         if !matches!(
             lower.as_str(),
             "before" | "after" | "marker" | "placeholder" | "selection" | "backdrop" | "target-text" | "cue"
-                | "file-selector-button" | "spelling-error" | "grammar-error" | "first-line" | "first-letter"
+                | "file-selector-button" | "search-text" | "spelling-error" | "grammar-error" | "first-line" | "first-letter"
                 | "details-content" | "view-transition" | "checkmark" | "picker-icon"
         ) && !lower.starts_with("-webkit-")
         {
@@ -556,8 +556,8 @@ impl<'a> Element for NodeRef<'a> {
             "modal" => arena.is_modal(id),
             "fullscreen" => arena.is_fullscreen(id),
             "filtered" => arena.is_filtered(id),
-            // No history, no autofill, no picture-in-picture, no stalled download, no volume a page may not set: nothing is
-            // any of them.
+            // No history, no autofill, no picture-in-picture, no stalled download, no volume a page may not set, no spoken
+            // element: nothing is any of them.
             _ => false,
         }
     }
@@ -667,6 +667,8 @@ fn is_native_pseudo_class(name: &str) -> bool {
             | "stalled"
             | "muted"
             | "volume-locked"
+            | "past"
+            | "future"
             | "required"
             | "optional"
             | "defined"

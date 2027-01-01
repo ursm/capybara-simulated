@@ -75,14 +75,17 @@ RSpec.describe 'SVG DOM values' do
       JS
     end
 
-    # (…Firefox's and the spec's: Chrome keeps a negative one)
+    # (…Firefox's and the spec's: Chrome keeps a negative one. One a script sets both keep, where SVG 2 §4.3.7 has "the
+    # reflecting object is synchronized accordingly", to the initial value)
     it 'takes no attribute that is not of its grammar, nor a negative size, but the number it is set to' do
-      expect(js(<<~JS)).to eq([['0', '0', '0', '0', '0', '0'], ['0', '-5'], ['-5', -5, '-5']])
+      expect(js(<<~JS)).to eq([['0', '0', '0', '0', '0', '0'], ['0', '-5'], ['-5', -5, '-5'], ['-20px', '-20px']])
         const texts = ['5,', '5;6', '5.', '5 px', '1e39', 'auto'].map((width) => make('rect', {width}).width.baseVal.valueAsString);
-        const negative = make('rect', {x: '-5', width: '-5'}), set = make('rect');
+        const negative = make('rect', {x: '-5', width: '-5'}), set = make('rect', {width: '20'}), unit = make('circle', {r: '20'});
         set.width.baseVal.value = -5;
+        unit.r.baseVal.newValueSpecifiedUnits(SVGLength.SVG_LENGTHTYPE_PX, -20);
         return [texts, [negative.width.baseVal.valueAsString, negative.x.baseVal.valueAsString],
-                [set.getAttribute('width'), set.width.baseVal.value, set.width.animVal.valueAsString]];
+                [set.getAttribute('width'), set.width.baseVal.value, set.width.animVal.valueAsString],
+                [unit.getAttribute('r'), unit.r.baseVal.valueAsString]];
       JS
     end
 

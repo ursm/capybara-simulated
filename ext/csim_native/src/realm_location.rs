@@ -242,6 +242,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "originStorageKey", origin_storage_key);
     register(scope, ns, "realmOrigin", realm_origin);
     register(scope, ns, "realmOriginKey", realm_origin_key);
+    register(scope, ns, "originsSameSite", origins_same_site);
     register(scope, ns, "sameOriginDomainRealm", same_origin_domain_realm);
     register(scope, ns, "forgetOrigins", forget_origins);
     register(scope, ns, "setOriginKey", set_origin_key);
@@ -906,6 +907,15 @@ pub(crate) fn same_origin_or_domain(url: &str, origin: &str) -> bool {
     let (Ok(url), Ok(other)) = (ada_url::Url::parse(url, None), ada_url::Url::parse(origin, None)) else { return false };
     let domain = |u: &ada_url::Url| registrable_domain(u.hostname());
     url.origin() == origin || (url.protocol() == other.protocol() && domain(&url).is_some() && domain(&url) == domain(&other))
+}
+// __dom.originsSameSite(a, b) -> whether two tuple origins, by their serializations, are same site (HTML §7.1.1.2): of one
+// scheme, and of one host or one registrable domain.
+fn origins_same_site(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let [a, b] = [0, 1].map(|i| ada_url::Url::parse(args.get(i).to_rust_string_lossy(scope), None).ok());
+    rv.set_bool(a.zip(b).is_some_and(|(a, b)| {
+        let domains = [&a, &b].map(|u| registrable_domain(u.hostname()));
+        a.protocol() == b.protocol() && (a.hostname() == b.hostname() || (domains[0].is_some() && domains[0] == domains[1]))
+    }));
 }
 pub(crate) fn site_for_ruby(url: String) -> Option<String> {
     site(&url)

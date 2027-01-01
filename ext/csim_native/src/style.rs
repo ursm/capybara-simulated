@@ -2467,6 +2467,18 @@ impl StyleEngine {
         })
     }
 
+    // Whether `id` has a box: neither it nor an ancestor is `display: none`, nor is it `contents`.
+    fn generates_box(&self, arena: &RealmArena, id: NodeId) -> bool {
+        primary_style(arena, id).is_some_and(|style| !style.get_box().clone_display().is_contents()) && self.displayed(arena, id)
+    }
+    // …and whether neither it nor anything it is in is `display: none`.
+    fn displayed(&self, arena: &RealmArena, id: NodeId) -> bool {
+        in_arena(arena, self, || {
+            let mut chain = std::iter::successors(Some(StyleNode::new(arena, id)), TElement::traversal_parent);
+            chain.all(|el| primary_style(arena, el.id).is_some_and(|style| !style.get_box().clone_display().is_none()))
+        })
+    }
+
     // Run a change hook, catching a panic (a bug) where it would unwind into V8's callback frame and abort the process:
     // the engine is marked `poisoned`, and the next style op drops it.
     fn guarded(&mut self, hook: impl FnOnce(&mut StyleEngine)) {
@@ -4515,11 +4527,20 @@ impl StyleEngine {
                 arena.get(id).map_or(value, |n| style_traits::ToCss::to_css_string(&crate::svg_geometry::computed_path(n, style)))
             }
             // CSSOM's resolved value of an automatic minimum size: the keyword on a flex or grid item, whose layout
-            // gives it meaning, and zero on anything else.
+            // gives it meaning, and on a box with an `aspect-ratio`; zero on any other, and where there is no box.
             PropertyDeclarationId::Longhand(
                 LonghandId::MinWidth | LonghandId::MinHeight | LonghandId::MinInlineSize | LonghandId::MinBlockSize,
             ) if value == "auto" => {
-                if is_flex_or_grid_item(style, self.box_parent_style(arena, id)) {
+                let pseudo = style.pseudo();
+                let host = || primary_style(arena, id).filter(|_| pseudo.is_some()).filter(|s| !s.get_box().clone_display().is_contents());
+                let item = is_flex_or_grid_item(style, host().or_else(|| self.box_parent_style(arena, id)));
+                let boxed = match pseudo {
+                    None => self.generates_box(arena, id),
+                    Some(PseudoElement::Before) => crate::walk::generates(arena, id, 0) && self.displayed(arena, id),
+                    Some(PseudoElement::After) => crate::walk::generates(arena, id, 1) && self.displayed(arena, id),
+                    Some(_) => false,
+                };
+                if (item || has_aspect_ratio(style)) && boxed {
                     value
                 } else {
                     "0px".to_owned()
@@ -4971,8 +4992,8 @@ fn generates_lazily(arena: &RealmArena, id: NodeId, pseudo: &PseudoElement, orig
 // The styles of one highlight's pseudo-elements, by the element each is of (`highlight_style`).
 pub(crate) type HighlightStyles = rustc_hash::FxHashMap<NodeId, Option<Arc<ComputedValues>>>;
 
-// The pseudo-element `name` — lowercase, without its colons — names: where no rule here can style one (`spelling-error`,
-// `column`, `-webkit-…`), one no rule matches, which inherits what it can.
+// The pseudo-element `name` — lowercase, without its colons — names: where no rule here can style one (`column`,
+// `-webkit-…`), one no rule matches, which inherits what it can.
 pub(crate) fn pseudo_named(name: &str) -> PseudoElement {
     match name {
         "before" => PseudoElement::Before,
@@ -4988,6 +5009,11 @@ pub(crate) fn pseudo_named(name: &str) -> PseudoElement {
         "checkmark" => PseudoElement::Checkmark,
         "picker-icon" => PseudoElement::PickerIcon,
         "picker(select)" => PseudoElement::Picker,
+        "target-text" => PseudoElement::TargetText,
+        "search-text" => PseudoElement::SearchText,
+        "spelling-error" => PseudoElement::SpellingError,
+        "grammar-error" => PseudoElement::GrammarError,
+        "cue" => PseudoElement::Cue,
         _ => crate::highlights::pseudo_named(name).or_else(|| crate::view_transitions::pseudo_named(name)).unwrap_or_else(|| PseudoElement::UnknownWebkit(Atom::from(name))),
     }
 }
@@ -5431,6 +5457,11 @@ fn cascaded_generated_style(arena: &RealmArena, id: NodeId, which: usize) -> Opt
 
 // Is a box of `style`, under a parent of `parent`, a flex or grid item: its parent a flex or grid container, and
 // itself a box, in flow?
+fn has_aspect_ratio(style: &ComputedValues) -> bool {
+    use style::values::generics::position::PreferredRatio;
+    let ratio = &style.get_position().aspect_ratio;
+    !(ratio.auto && matches!(ratio.ratio, PreferredRatio::None))
+}
 fn is_flex_or_grid_item(style: &ComputedValues, parent: Option<Arc<ComputedValues>>) -> bool {
     use style::computed_values::position::T as Position;
     let own = style.get_box();
@@ -6197,6 +6228,8 @@ impl<'a> selectors::Element for StyleNode<'a> {
             NonTSPseudoClass::PictureInPicture
             | NonTSPseudoClass::Stalled
             | NonTSPseudoClass::VolumeLocked
+            | NonTSPseudoClass::Past
+            | NonTSPseudoClass::Future
             | NonTSPseudoClass::MozMeterOptimum
             | NonTSPseudoClass::MozMeterSubOptimum
             | NonTSPseudoClass::MozMeterSubSubOptimum

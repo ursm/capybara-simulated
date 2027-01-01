@@ -574,6 +574,35 @@ RSpec.describe "execCommand's draft algorithms" do
     ['<blockquote><p>a[b]</p><p>c</p></blockquote>', [%w[styleWithCSS true], ['outdent']], '<p>ab</p><blockquote><p>c</p></blockquote>', 'F']
   )
   shapes(
+    'leaves the white space beside what it indents out of the quotation',
+    ['<blockquote><p>a</p></blockquote> <p>[b]</p> <p>c</p>', [['indent']], '<blockquote><p>a</p></blockquote> <blockquote><p>b</p></blockquote> <p>c</p>', 'F']
+  )
+  shapes(
+    'leaves a quotation outdented in part its attributes',
+    ['<blockquote id="q"><p>a[b]</p><p>c</p></blockquote>', [['outdent']], '<p>ab</p><blockquote id="q"><p>c</p></blockquote>', 'F'],
+    ['<blockquote class="q" data-x="1"><p>a</p><p>[b]</p></blockquote>', [['outdent']], '<blockquote class="q" data-x="1"><p>a</p></blockquote><p>b</p>', 'F'],
+    ['<blockquote><span>a<br>[b]</span></blockquote>', [['outdent']], '<blockquote><span>a</span></blockquote><span>b</span>', ''],
+    ['<blockquote><div id="d"><p>a</p><p>[b]</p></div><p>c</p></blockquote>', [['outdent']], '<blockquote><div id="d"><p>a</p></div></blockquote><div><p>b</p></div><blockquote><p>c</p></blockquote>', ''],
+    ['<blockquote> <p>[a]</p></blockquote>', [['outdent']], ' <p>a</p>', 'C']
+  )
+  shapes(
+    'takes the line break that ends a line outdented out with it',
+    ['<blockquote><div><b>[a]</b><br>c</div></blockquote>', [['outdent']], '<div><b>a</b><br></div><blockquote><div>c</div></blockquote>', 'F'],
+    ['<blockquote>[b]<br>c</blockquote>', [['outdent']], 'b<br><blockquote>c</blockquote>', 'CF']
+  )
+  shapes(
+    'keeps an element whose lines it outdents together one',
+    ['<blockquote><div id="k">[a<br>b]</div></blockquote>', [['outdent']], '<div id="k">a<br>b</div>', 'F'],
+    ['<blockquote><div><p>[a</p><p>b]</p></div></blockquote>', [['outdent']], '<div><p>a</p><p>b</p></div>', 'F'],
+    ['<blockquote><div>x<br>[a<br>b]<br>y</div></blockquote>', [['outdent']], '<blockquote><div>x<br></div></blockquote><div>a<br>b<br></div><blockquote><div>y</div></blockquote>', 'F']
+  )
+  shapes(
+    'aligns what is in a <center>, which stays',
+    ['<center><p>[a</p><p>b]</p></center>', [['justifyCenter']], '<center><p>a</p><p>b</p></center>', 'C'],
+    ['<center><p>[a</p><p>b]</p></center>', [['justifyRight']], '<center style="text-align: right;"><p>a</p><p>b</p></center>', ''],
+    ['<center>[a]</center>', [['justifyRight']], '<center style="text-align: right;">a</center>', 'C']
+  )
+  shapes(
     'puts a colour in a style of its own where a <font> says it, and styles are asked for',
     ['<font color="blue">foo[bar]baz</font>', [%w[styleWithCSS true], ['foreColor', '#0000FF']],
      '<font color="blue">foo</font><span style="color: rgb(0, 0, 255);">bar</span><font color="blue">baz</font>', 'CF'],

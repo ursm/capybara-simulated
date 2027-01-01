@@ -925,7 +925,7 @@ impl<'a> Writer<'a> {
         let content_boxed = tiles && attr("patternContentUnits") == Some("objectBoundingBox") && attr("viewBox").is_none();
         let s = geometry::style(arena, id);
         let [fx, fy, fr] = if boxed { [1.0; 3] } else { [vp[0], vp[1], geometry::diagonal(vp)] };
-        let lengths = Lengths::new(arena, s.as_deref());
+        let lengths = Lengths::new(arena, s.as_deref()).of(arena.get(id)?);
         let length = |name: &str, basis: f64, or: f64| attr(name).and_then(|v| lengths.px(v, basis)).unwrap_or(or * basis);
         // (…the transform of the first of them that has one, its attribute's or a rule's)
         let declared = || {

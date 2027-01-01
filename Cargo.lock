@@ -534,7 +534,7 @@ version = "0.7.0"
 source = "git+https://github.com/servo/rust-cssparser?rev=eff8704e994dc54e5df2a936b78b51828ee21464#eff8704e994dc54e5df2a936b78b51828ee21464"
 dependencies = [
  "quote",
- "syn 2.0.119",
+ "syn 3.0.5",
 ]
 
 [[package]]
@@ -809,7 +809,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -2325,7 +2325,7 @@ dependencies = [
 [[package]]
 name = "selectors"
 version = "0.40.0"
-source = "git+https://github.com/ursm/stylo?rev=af693f7372de129733a9c933971e0e8e1b20f390#af693f7372de129733a9c933971e0e8e1b20f390"
+source = "git+https://github.com/ursm/stylo?rev=b8130ca4fee4d965ce8f7b242bfba040cd287f5a#b8130ca4fee4d965ce8f7b242bfba040cd287f5a"
 dependencies = [
  "bitflags",
  "cssparser",
@@ -2420,7 +2420,7 @@ dependencies = [
 [[package]]
 name = "servo_arc"
 version = "0.4.3"
-source = "git+https://github.com/ursm/stylo?rev=af693f7372de129733a9c933971e0e8e1b20f390#af693f7372de129733a9c933971e0e8e1b20f390"
+source = "git+https://github.com/ursm/stylo?rev=b8130ca4fee4d965ce8f7b242bfba040cd287f5a#b8130ca4fee4d965ce8f7b242bfba040cd287f5a"
 dependencies = [
  "serde",
  "stable_deref_trait",
@@ -2666,7 +2666,7 @@ dependencies = [
 [[package]]
 name = "stylo"
 version = "0.21.0"
-source = "git+https://github.com/ursm/stylo?rev=af693f7372de129733a9c933971e0e8e1b20f390#af693f7372de129733a9c933971e0e8e1b20f390"
+source = "git+https://github.com/ursm/stylo?rev=b8130ca4fee4d965ce8f7b242bfba040cd287f5a#b8130ca4fee4d965ce8f7b242bfba040cd287f5a"
 dependencies = [
  "app_units",
  "arrayvec",
@@ -2722,7 +2722,7 @@ dependencies = [
 [[package]]
 name = "stylo_atoms"
 version = "0.21.0"
-source = "git+https://github.com/ursm/stylo?rev=af693f7372de129733a9c933971e0e8e1b20f390#af693f7372de129733a9c933971e0e8e1b20f390"
+source = "git+https://github.com/ursm/stylo?rev=b8130ca4fee4d965ce8f7b242bfba040cd287f5a#b8130ca4fee4d965ce8f7b242bfba040cd287f5a"
 dependencies = [
  "string_cache 0.9.0",
  "string_cache_codegen 0.6.1",
@@ -2731,7 +2731,7 @@ dependencies = [
 [[package]]
 name = "stylo_derive"
 version = "0.21.0"
-source = "git+https://github.com/ursm/stylo?rev=af693f7372de129733a9c933971e0e8e1b20f390#af693f7372de129733a9c933971e0e8e1b20f390"
+source = "git+https://github.com/ursm/stylo?rev=b8130ca4fee4d965ce8f7b242bfba040cd287f5a#b8130ca4fee4d965ce8f7b242bfba040cd287f5a"
 dependencies = [
  "darling",
  "proc-macro2",
@@ -2743,7 +2743,7 @@ dependencies = [
 [[package]]
 name = "stylo_dom"
 version = "0.21.0"
-source = "git+https://github.com/ursm/stylo?rev=af693f7372de129733a9c933971e0e8e1b20f390#af693f7372de129733a9c933971e0e8e1b20f390"
+source = "git+https://github.com/ursm/stylo?rev=b8130ca4fee4d965ce8f7b242bfba040cd287f5a#b8130ca4fee4d965ce8f7b242bfba040cd287f5a"
 dependencies = [
  "bitflags",
  "stylo_malloc_size_of",
@@ -2752,7 +2752,7 @@ dependencies = [
 [[package]]
 name = "stylo_malloc_size_of"
 version = "0.21.0"
-source = "git+https://github.com/ursm/stylo?rev=af693f7372de129733a9c933971e0e8e1b20f390#af693f7372de129733a9c933971e0e8e1b20f390"
+source = "git+https://github.com/ursm/stylo?rev=b8130ca4fee4d965ce8f7b242bfba040cd287f5a#b8130ca4fee4d965ce8f7b242bfba040cd287f5a"
 dependencies = [
  "app_units",
  "cssparser",
@@ -2769,7 +2769,7 @@ dependencies = [
 [[package]]
 name = "stylo_static_prefs"
 version = "0.21.0"
-source = "git+https://github.com/ursm/stylo?rev=af693f7372de129733a9c933971e0e8e1b20f390#af693f7372de129733a9c933971e0e8e1b20f390"
+source = "git+https://github.com/ursm/stylo?rev=b8130ca4fee4d965ce8f7b242bfba040cd287f5a#b8130ca4fee4d965ce8f7b242bfba040cd287f5a"
 dependencies = [
  "toml",
 ]
@@ -2777,7 +2777,7 @@ dependencies = [
 [[package]]
 name = "stylo_traits"
 version = "0.21.0"
-source = "git+https://github.com/ursm/stylo?rev=af693f7372de129733a9c933971e0e8e1b20f390#af693f7372de129733a9c933971e0e8e1b20f390"
+source = "git+https://github.com/ursm/stylo?rev=b8130ca4fee4d965ce8f7b242bfba040cd287f5a#b8130ca4fee4d965ce8f7b242bfba040cd287f5a"
 dependencies = [
  "app_units",
  "bitflags",
@@ -2956,7 +2956,7 @@ checksum = "c7c4ceeeca15c8384bbc3e011dbd8fccb7f068a440b752b7d9b32ceb0ca0e2e8"
 [[package]]
 name = "to_shmem"
 version = "0.5.0"
-source = "git+https://github.com/ursm/stylo?rev=af693f7372de129733a9c933971e0e8e1b20f390#af693f7372de129733a9c933971e0e8e1b20f390"
+source = "git+https://github.com/ursm/stylo?rev=b8130ca4fee4d965ce8f7b242bfba040cd287f5a#b8130ca4fee4d965ce8f7b242bfba040cd287f5a"
 dependencies = [
  "cssparser",
  "servo_arc",
@@ -2969,7 +2969,7 @@ dependencies = [
 [[package]]
 name = "to_shmem_derive"
 version = "0.1.0"
-source = "git+https://github.com/ursm/stylo?rev=af693f7372de129733a9c933971e0e8e1b20f390#af693f7372de129733a9c933971e0e8e1b20f390"
+source = "git+https://github.com/ursm/stylo?rev=b8130ca4fee4d965ce8f7b242bfba040cd287f5a#b8130ca4fee4d965ce8f7b242bfba040cd287f5a"
 dependencies = [
  "darling",
  "proc-macro2",
@@ -3243,7 +3243,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

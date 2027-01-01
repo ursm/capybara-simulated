@@ -136,10 +136,10 @@ pub(crate) fn crossorigin_of(n: &crate::dom::NodeData, kind: u32) -> Option<&str
 pub(crate) fn plan_in(realm: &crate::dom::RealmArena, kind: u32, el: Option<crate::dom::NodeId>, doc: Option<crate::dom::NodeId>, sheet: Option<&str>) -> u32 {
     let node = el.and_then(|id| realm.get(id));
     let crossorigin = node.and_then(|n| crossorigin_of(n, kind));
-    // (…the attribute of an element that has one: an `<img>`'s, a `<script>`'s, a `<link>`'s — no media element's, no
-    // plugin's, no `<use>`'s, no image input's, no SVG `<image>`'s)
+    // (…the attribute of an element that has one: an `<img>`'s, an SVG `<image>`'s, a `<script>`'s, a `<link>`'s — no media
+    // element's, no plugin's, no `<use>`'s, no image input's)
     let referring = match kind & 0xff {
-        J_IMAGE => node.is_some_and(|n| n.is_html_named("img")),
+        J_IMAGE => node.is_some_and(|n| n.is_html_named("img") || crate::image_requests::is_svg_image(n)),
         k => matches!(k, J_CLASSIC_SCRIPT | J_MODULE_SCRIPT | J_SHEET | J_LINK | J_PREFETCH),
     };
     let attr = match sheet.and_then(|s| realm.sheet_referrer_policy(s)) {

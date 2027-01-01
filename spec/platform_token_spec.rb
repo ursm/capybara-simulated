@@ -203,7 +203,7 @@ RSpec.describe 'the platform\'s token for its own constructions' do
         window.called = [];
         const chain = ['EventTarget', 'Node', 'CharacterData', 'Text', 'CDATASection', 'Comment', 'ProcessingInstruction', 'Attr', 'DocumentType',
           'Element', 'HTMLElement', 'HTMLMediaElement', 'HTMLAudioElement', 'HTMLDivElement', 'HTMLFormElement', 'HTMLInputElement', 'HTMLUnknownElement',
-          'SVGElement', 'MathMLElement', 'DocumentFragment', 'ShadowRoot', 'Document', 'XMLDocument', 'AbstractRange', 'Range', 'NodeList', 'RadioNodeList'];
+          'SVGElement', 'MathMLElement', 'DocumentFragment', 'ShadowRoot', 'Document', 'XMLDocument', 'AbstractRange', 'NodeRange', 'Range', 'NodeList', 'RadioNodeList'];
         class Custom extends HTMLElement {}
         customElements.define('x-custom', Custom);
         for (const name of chain) Object.setPrototypeOf(window[name], #{parent});
@@ -271,7 +271,7 @@ RSpec.describe 'the platform\'s token for its own constructions' do
   it 'has no constructor of an interface with none make an object for a subclass', :every_host_local do
     session.visit('https://a.test/')
     got = session.evaluate_script(<<~JS)
-      ['Element', 'Node', 'CharacterData', 'AbstractRange', 'StyleSheet', 'CSSStyleDeclaration', 'HTMLCollection', 'NodeList', 'Lock', 'History'].filter((name) => {
+      ['Element', 'Node', 'CharacterData', 'AbstractRange', 'NodeRange', 'StyleSheet', 'CSSStyleDeclaration', 'HTMLCollection', 'NodeList', 'Lock', 'History'].filter((name) => {
         function Other() {}
         try {
           Reflect.construct(window[name], [], Other);
@@ -292,7 +292,7 @@ RSpec.describe 'the platform\'s token for its own constructions' do
         'History', 'Storage', 'Location', 'Navigator', 'NodeList', 'HTMLCollection', 'NamedNodeMap', 'DOMStringMap', 'HTMLAllCollection', 'Selection',
         'Crypto', 'CryptoKey', 'SubtleCrypto', 'Cache', 'CacheStorage', 'IdleDeadline', 'Lock', 'LockManager', 'XPathResult', 'XPathExpression',
         'ResizeObserverEntry', 'ResizeObserverSize', 'PerformanceObserverEntryList', 'CredentialsContainer', 'CaretPosition', 'CustomStateSet',
-        'ElementInternals', 'DOMImplementation', 'CSSFontFeatureValuesMap', 'CSSStyleDeclaration', 'StyleSheet', 'AbstractRange', 'AnimationEffect',
+        'ElementInternals', 'DOMImplementation', 'CSSFontFeatureValuesMap', 'CSSStyleDeclaration', 'StyleSheet', 'AbstractRange', 'NodeRange', 'AnimationEffect',
         'MutationRecord', 'CanvasRenderingContext2D', 'OffscreenCanvasRenderingContext2D', 'Node', 'CharacterData'
       ].filter((name) => {
         let read = false;

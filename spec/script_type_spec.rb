@@ -70,4 +70,16 @@ RSpec.describe 'script element types' do
     got = s.evaluate_script("['classic', 'module', 'importmap', 'speculationrules', 'text/javascript'].map((t) => HTMLScriptElement.supports(t))")
     expect(got).to eq([true, true, true, false, false])
   end
+
+  # (Chrome 159 and Firefox 162)
+  it 'strips no white space round a type that is no MIME type' do
+    html = <<~HTML
+      <!doctype html><meta charset=utf-8><body><script>window.ran = [];</script>
+      <script type=" module ">ran.push('spaced module')</script><script type="module">ran.push('module')</script>
+      <script type="importmap ">{"imports": {"x": "data:text/javascript,"}}</script><script type="module">import('x').catch(() => ran.push('unmapped'))</script>
+    HTML
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] })
+    s.visit '/'
+    expect(s.evaluate_script('ran')).to eq(%w[module unmapped])
+  end
 end

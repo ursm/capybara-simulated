@@ -411,7 +411,7 @@ impl View {
             GenericLengthPercentageOrAuto::LengthPercentage(lp) => f64::from(lp.resolve(Length::new(port_size as f32)).px()),
             GenericLengthPercentageOrAuto::Auto => auto,
         });
-        let sticky = geometry::sticky_boxes(arena, subject, source);
+        let sticky = geometry::sticky_boxes(arena, subject, source, axis);
         // Its start is `start_from` past where it began, and an offset of as much puts it there — but for how far it has stuck
         // at that offset, which only grows with it, and by no more: the offsets are those on either side of where it comes there.
         let meets = |start_from: f64| {

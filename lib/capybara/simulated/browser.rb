@@ -8443,7 +8443,11 @@ module Capybara
             sw_run(Native.sw_job_worker_gone(@sw_partition, h))
           # `skipWaiting()` — Try Activate again for the worker (the flag is host state, recorded before this marker was
           # even queued — sw_registry.rs `may_activate` reads it).
-          when :sw_skip_waiting then sw_try_activate_worker(e[:handle])
+          when :sw_skip_waiting
+            h = e[:handle].to_i
+            sw_try_activate_worker(h)
+            # (…one that events of the worker it is to replace still hold: its `skipWaiting()` is over all the same)
+            ask_worker(h, {kind: 'sw_skip_waited'}) if Native.sw_try_activate_waiting(@sw_partition).include?(h)
           # A worker's extended-lifetime work drained to 0 — a successor parked in `waiting` may now activate (the
           # waitUntil half of Try Activate; the controllee half fires from unregister_client) — and a deferred
           # unregister's clear, which it may have held, tried first, as at a client's unload (unregister_client).
@@ -10182,11 +10186,12 @@ module Capybara
           # broadcast is even queued: the activation gate (sw_registry.rs `may_activate`) reads it
           # from the registry's worker, so a broadcast consumed before the registering realm built its
           # worker objects can no longer lose it (the skip-waiting.https TIMEOUT flake). The
-          # outbox event's only remaining job is resuming a parked activation.
+          # outbox event's only remaining job is resuming a parked activation. Answers whether the
+          # worker is a waiting one, whose promise waits for that.
           'swSkipWaitingRequest' => lambda {
-            Native.sw_hold(@sw_partition, handle, 'skip_waiting', true)
+            waits = Native.sw_hold(@sw_partition, handle, 'skip_waiting', true)
             outbox << {handle: handle, kind: 'sw_skip_waiting'}
-            nil
+            waits
           },
           # A race-network-and-fetch-handler route matched: run the network leg on a
           # host thread concurrently with the fetch-event dispatch the worker is
@@ -10656,6 +10661,11 @@ module Capybara
               @worker_host.owe(WorkerHost::BUSY, 1)
               busy_held = true
               sw_fire_event.call('activate')
+            elsif msg.is_a?(Hash) && msg[:kind] == 'sw_skip_waited'
+              @worker_host.owe(WorkerHost::BUSY, 1)
+              busy_held = true
+              rt.call('swSkipWaited')
+              rt.drain_microtasks
             elsif msg.is_a?(Hash) && msg[:kind] == 'sw_told'
               # What the host tells every global of the registry's (`sw_tell_workers`): a worker's state, a registration's
               # `updatefound`, a job settled — its listeners' and promises' continuations drained.

@@ -112,7 +112,7 @@ impl Measure {
     fn px(arena: &RealmArena, lengths: &Lengths<'_>, of: NodeId, axis: Axis, unit: usize) -> Option<f64> {
         match UNITS[unit] {
             "%" => crate::svg_geometry::viewport_of(arena, of).and_then(|_| crate::svg_geometry::percent_in(arena, of, axis)),
-            unit => lengths.unit(unit),
+            unit => lengths.of(arena.get(of)?).unit(unit),
         }
     }
     fn stands(&self, arena: &RealmArena) -> bool {

@@ -1589,6 +1589,7 @@ RSpec.describe 'Canvas / ImageData / OffscreenCanvas' do
       'desynchronized'     => false,
       'colorSpace'         => 'srgb',
       'colorType'          => 'unorm8',
+      'toneMapping'        => {'mode' => 'standard'},
       'willReadFrequently' => false
     )
     expect(r['custom']).to include(

@@ -79,6 +79,13 @@ RSpec.describe 'a customizable select', :engine_global do
       expect(js('[[60, 60], [60, 145], [60, 125], [300, 60]].map(([x, y]) => { const e = document.elementFromPoint(x, y); return e.id || e.localName; })')).to eq(%w[a d g html])
     end
 
+    # (HTML: `:open` matches "select elements that are a drop-down box and whose drop-down boxes are open")
+    it 'is open no more as it becomes a list box' do
+      click 's'
+      expect(js("s.matches(':open')")).to be(true)
+      expect(js("(() => { s.size = 3; return s.matches(':open'); })()")).to be(false)
+    end
+
     it 'has a legend in the place of a group\'s label' do
       js("g.insertAdjacentHTML('afterbegin', '<legend id=lg>Leg</legend>')")
       click 's'

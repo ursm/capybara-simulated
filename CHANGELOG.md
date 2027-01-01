@@ -123,6 +123,9 @@
 - A link around a block, in vertical writing, has the rectangles the browsers give it.
 - An `IntersectionObserver` in a frame of another site sees only what the page shows of the frame: nothing of one turned on its edge.
 - A float taller than its column, before a box that breaks the column, goes on in the next column beside what follows the break.
+- A `position: sticky` box sticks along each axis to the nearest box that scrolls in it: one that scrolls across alone does not hold
+  it down the page.
+- A `<fieldset>` of `display: inline` has the width and height it declares.
 
 ### Styles
 
@@ -198,6 +201,16 @@
 - `overflow-clip-margin` on an `<svg>` is heeded.
 - An animation run in reverse holds a `steps()` keyframe on the side of the jump a browser does.
 - A pressed link is `rgb(238, 0, 0)`, as in Chrome and Firefox, and a `<body>`'s `link` and `alink` colour its links.
+- In the CSS Typed OM, the computed value of a logical corner radius (`border-start-start-radius`) is a `CSSUnitValue`.
+- An animation's `getComputedTiming()` has a `startTime`.
+- `min-width: auto` and `min-height: auto` are `auto` to `getComputedStyle` for a flex or grid item and a box with an `aspect-ratio`,
+  and a text field's `line-height` is no less than its normal one.
+- **`overflow: clip` stays beside an axis that scrolls** (`overflow: auto clip`), where it became `hidden` and scrolled.
+- Rules of `::target-text`, `::search-text`, `::spelling-error`, `::grammar-error`, `::cue`, `:past` and `:future` are parsed, and no
+  longer drop the other selectors of their list; `text-justify` applies to a `::first-line` and a `::first-letter`; `steps(calc(…))`
+  computes its count; and `outline` is written as its width, style and colour.
+- A container unit (`cqw`) in an SVG length is of its container.
+- A legend with a ruby `display` has the width of its box.
 
 ### Canvas
 
@@ -220,6 +233,7 @@
 - A dash of no length (`setLineDash([0, 8])`) is a dot where the line's caps are round or square. It was not drawn.
 - `measureText()` gives `0`, not `-0`, for text with nothing below the baseline.
 - A canvas drawn on through a `<filter>` with a `currentcolor` in it is tainted, as in Chrome and Firefox.
+- `getContextAttributes()` has `toneMapping`.
 
 ### Input
 
@@ -304,6 +318,8 @@
   as that summary.
 - The wheel over a `::before` or `::after` that scrolls scrolls it, and its element hears the `scroll`.
 - The line feed that ends a text in an editing host stays as the text before it is typed over.
+- `execCommand('outdent')` leaves the part of a `<blockquote>` that stays its attributes and the elements its lines are in, and takes
+  the `<br>` that ends a line out with it; an alignment leaves a `<center>` in place.
 
 ### Navigation
 
@@ -362,6 +378,8 @@
 - A custom element's `connectedCallback` has its microtasks run before the page goes on to what follows the element, and a mutation
   observer and a promise run before the `<script>` they were queued ahead of.
 - A `<video>` or an `<audio>` picks what to load once the microtasks of the script that set it have run, as in Chrome and Firefox.
+- **The `Origin` interface**: `Origin.from()` of a URL, a link, a message or a window, compared with `isSameOrigin()` and
+  `isSameSite()`.
 
 ### Markup
 
@@ -371,6 +389,13 @@
   but not `<?xml … ?>`. It has `getAttribute()` and `setAttribute()`, and a sanitizer's `processingInstructions` tells which stay.
 - `innerHTML` writes a processing instruction with its `?>`, and its `setAttribute()` refuses a name or a value XML has none of.
 - A custom element or a frame the parser puts into an element a script has taken out of the page is not connected, and loads nothing.
+- XPath's `id()` searches the document of a node that is in none, and the results of an attribute of no element take other nodes.
+- `Range` and `StaticRange` inherit `NodeRange`, which has their containers.
+- `getIntersectionList()`, `getEnclosureList()`, `checkIntersection()` and `checkEnclosure()` of an `<svg>`.
+- A `<script>` whose `type` is `module`, `importmap` or `speculationrules` with white space round it does not run.
+- `:open` matches a select no more once it is a list box.
+- A hidden row of a table, or a group of them, that a page's own style displays is visible, where it was collapsed.
+- A custom element that a script inserted with it takes out has its `connectedCallback` called before its `disconnectedCallback`.
 
 ### Content Security Policy
 
@@ -490,6 +515,10 @@
 - A CORS preflight's answer is kept for its `Access-Control-Max-Age` by the page's clock: a page that waits past it asks again.
 - A page whose `Content-Language` names several languages is in the first of them, as in Chrome and Firefox.
 - An `import` with an attribute other than `type` is a `SyntaxError`.
+- The upload listeners of an XMLHttpRequest with no body, or of a synchronous one, make no CORS preflight.
+- The promise of a service worker's `skipWaiting()` is resolved once its `activate` event has been dispatched.
+- `new Request(request, {body})` leaves the body of `request` unread.
+- `referrerPolicy` of an SVG `<image>` and `<script>`.
 
 ### Images
 
