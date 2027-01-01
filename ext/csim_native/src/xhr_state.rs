@@ -46,8 +46,8 @@ struct XhrState {
     // body was reported sent (its progress, load and loadend fired once: a long poll's as it parks, not again with its
     // response).
     upload_listener: bool,
-    // XHR's own "upload listener flag": the upload object had event listeners as send() was called — the request's
-    // use-CORS-preflight flag.
+    // XHR's own "upload listener": the upload object had event listeners as an asynchronous send() of a body was called —
+    // the request's use-CORS-preflight flag.
     upload_listened: bool,
     // The referrer and the referrer policy its request is made with, its client's as send() was called, though its fetch
     // starts a task later (fetch_request.rs `client_referrer`).
@@ -379,7 +379,7 @@ fn set_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
         // (…send()'s upload: the complete flag unset, its events to fire where an asynchronous one's upload object has
         // listeners; or the upload complete with no events of it)
         (UPLOAD_ACTIVE, Value::Flag(true)) => {
-            s.upload_listener = !s.synchronous && s.upload_listened;
+            s.upload_listener = s.upload_listened;
             s.upload_complete = false;
             s.upload_sent = false;
         }
@@ -552,8 +552,8 @@ fn final_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
 }
 
 // __dom.xhrSend(state, uploadListened) -> the open() this send is of (its count, which `xhrCurrent` checks against), or
-// -1 where the request is not OPENED or is sent already (InvalidStateError): the send flag set, and the upload listener
-// flag as `uploadListened` says (the upload object had listeners).
+// -1 where the request is not OPENED or is sent already (InvalidStateError): the send flag set, and its upload listener as
+// `uploadListened` says (there is a body, and the upload object had listeners), of an asynchronous one.
 fn send_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(s) = state(scope, args.get(0)) else { return rv.set_int32(-1) };
     let mut s = s.borrow_mut();
@@ -561,7 +561,7 @@ fn send_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
         return rv.set_int32(-1);
     }
     s.send = true;
-    s.upload_listened = args.get(1).is_true();
+    s.upload_listened = !s.synchronous && args.get(1).is_true();
     s.referrer = crate::fetch_request::client_referrer(scope);
     rv.set_double(f64::from(s.generation));
 }

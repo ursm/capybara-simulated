@@ -499,12 +499,15 @@ pub(crate) fn worker_live_for_ruby(partition: u64, handle: u32) -> bool {
 // …a hold of it set or let go, from whichever thread (`what` "skip_waiting": it called `skipWaiting()`; "extended": one
 // more extendable message event's `waitUntil` promises pending, `on`, or one fewer; "message": a message queued to it,
 // `on`, or one it finished dispatching): whether it has none of those holds left — a release that may let a successor
-// activate.
+// activate — or, of `skipWaiting()`, whether it is a waiting worker, for which the host is about to take Try Activate.
 pub(crate) fn hold_for_ruby(partition: u64, handle: u32, what: String, on: bool) -> bool {
     let mut reg = lock();
     let Some(w) = reg.existing(partition).and_then(|p| p.workers.get_mut(&handle)) else { return true };
     match what.as_str() {
-        "skip_waiting" => w.skip_waiting = on,
+        "skip_waiting" => {
+            w.skip_waiting = on;
+            return w.state == "installed";
+        }
         "extended" if on => w.extensions += 1,
         "extended" => w.extensions = w.extensions.saturating_sub(1),
         "message" if on => w.messages += 1,
@@ -1787,10 +1790,11 @@ pub(crate) fn continue_for_ruby(partition: u64, handle: u32) -> Vec<Cmd> {
     }
     out
 }
-// …a step that waits at Try Activate taken again, its holds perhaps let go.
+// …a step that waits at Try Activate taken again, its holds perhaps let go — and one that has yet to come to it, its worker
+// installed, taken now.
 pub(crate) fn try_activate_for_ruby(partition: u64, handle: u32) -> Vec<Cmd> {
     let mut out = Vec::new();
-    if let Some(p) = lock().existing(partition).filter(|p| p.workers.get(&handle).is_some_and(|w| w.waits == Some("try_activate"))) {
+    if let Some(p) = lock().existing(partition).filter(|p| p.workers.get(&handle).is_some_and(|w| w.waits == Some("try_activate") || (w.step_queued && w.state == "installed"))) {
         p.step(handle, &mut out);
     }
     out

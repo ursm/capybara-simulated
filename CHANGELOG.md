@@ -494,6 +494,8 @@
 - A CORS preflight's answer is kept for its `Access-Control-Max-Age` by the page's clock: a page that waits past it asks again.
 - A page whose `Content-Language` names several languages is in the first of them, as in Chrome and Firefox.
 - An `import` with an attribute other than `type` is a `SyntaxError`.
+- The upload listeners of an XMLHttpRequest with no body, or of a synchronous one, make no CORS preflight.
+- The promise of a service worker's `skipWaiting()` is resolved once its `activate` event has been dispatched.
 
 ### Images
 

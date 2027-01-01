@@ -269,23 +269,29 @@ RSpec.describe 'a fetch() or XHR request', :every_host_local, :https do
   end
 
   # XHR send(): an upload object with a listener sets the request's use-CORS-preflight flag — a preflight before a
-  # request to another origin however simple it is; without one, a simple request goes alone.
+  # request to another origin however simple it is; without one, a simple request goes alone, and so does one of no body
+  # ("this's synchronous is false, this's request body is non-null, and one or more event listeners are registered").
   it "preflights an XHR to another origin whose upload is listened to" do
     s = simulated_session(app)
     s.visit '/'
     s.execute_script(<<~JS)
       window.got = null;
-      const post = (q, listen) => new Promise((res) => {
+      const post = (q, listen, body = 'b') => new Promise((res) => {
         const x = new XMLHttpRequest();
         x.open('POST', 'https://b.example.com/cors?' + q);
         if (listen) x.upload.onprogress = () => {};
         x.onloadend = () => res(x.status);
-        x.send('b');
+        x.send(body);
       });
-      post('listened', true).then(() => post('unheard', false)).then((status) => { window.got = status; });
+      (async () => {
+        await post('listened', true);
+        await post('unheard', false);
+        await post('empty', true, '');
+        window.got = await post('bodiless', true, null);
+      })();
     JS
     expect(poll_until { s.evaluate_script('window.got') }).to eq(200)
-    expect(log).to eq([%w[OPTIONS listened], %w[POST listened], %w[POST unheard]])
+    expect(log).to eq([%w[OPTIONS listened], %w[POST listened], %w[POST unheard], %w[OPTIONS empty], %w[POST empty], %w[POST bodiless]])
   end
 
   # A page's own Array.prototype and Set.prototype methods are none of a fetch's or an XHR's steps: replaced by ones that
