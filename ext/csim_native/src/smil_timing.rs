@@ -295,14 +295,28 @@ const ANSWERS: u32 = 20;
 // that begin one another, a microsecond long, would make of an hour.
 const STEPS: u32 = 50_000;
 
+// Instance times that came from without: events, repeats, `beginElement()`.
+#[derive(Default)]
+struct Told {
+    begins: Vec<Time>,
+    ends: Vec<Time>,
+}
+impl Told {
+    fn add(&mut self, edge: Edge, time: Time) {
+        let list = if edge == Edge::Begin { &mut self.begins } else { &mut self.ends };
+        if list.len() == KEPT {
+            list.remove(0);
+        }
+        list.push(time);
+    }
+}
+
 pub(crate) struct Timed {
     pub(crate) spec: Spec,
     // The elements `spec` names, by the name, and the timeline (an outermost `<svg>`) it is on.
     pub(crate) bases: Vec<(String, NodeId)>,
     pub(crate) timeline: NodeId,
-    // Instance times that came from without: events, repeats, `beginElement()`.
-    begins: Vec<Time>,
-    ends: Vec<Time>,
+    told: Told,
     past: Vec<Interval>,
     // …and the place the last of them ended at, where it stays frozen whatever `dur` has come to be (Firefox; Chrome plays it anew).
     ended_at: (u64, f64),
@@ -313,24 +327,17 @@ pub(crate) struct Timed {
 }
 impl Timed {
     pub(crate) fn new(spec: Spec, bases: Vec<(String, NodeId)>, timeline: NodeId) -> Timed {
-        Timed { spec, bases, timeline, begins: Vec::new(), ends: Vec::new(), past: Vec::new(), ended_at: (0, 0.0), current: None, state: State::Fresh, iteration: 0 }
+        Timed { spec, bases, timeline, told: Told::default(), past: Vec::new(), ended_at: (0, 0.0), current: None, state: State::Fresh, iteration: 0 }
     }
     pub(crate) fn base(&self, name: &str) -> Option<NodeId> {
         self.bases.iter().find(|(n, _)| n == name).map(|&(_, id)| id)
-    }
-    fn add(&mut self, edge: Edge, time: Time) {
-        let list = if edge == Edge::Begin { &mut self.begins } else { &mut self.ends };
-        if list.len() == KEPT {
-            list.remove(0);
-        }
-        list.push(time);
     }
     // Its timeline seeked back to `now`: SMIL 3's "Resetting element state" clears what came from without, but for the begin of
     // the interval it is in — which it isn't, seeked to before that.
     fn starts_over(&mut self, now: Time) {
         let kept = self.played().map(|i| i.begin).filter(|&begin| begin <= now);
-        self.begins.retain(|&time| Some(time) == kept);
-        self.ends.clear();
+        self.told.begins.retain(|&time| Some(time) == kept);
+        self.told.ends.clear();
         self.past.clear();
         self.current = None;
         self.state = State::Fresh;
@@ -393,6 +400,9 @@ fn unfile_from(filed: &mut Filed, under: NodeId, id: NodeId) {
 #[derive(Default)]
 pub(crate) struct Timing {
     elements: BTreeMap<NodeId, Timed>,
+    // What those in no document were told, which they start over from as they are put back, on whichever timeline (Chrome and
+    // Firefox).
+    out: BTreeMap<NodeId, Told>,
     // …by the timeline they are on, and by each element they are timed by.
     on: Filed,
     timed_by: Filed,
@@ -453,21 +463,33 @@ impl Timing {
                 self.settle([id].into());
             }
             _ => {
-                self.unfile(id);
-                self.elements.insert(id, Timed::new(spec, bases, timeline));
+                self.take_out(id);
+                let told = self.out.remove(&id).unwrap_or_default();
+                self.elements.insert(id, Timed { told, ..Timed::new(spec, bases, timeline) });
                 self.file(id);
             }
         }
     }
     pub(crate) fn remove(&mut self, id: NodeId) {
-        self.unfile(id);
-        if self.elements.remove(&id).is_some() {
+        if self.take_out(id) {
             self.tell(id);
         }
     }
+    fn take_out(&mut self, id: NodeId) -> bool {
+        self.unfile(id);
+        let Some(timed) = self.elements.remove(&id) else { return false };
+        if !timed.told.begins.is_empty() || !timed.told.ends.is_empty() {
+            self.out.insert(id, timed.told);
+        }
+        true
+    }
+    // Those out of the document that `is` no more are forgotten.
+    pub(crate) fn forget(&mut self, is: impl Fn(NodeId) -> bool) {
+        self.out.retain(|&id, _| is(id));
+    }
 
     fn instances(&self, timed: &Timed, edge: Edge) -> Vec<Instance> {
-        let (conditions, kept) = if edge == Edge::Begin { (&timed.spec.begin, &timed.begins) } else { (&timed.spec.end, &timed.ends) };
+        let (conditions, kept) = if edge == Edge::Begin { (&timed.spec.begin, &timed.told.begins) } else { (&timed.spec.end, &timed.told.ends) };
         let mut out: Vec<Instance> = kept.iter().map(|&time| Instance { time, of: None }).collect();
         for condition in conditions {
             match condition {
@@ -572,8 +594,10 @@ impl Timing {
     // `id` is given an instance time from without: an event's, a repeat's, `beginElement()`'s.
     pub(crate) fn add_instance(&mut self, id: NodeId, edge: Edge, time: Time) {
         if let Some(timed) = self.elements.get_mut(&id) {
-            timed.add(edge, time);
+            timed.told.add(edge, time);
             self.settle([id].into());
+        } else {
+            self.out.entry(id).or_default().add(edge, time);
         }
     }
     // …by a method, at `now`: an end does nothing to one that is not active, if only as of now (Chrome and Firefox; the text has any

@@ -281,6 +281,20 @@ RSpec.describe 'what SVG animation elements show' do
       end
     end
 
+    it 'writes the base value of the plain href then, and leaves the XLink one' do
+      expect(js(<<~HTML, <<~JS)).to eq([['/new', '#ap', '/new', '/x'], ['/new', '/new', '/new', '/x']])
+        <svg id=s xmlns:xlink="http://www.w3.org/1999/xlink"><a id=l xlink:href="/x"><set attributeName=href to="#ap" begin=1s dur=2s /></a></svg>
+      HTML
+        const read = () => [l.href.baseVal, l.href.animVal, l.getAttribute('href'), l.getAttribute('xlink:href')];
+        s.pauseAnimations();
+        s.setCurrentTime(2);
+        l.href.baseVal = '/new';
+        const during = read();
+        s.setCurrentTime(4);
+        return [during, read()];
+      JS
+    end
+
     it 'takes the name of an attribute as it is written, white space too' do
       expect(js(<<~HTML, "s.pauseAnimations(); return [r.x.animVal.value, style(r, 'fill'), r.transform.animVal.length, r.matches('.b'), l.matches(':link')]")).to eq([1, 'rgb(0, 0, 0)', 0, false, false])
         <svg id=s><rect id=r x=1><set attributeName=" x " to=9 /><set attributeName=" fill " to=red /><animateTransform attributeName=" transform " from=9 to=9 dur=9s /><set attributeName=" class " to=b /></rect>

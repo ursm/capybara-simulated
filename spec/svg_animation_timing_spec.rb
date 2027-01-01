@@ -98,6 +98,64 @@ RSpec.describe 'the timing of SVG animation elements' do
     JS
   end
 
+  it 'starts over from what it was told, put back in the document or moved to another' do
+    markup = '<svg id=s><rect id=r><set id=a attributeName=x to=5 begin="indefinite;r.click" /></rect></svg><svg id=t><rect id=q /></svg>'
+    expect(js(markup, <<~JS)).to eq([[0, 5, 1], [0, 0, 5, 1], [0, 5, 3]])
+      const set = a, rect = r, start = () => caught(() => set.getStartTime()), other = () => q.x.animVal.value;
+      for (const svg of [s, t]) svg.pauseAnimations();
+      s.setCurrentTime(1);
+      t.setCurrentTime(2);
+      set.beginElement();
+      await frame(); await frame();
+      set.remove();
+      const answers = [[rect.x.animVal.value]];
+      await frame(); await frame();
+      rect.append(set);
+      await frame(); await frame();
+      answers[0].push(rect.x.animVal.value, start());
+      t.setCurrentTime(0);
+      q.append(set);
+      await frame(); await frame();
+      answers.push([rect.x.animVal.value, other()]);
+      t.setCurrentTime(2);
+      answers[1].push(other(), start());
+      const next = set.cloneNode();
+      set.remove();
+      rect.append(next);
+      s.setCurrentTime(3);
+      rect.dispatchEvent(new Event('click'));
+      await frame(); await frame();
+      next.remove();
+      answers.push([rect.x.animVal.value]);
+      await frame(); await frame();
+      rect.append(next);
+      await frame(); await frame();
+      answers[2].push(rect.x.animVal.value, next.getStartTime());
+      return answers;
+    JS
+  end
+
+  # (…Chrome's, where Firefox throws an NS_ERROR_FAILURE: the text has the call "create a begin instance time", and no exception)
+  it 'begins at 0 by a method called while it is in no document' do
+    expect(js('<svg id=s><rect id=r><set id=a attributeName=x to=5 begin=indefinite /></rect></svg>', <<~JS)).to eq([0, 5, 0, 0, 5, 3])
+      const set = a, made = a.cloneNode();
+      s.pauseAnimations();
+      s.setCurrentTime(1);
+      set.remove();
+      set.beginElement();
+      set.endElement();
+      const answers = [x()];
+      r.append(set);
+      answers.push(x(), set.getStartTime());
+      set.remove();
+      made.beginElementAt(3);
+      r.append(made);
+      answers.push(x());
+      s.setCurrentTime(4);
+      return [...answers, x(), made.getStartTime()];
+    JS
+  end
+
   # (…the last Firefox's, where Chrome goes on with the interval: of a begin and an end in one turn the text has both)
   it 'ends nothing for a method of an element that is not active' do
     expect(js('<svg id=s><rect id=r><animate id=a attributeName=x from=0 to=100 begin="2s;indefinite" dur=10s /></rect></svg>', <<~JS)).to eq([8, ['b'], 20, 0, ['b', 'e']])

@@ -188,6 +188,7 @@ impl Smil {
             self.timing.put(id, element.spec.clone(), bases, timeline);
             true
         });
+        self.timing.forget(|id| arena.get(id).is_some());
         self.played.retain(|&id, _| self.timing.is_timeline(id));
         self.elements.sort_by(|a, b| arena.tree_order(a.id, b.id).unwrap_or(std::cmp::Ordering::Equal));
     }
@@ -726,18 +727,19 @@ fn current_time_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 fn add_instance_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let edge = if args.get(1).is_true() { Edge::End } else { Edge::Begin };
     let offset = args.get(2).number_value(scope).unwrap_or(0.0);
-    of_element(scope, &args, |smil, id, timeline| {
-        let now = smil.time_on(timeline);
-        smil.timing.told_to(id, edge, now.plus(Time::from_ms(offset * 1000.0)), now);
-        smil.stale();
-    });
-    // (…an instance time "for the current time", as SVG Animations has it, at which it is looked at, as `move_timeline` has a seek's:
-    // Firefox, Chrome waiting for the next frame)
     let Some(id) = nid_arg(scope, &args, 0) else { return };
     let d = dom(scope);
-    if let Some(cid) = d.arena.get(id).map(|n| n.realm) {
-        sync_realm(d, cid);
-    }
+    let Some(cid) = d.arena.get(id).map(|n| n.realm) else { return };
+    sync_realm(d, cid);
+    let Some(arena) = d.arena.enter_known(cid) else { return };
+    let smil = &mut arena.smil;
+    // (…of one in no document fragment 0, as `getCurrentTime()` is: Chrome; Firefox throws, where the text has no exception)
+    let now = smil.timing.get(id).map_or(Time::ZERO, |timed| smil.time_on(timed.timeline));
+    smil.timing.told_to(id, edge, now.plus(Time::from_ms(offset * 1000.0)), now);
+    smil.stale();
+    // (…an instance time "for the current time", as SVG Animations has it, at which it is looked at, as `move_timeline` has a seek's:
+    // Firefox, Chrome waiting for the next frame)
+    sync_realm(d, cid);
 }
 // __dom.smilTakeEvents() -> [element, type, iteration, …]: what the calling realm's animation elements are owed, in order, as its
 // rendering update asks.
