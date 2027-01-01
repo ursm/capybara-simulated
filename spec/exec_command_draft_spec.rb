@@ -596,13 +596,20 @@ RSpec.describe "execCommand's draft algorithms" do
     ["<ul>\n<li>x</li>\n<li>[a]</li>\n<li>b</li>\n</ul>", [%w[insertOrderedList]], "<ul>\n<li>x</li>\n</ul><ol><li>a</li></ol><ul>\n<li>b</li>\n</ul>", 'CF'],
     ['<ul><!--c--><li>[x</li><!--d--><li>a]</li><!--e--></ul>', [%w[insertOrderedList]], '<ol><!--c--><li>x</li><!--d--><li>a</li><!--e--></ol>', 'F']
   )
-  # (…where Chrome and Firefox drop the comment)
   shapes(
-    'leaves no list of a comment alone beside the items it takes out of one',
-    ['<ul><!--a--><li>[x]</li></ul>', [%w[insertUnorderedList]], '<!--a-->x'],
-    ['<ul><li>[x]</li><!--b--></ul>', [%w[outdent]], 'x<!--b-->'],
+    'drops a comment that would be all a list beside the items it takes out holds',
+    ['<ul><!--a--><li>[x]</li></ul>', [%w[insertUnorderedList]], 'x', 'CF'],
+    ['<ul><li>[x]</li><!--b--></ul>', [%w[outdent]], 'x', 'CF'],
+    ['<ul><li>[x]</li><!--b--></ul>q', [%w[insertUnorderedList]], 'x<br>q', 'CF'],
     ["<ul>\n<li>[x]</li>\n</ul>", [%w[insertUnorderedList]], "<ul>\n</ul>x<ul>\n</ul>", 'F'],
-    ['<ul><li>a</li><!--c--><li>[x]</li><!--d--><li>b</li></ul>', [%w[insertUnorderedList]], '<ul><li>a</li><!--c--></ul>x<ul><!--d--><li>b</li></ul>']
+    ['<ul><li>a</li><!--c--><li>[x]</li><!--d--><li>b</li></ul>', [%w[insertUnorderedList]], '<ul><li>a</li><!--c--></ul>x<ul><!--d--><li>b</li></ul>', 'F']
+  )
+  shapes(
+    'leaves the comments round the items it takes in the list that stands, and a list none of whose items it is given as it is',
+    ['<ul><li>x</li>{<!--a--><li>y]</li><li>z</li></ul>', [%w[insertUnorderedList]], '<ul><li>x</li><!--a--></ul>y<ul><li>z</li></ul>', 'F'],
+    ['<ul><li>[x</li><!--a-->}<li>y</li></ul>', [%w[insertUnorderedList]], 'x<ul><!--a--><li>y</li></ul>', 'F'],
+    ['<ul><li>x</li>{<!--a-->}<li>y</li></ul>', [%w[insertUnorderedList]], '<ul><li>x</li><!--a--><li>y</li></ul>', 'F'],
+    ['<ul>{<!--a-->}<li>y</li></ul>', [%w[outdent]], '<ul><!--a--><li>y</li></ul>', 'F']
   )
   shapes(
     'makes a list with no item in it one of the other kind, and leaves what it holds as it is',

@@ -227,21 +227,18 @@ impl Draft<'_, '_> {
         self.take_out(scope, &list)
     }
     // The nodes of a list, items and what is between them, out of it.
-    // (…and the comments beside them that would be all a list there holds: Chrome, Firefox)
+    // (…without the comments beside them that would be all a list there holds, which go: Chrome, Firefox)
     fn take_out(&mut self, scope: &mut Scope<'_, '_>, nodes: &[NodeId]) -> Option<()> {
-        let mut all = VecDeque::from(nodes.to_vec());
-        self.ask(scope, |t| {
-            for step in [-1, 1] {
-                let Some(&end) = (if step < 0 { all.front() } else { all.back() }) else { return };
-                let beside: Vec<NodeId> = std::iter::successors(t.arena.sibling(end, step), |&n| t.arena.sibling(n, step).filter(|_| t.is_between_items(n))).collect();
-                if beside.iter().all(|&n| t.is_between_items(n)) {
-                    for node in beside {
-                        if step < 0 { all.push_front(node) } else { all.push_back(node) }
-                    }
-                }
+        let items = self.trimmed(scope, nodes);
+        for (end, step) in items.first().map(|&n| (n, -1)).into_iter().chain(items.last().map(|&n| (n, 1))) {
+            let left = self.ask(scope, |t| {
+                let beside: Vec<NodeId> = std::iter::successors(t.arena.sibling(end, step), |&n| t.arena.sibling(n, step).filter(|_| t.is_comment(n))).collect();
+                beside.iter().all(|&n| t.is_comment(n)).then_some(beside)
+            });
+            for node in left.into_iter().flatten() {
+                self.remove(scope, node)?;
             }
-        });
-        let items = self.trimmed(scope, all.make_contiguous(), |t, n| t.is_blank(n));
+        }
         if items.is_empty() {
             return Some(());
         }
@@ -277,7 +274,7 @@ impl Draft<'_, '_> {
                 }
             }
         }
-        let items = self.trimmed(scope, &items, |t, n| t.is_between_items(n));
+        let items = self.trimmed(scope, &items);
         let Some(&first) = items.first() else { return Some(()) };
         let parent = self.parent(scope, first)?;
         if self.is_html(scope, parent, &[tag]) || items.iter().all(|&n| self.is_html(scope, n, &LISTS)) {
@@ -330,11 +327,11 @@ impl Draft<'_, '_> {
     }
     // ── indentation ──────────────────────────────────────────────────────────────────────────────────────────────────
 
-    // The nodes of a list a command takes, but for those before the first item and after the last that are `left` where
-    // they are, as white space is (Chrome, Firefox).
-    fn trimmed<'n>(&mut self, scope: &mut Scope<'_, '_>, nodes: &'n [NodeId], left: impl Fn(&Terms<'_>, NodeId) -> bool) -> &'n [NodeId] {
+    // The nodes of a list a command takes, but for the white space and the comments before the first item and after the
+    // last, which stay where they are (Chrome, Firefox).
+    fn trimmed<'n>(&mut self, scope: &mut Scope<'_, '_>, nodes: &'n [NodeId]) -> &'n [NodeId] {
         self.ask(scope, |t| {
-            let item = |&n: &NodeId| !left(t, n);
+            let item = |&n: &NodeId| !t.is_between_items(n);
             match (nodes.iter().position(item), nodes.iter().rposition(item)) {
                 (Some(first), Some(last)) => &nodes[first..=last],
                 _ => &[],
@@ -346,7 +343,7 @@ impl Draft<'_, '_> {
         let Some(&first) = nodes.first() else { return Some(()) };
         let parent = self.parent(scope, first)?;
         if let Some(tag) = LISTS.into_iter().find(|&tag| self.is_html(scope, parent, &[tag])) {
-            let items = self.trimmed(scope, nodes, |t, n| t.is_between_items(n));
+            let items = self.trimmed(scope, nodes);
             return self.wrap(scope, items, |t, n| t.is_html(n, &[tag]), |d, scope| Some(Some(d.element(scope, tag)))).map(|_| ());
         }
         // (…in one of its own, beside another too: Chrome, Firefox)
@@ -1156,7 +1153,10 @@ impl Terms<'_> {
     }
     // Whether `id` is what may be written round the items of a list: white space or a comment.
     pub(crate) fn is_between_items(&self, id: NodeId) -> bool {
-        self.kind(id) == Some(NodeKind::Comment) || self.is_blank(id)
+        self.is_comment(id) || self.is_blank(id)
+    }
+    fn is_comment(&self, id: NodeId) -> bool {
+        self.kind(id) == Some(NodeKind::Comment)
     }
     // Whether a text holds white space alone.
     pub(crate) fn is_blank(&self, text: NodeId) -> bool {
