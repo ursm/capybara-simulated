@@ -47,16 +47,16 @@ RSpec.describe 'Fetch Request semantics' do
     expect(r['copyText']).to eq('the body')
   end
 
-  it 'transfers the source body even when init replaces it, and clone() does not disturb' do
+  # (…Chrome's and Firefox's too, 2027-01-01)
+  it 'leaves the source body be where init has one, and clone() does not disturb' do
     session = simulated_session(app)
     session.visit '/'
     out = session.evaluate_script(<<~JS)
       (() => {
         const err = (fn) => { try { fn(); return 'no-throw'; } catch (e) { return e.name; } };
-        // Replacing the body still disturbs the source.
         const a = new Request('/x', {method: 'POST', body: "a"});
         const b = new Request(a, {body: "replaced"});
-        const replacedDisturbs = a.bodyUsed;               // true
+        const replacedKeepsSource = !a.bodyUsed;
         // clone() yields two independently usable requests.
         const c = new Request('/x', {method: 'POST', body: "c"});
         const cc = c.clone();
@@ -65,11 +65,11 @@ RSpec.describe 'Fetch Request semantics' do
         const d = new Request('/x', {method: 'POST', body: "d"});
         const failThrew = err(() => new Request(d, {method: 'GET'}));   // GET + body -> TypeError
         const failNoDisturb = !d.bodyUsed;
-        return JSON.stringify({ replacedDisturbs, cloneKeepsSource, failThrew, failNoDisturb });
+        return JSON.stringify({ replacedKeepsSource, cloneKeepsSource, failThrew, failNoDisturb });
       })()
     JS
     r = JSON.parse(out)
-    expect(r['replacedDisturbs']).to be true
+    expect(r['replacedKeepsSource']).to be true
     expect(r['cloneKeepsSource']).to be true
     expect(r['failThrew']).to eq('TypeError')
     expect(r['failNoDisturb']).to be true
