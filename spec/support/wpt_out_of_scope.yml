@@ -191595,22 +191595,6 @@ html/dom/partial-updates/tentative/fragment/src-streaming.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-html/dom/partial-updates/tentative/fragment/streaming-target-marker-removed.html:
-- name: Streaming target end marker can be removed mid-stream safely, falling back
-    to appending
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-html/dom/partial-updates/tentative/template-for-case-sensitive-dom-inserted.html:
-- name: marker/end/start PI targets are parsed as lower case, but attributes are case-sensitive
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-html/dom/partial-updates/tentative/template-for-case-sensitive.html:
-- name: marker/end/start PI targets, attributes and their values are case-sensitive
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 html/dom/partial-updates/tentative/template-for-mutation-observer.html:
 - name: "<?marker> emits empty childList start record only to opted-in observers"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux

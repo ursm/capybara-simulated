@@ -1,9 +1,10 @@
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
 
-# A ProcessingInstruction's attribute map (DOM §4.13): written back as its data by its attribute members, kept as it
-# was written — a name no XML Name, which its data then does not parse back to — until its data is replaced, which a
-# replacement that throws before it changes anything is not; and none of it any other CharacterData's.
+# A ProcessingInstruction's attribute map (DOM §4.13): written back as its data by its attribute members, kept until its
+# data is replaced, which a replacement that throws before it changes anything is not; and none of it any other
+# CharacterData's. Its names are XML Names and its values of XML's characters (whatwg/dom#1524, and WPT), where DOM's
+# text and Chrome 159 take any "valid attribute local name" and any value: what is written parses back to what was set.
 RSpec.describe 'ProcessingInstruction attributes' do
   let(:app) { ->(_) { [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset=utf-8><p>x']] } }
   let(:session) { simulated_session(app) }
@@ -13,18 +14,33 @@ RSpec.describe 'ProcessingInstruction attributes' do
     got = session.evaluate_script(<<~JS)
       (() => {
         const p = document.createProcessingInstruction('t', '');
-        p.setAttribute('$', 'v');
-        const written = [p.data, p.getAttribute('$')];
+        p.setAttribute('k', 'v&<');
+        const written = [p.data, p.getAttribute('k')];
         try { p.deleteData(100, 1); } catch (e) { written.push(e.name); }
-        written.push(p.getAttribute('$'));
-        p.data = p.data;
-        written.push(p.getAttribute('$'));
+        written.push(p.getAttribute('k'));
+        p.data = 'k';
+        written.push(p.getAttribute('k'));
         const t = document.createTextNode('a');
         t.data = 'b';
         return [written, Object.getOwnPropertyNames(t).some((k) => k.startsWith('_pi'))];
       })()
     JS
-    expect(got).to eq([['$="v"', 'v', 'IndexSizeError', 'v', nil], false])
+    expect(got).to eq([['k="v&amp;&lt;"', 'v&<', 'IndexSizeError', 'v&<', nil], false])
+  end
+
+  it 'takes no name or value its data would not parse back to, and leaves its data as it is where there is nothing to remove' do
+    session.visit '/'
+    got = session.evaluate_script(<<~'JS')
+      (() => {
+        const p = document.createProcessingInstruction('t', " a = '1' ");
+        const error = (f) => { try { f(); return 'taken'; } catch (e) { return e.name; } };
+        return [
+          error(() => p.setAttribute('$', 'v')), error(() => p.toggleAttribute('$')), error(() => p.setAttribute('b', 'x\0')),
+          error(() => p.removeAttribute('b')), p.data, document.createProcessingInstruction('t', 'a="\0"').hasAttributes()
+        ];
+      })()
+    JS
+    expect(got).to eq(['InvalidCharacterError', 'InvalidCharacterError', 'InvalidCharacterError', 'taken', " a = '1' ", false])
   end
 
   # (…and a write its data cannot take — longer than a string can be — a RangeError that leaves the data and the map as

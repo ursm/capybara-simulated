@@ -125,6 +125,7 @@ impl<'s> Run<'s> {
         let arena = realm(scope, self.cid);
         let data = arena.get(node)?.data.get(from as usize..to as usize)?.to_vec();
         arena.get_mut_quietly(copy)?.data = data;
+        arena.note_marker(copy);
         Some(copy)
     }
     // `count` units of `node`'s data from `offset` cut.
