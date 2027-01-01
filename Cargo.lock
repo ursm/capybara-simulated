@@ -2263,8 +2263,8 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rusty_racer"
-version = "0.2.10"
-source = "git+https://github.com/ursm/rusty_racer?tag=v0.2.10#ade9899752def3176e13e77b94cc4c3343cc2602"
+version = "0.2.11"
+source = "git+https://github.com/ursm/rusty_racer?tag=v0.2.11#1908d969e4a91616ae7dc28f4a5913d52c4e366f"
 dependencies = [
  "libc",
  "magnus",

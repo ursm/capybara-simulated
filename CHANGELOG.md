@@ -489,6 +489,8 @@
   where it kept up to 256 MB of them.
 - The process keeps 512 MB of decoded images, where it kept 512 images of any size, and 256 MB of compiled scripts, the others read
   from disk again: a big inline script with a request's own data in it added one per visit.
+- Each window, frame of another site and worker takes some 9 MB less: V8's snapshot is in memory once, where each had a copy
+  (rusty_racer 0.2.11). And one that starts no longer stops the app server's threads while V8 makes it.
 
 ### Installation
 
