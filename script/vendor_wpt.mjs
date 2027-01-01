@@ -98,7 +98,7 @@ const TREES = [
                                        // and what `intercept()` makes of the navigations it is of
   'svg',                               // SELECTED files only (`SELECTED_FILES`): the SVG DOM's interfaces, and its
                                        // values — SVGPointList, SVGTransformList, SVGLength, SVGAngle … — live with
-                                       // the attributes they reflect
+                                       // the attributes they reflect; and SVG's animation elements
   'css/css-font-loading',              // FontFace / FontFaceSet: CSS-connected faces, load(), ready, events
   'css/css-fonts',                     // SELECTED files only (`SELECTED_FILES`): the font matching algorithm
                                        // (CSS Fonts 4 §5.2) — which of a family's faces a weight, a slant and a
@@ -615,6 +615,7 @@ const SUPPORT_FILES = [
   'subresource-integrity/style.css',
   'svg/linking/scripted/testcommon.js',
   'svg/resources/svg-tags.js',
+  'svg/resources/svg-transform-equals.js',
   'visual-viewport/viewport_support.js',
   'wasm/resources/load_wasm.js',
   'workers/modules/resources/static-import-remote-origin-script-worker.sub.js',
@@ -647,7 +648,8 @@ const SUPPORT_FILES = [
   'css/reference/pass_if_square_96px_black.html',
   'css/reference/pass_if_pass_below.html',
   'css/reference/pass_if_letter_uppercase.html',
-  'svg/struct/reftests/reference/green-100x100.html', // svg/coordinate-systems/viewBox-baseVal-change-invalid.html's
+  'svg/struct/reftests/reference/green-100x100.html', // svg/coordinate-systems/viewBox-baseVal-change-invalid.html's …
+  'svg/embedded/reference/green-rect-100x100.svg',    // … and svg/animations/'s
   'css/support/60x60-green.png',
   'css/support/cat.png',
   // The class libraries css/css-grid's harness tests are written in: `grid.css` (`.grid` is `display: grid`, the
@@ -752,6 +754,7 @@ const SELECTED_FILES = {
     || /^css\/css-fonts\/font-face-(range-order|style-normal)\.html$/.test(path)
     || path === 'css/css-fonts/support/font-family-keywords.js',
   'svg': (path) => path.startsWith('svg/types/scripted/')
+    || path.startsWith('svg/animations/')
     || path === 'svg/idlharness.window.js'
     || /^svg\/coordinate-systems\/(svgtransformlist-replaceitem|viewBox-baseVal-change-invalid)\.html$/.test(path)
     || /^svg\/geometry\/svg-(baseval-in-display-none|length-convert-to-percentage-precision)\.html$/.test(path)

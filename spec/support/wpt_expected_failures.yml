@@ -15354,6 +15354,18 @@ streams/transferable/audioworklet.https.html:
 - A ReadableStream can be transferred to an AudioWorkletProcessor
 - A TransformStream can be transferred to an AudioWorkletProcessor
 - A WritableStream can be transferred to an AudioWorkletProcessor
+# IN SCOPE, against the test: halfway from `transparent` to red it wants an opaque-looking `rgb(127, 0, 0)`, each component
+# interpolated by itself, as Chrome 159 has it. CSS Color 4 §13 "Color Interpolation" has it by "changing the color components to
+# premultiplied form": red, half transparent, as Firefox 162 has it (2027-01-01).
+svg/animations/animate-color-transparent.html:
+- Tests that 'transparent' is treated as a valid color.
+svg/animations/media-fragment-override-animation.html:
+- "== svg/struct/reftests/reference/green-100x100.html"
+# IN SCOPE, against the test: it wants the first of two values still there at half of the duration, as Chrome 159 has it. SMIL
+# Animation §3.2.2: "For discrete animation, the duration is divided into equal time periods, one per value", so the second begins
+# there, as in Firefox 162 (2027-01-01).
+svg/animations/svgboolean-animation-1.html:
+- Test 'to' animation of SVGBoolean.
 svg/idlharness.window.js:
 - 'SVGImageElement interface: attribute referrerPolicy'
 - 'SVGImageElement interface: objects.image must inherit property "referrerPolicy"
