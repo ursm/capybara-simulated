@@ -121,6 +121,14 @@ impl Measure {
     }
 }
 
+// Whether `name`, as the animation element `id` names an attribute, is XLink's `href`.
+fn names_xlink_href(arena: &RealmArena, id: NodeId, name: &str) -> bool {
+    name.split_once(':').is_some_and(|(prefix, local)| {
+        let prefix: Vec<u16> = prefix.encode_utf16().collect();
+        local == "href" && crate::namespaces::locate_namespace(arena, id, Some(&prefix)).is_some_and(|ns| ns.iter().copied().eq(crate::dom::XLINK_NS.encode_utf16()))
+    })
+}
+
 // The element an animation element is of (SVG Animations §4.2): the one its `href` names, or, with none, its parent. (One it names
 // that is no SVG element is none: Chrome and Firefox.)
 fn target_of(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
@@ -363,12 +371,9 @@ impl Smil {
         for (at, sample) in layers {
             let element = &self.elements[*at];
             let (Some(function), Some(animation)) = (&element.function, arena.get(element.id)) else { continue };
-            // (…`xlink:href` the `href` of an element that has no other)
-            let name = match animation.plain_attr("attributeName").map(str::trim_ascii) {
-                Some("xlink:href") if n.plain_attr("href").is_none() => "href",
-                Some(name) => name,
-                None => "",
-            };
+            // (…XLink's `href`, by a prefix declared for it, the `href` of an element that has no other)
+            let name = animation.plain_attr("attributeName").unwrap_or("").trim_ascii();
+            let name = if n.plain_attr("href").is_none() && names_xlink_href(arena, element.id, name) { "href" } else { name };
             match &*animation.local_name {
                 "animateMotion" => shown.motion = moved(arena, element.id, function, sample, shown.motion).or(shown.motion),
                 "animateTransform" => {
@@ -617,6 +622,8 @@ pub(crate) fn move_timeline<R>(d: &mut crate::dom::Dom, timeline: NodeId, change
     let answer = change(arena);
     if !arena.smil.elements.is_empty() {
         with(arena, |smil, arena| smil.seek(arena, timeline, now));
+        // (…and looked at as it is there at once, as in Firefox, Chrome waiting for the next frame: `matches()` asks for no update)
+        sync_realm(d, cid);
     }
     Some(answer)
 }

@@ -590,11 +590,11 @@ impl<'a> Element for NodeRef<'a> {
     fn has_class(&self, name: &CssStr, case: CaseSensitivity) -> bool {
         let node = self.node();
         let given = node.given_attr("class");
-        if let Some(units) = node.get_attr_u16("class").filter(|_| given.is_none()) {
+        if let Some(units) = node.get_attr_u16("class").filter(|_| given.is_none() && node.plain_attr("class").is_some()) {
             return eval_utf16(AttrSelectorOperator::Includes, case, units, &name.0);
         }
         given
-            .or_else(|| node.get_attr("class"))
+            .or_else(|| node.plain_attr("class"))
             .unwrap_or("")
             // ASCII whitespace, as HTML tokenizes `class`: a U+00A0 is part of a class name, not a separator.
             .split_ascii_whitespace()

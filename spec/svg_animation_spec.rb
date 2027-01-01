@@ -222,6 +222,41 @@ RSpec.describe 'what SVG animation elements show' do
       JS
     end
 
+    it 'makes an <a> a link for as long as it gives it an href, to the selectors and the style alike' do
+      on, off = [true, 'rgb(7, 8, 9)', 'rgb(1, 2, 3)', 'rgb(4, 5, 6)', 1], [false, 'none', 'rgb(0, 0, 0)', 'rgb(0, 0, 0)', 0]
+      expect(js(<<~HTML, <<~JS)).to eq([off, on, off, on, off])
+        <style>a:link { stroke: rgb(7, 8, 9) } a:link text { fill: rgb(1, 2, 3) } a:link + text { fill: rgb(4, 5, 6) }</style>
+        <svg id=s><a id=l><set attributeName=href to="/z" begin=1s dur=2s /><text id=t>t</text></a><text id=u>u</text></svg>
+      HTML
+        return at([0, 2, 4, 2, 4], () => [l.matches(':link'), style(l, 'stroke'), style(t, 'fill'), style(u, 'fill'), document.querySelectorAll('a:link').length]);
+      JS
+    end
+
+    it 'has getElementsByClassName go by the class that is written, and the selectors by the one shown' do
+      expect(js(<<~HTML, <<~JS)).to eq([[false, 1, 0], [true, 1, 0], [false, 1, 0]])
+        <svg id=s><rect id=r class=a><set attributeName=class to=b begin=1s dur=2s /></rect></svg>
+      HTML
+        return at([0, 2, 4], () => [r.matches('.b'), ...['a', 'b'].map((name) => document.getElementsByClassName(name).length)]);
+      JS
+      # (…a lone surrogate in it too, another attribute animated; and one in a namespace is no class)
+      expect(js(<<~HTML, <<~'JS')).to eq([1, 0, 1, true, 0, false])
+        <svg id=s><rect id=r x=0><animate attributeName=x from=1 to=2 dur=100s /></rect></svg>
+      HTML
+        r.setAttribute('class', 'foo \ud800');
+        s.setAttributeNS('urn:x', 'class', 'bar \ud800');
+        return [...['\ud800', '\ufffd', 'foo'].map((name) => document.getElementsByClassName(name).length), r.matches('.foo'),
+          document.getElementsByClassName('bar').length, s.matches('.bar')];
+      JS
+    end
+
+    it "animates XLink's href by a prefix that is declared, and nothing by one that is not" do
+      {'xmlns:xlink="http://www.w3.org/1999/xlink"' => ['#p', '#q'], '' => ['#p', '#p']}.each do |declared, hrefs|
+        expect(js(<<~HTML, 'return at([0, 2], () => u.href.animVal)')).to eq(hrefs)
+          <svg id=s #{declared}><use id=u xlink:href="#p"><set attributeName="xlink:href" to="#q" begin=1s dur=2s /></use></svg>
+        HTML
+      end
+    end
+
     it 'has the transform list an animateTransform makes' do
       expect(shown('<animateTransform attributeName=transform type=scale from=1 to=3></animateTransform>', '[r.transform.animVal.length, r.transform.animVal[0].matrix.a, r.transform.baseVal[0].matrix.e]', 'transform="translate(5)"'))
         .to eq([[1, 1, 5], [1, 1.5, 5], [1, 2, 5], [1, 2.5, 5]])

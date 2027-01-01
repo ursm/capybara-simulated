@@ -2389,7 +2389,11 @@ impl RealmArena {
             }
         }
         if let Some(n) = self.get_mut_quietly(id) {
+            let linked = n.is_hyperlink();
             n.shown = shown.map(Box::new);
+            if n.is_hyperlink() != linked {
+                self.note_state_of(id);
+            }
         }
         self.mark_retargeted(&[id]);
     }

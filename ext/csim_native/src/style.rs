@@ -5838,7 +5838,9 @@ impl<'a> StyleNode<'a> {
     }
     #[inline]
     fn slot(&self) -> &'a StyleSlot {
-        self.node().style_slot()
+        let node = self.node();
+        debug_assert!(node.kind == crate::dom::NodeKind::Element, "a styled node is an element");
+        node.style_slot()
     }
     #[inline]
     fn classes(&self) -> &'a [Atom] {
@@ -6200,12 +6202,7 @@ impl<'a> selectors::Element for StyleNode<'a> {
         }
     }
     fn is_link(&self) -> bool {
-        let node = self.node();
-        match &*node.local_name {
-            "a" | "area" if self.is_html() => node.plain_attr("href").is_some(),
-            "a" if node.ns == ns!(svg) => node.svg_href().is_some(),
-            _ => false,
-        }
+        self.node().is_hyperlink()
     }
     fn is_html_slot_element(&self) -> bool {
         self.is_html() && self.node().local_name == local_name!("slot")
@@ -6450,8 +6447,9 @@ impl<'a> TElement for StyleNode<'a> {
     unsafe fn clear_data(&self) {
         unsafe { *self.data_cell().get() = None };
     }
+    #[inline]
     fn has_data(&self) -> bool {
-        self.arena().style_slot(self.id).is_some_and(|s| unsafe { &*s.data.get() }.is_some())
+        self.arena().style_slot(self.id).is_some_and(|slot| unsafe { &*slot.data.get() }.is_some())
     }
     #[inline]
     fn borrow_data(&self) -> Option<ElementDataRef<'_>> {
