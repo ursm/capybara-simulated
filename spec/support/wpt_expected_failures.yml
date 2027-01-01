@@ -4484,11 +4484,6 @@ html/rendering/non-replaced-elements/form-controls/resets.html:
 - "<textarea> - overflow"
 html/rendering/non-replaced-elements/the-br-element/br-and-wbr-with-non-inline-display.html:
 - "== html/rendering/non-replaced-elements/the-br-element/br-and-wbr-with-non-inline-display-ref.html"
-html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-display-ruby.html:
-- 'fieldset with display: ruby-base'
-- 'fieldset with display: ruby-base-container'
-- 'fieldset with display: ruby-text'
-- 'fieldset with display: ruby-text-container'
 html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-painting-order.html:
 - "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-painting-order-ref.html"
 html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-display-rendering.html:
