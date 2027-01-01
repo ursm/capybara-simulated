@@ -223,6 +223,8 @@
   a `font-size` or `line-height` that an attribute takes back to itself through a registered property in `em` or `lh`.
 - `::details-content::before` and the like, and `::cue(b)`, are selectors: `querySelector()` threw at the one, and a rule of the other
   was dropped.
+- An `attr(class)`, `attr(id)` or `attr(style)` follows the element as its classes, its `id` or its style changes, in the `content` of a
+  pseudo-element too: it kept the value it was first drawn with.
 
 ### Canvas
 

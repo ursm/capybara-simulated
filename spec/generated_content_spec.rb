@@ -292,6 +292,29 @@ RSpec.describe 'generated content', engine_global: true do
     expect(s.evaluate_script('getComputedStyle(t).width')).to eq('5px')
   end
 
+  # Chrome and Firefox alike.
+  it "follows the element's class, id and `style` where an attr() reads them" do
+    _, _, s = measure('<div id=t class=a style="--x: 1"></div>', <<~CSS)
+      div { float: left; --c: attr(class type(*)) }
+      div::before { content: attr(class) }
+      div::after { content: attr(id) attr(style) }
+    CSS
+    expect(s.evaluate_script(<<~JS)).to eq([['a', '"a"', '"t" "--x: 1"'], ['b', '"b"', '"t" "--x: 1"'], ['b cc', '"b cc"', '"u" "--x: 2;"'], true])
+      (() => {
+        const e = t, width = e.offsetWidth;
+        const read = () => [getComputedStyle(e).getPropertyValue('--c'), ...['::before', '::after'].map((pseudo) => getComputedStyle(e, pseudo).content)];
+        const out = [read()];
+        e.className = 'b';
+        out.push(read());
+        e.classList.add('cc');
+        e.id = 'u';
+        e.style.setProperty('--x', '2');
+        out.push(read(), e.offsetWidth > width);
+        return out;
+      })()
+    JS
+  end
+
   it 'follows an attr() it reads, and a custom property it substitutes' do
     _, w, s = measure('<div class=w><span id=h data-x="d" style="--c: \'ab\'"><span id=t>T</span></span></div>',
                       '#h::before { content: attr(data-x) } #h::after { content: var(--c) }')

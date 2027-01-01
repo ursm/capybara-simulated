@@ -199,7 +199,13 @@ pub(crate) struct StyleSlot {
     styled_filtered: Cell<bool>,
     // …and the margins quirks mode took from it (`hints::quirky_margins`), which a child list changed beside it or in it moves.
     styled_margins: Cell<[bool; 2]>,
+    // Whether an `attr()` of its style, or of a pseudo-element's of it, was asked for one of the `NAMED`
+    // attributes, whose write restyles it then.
+    reads_named: Cell<bool>,
 }
+
+// The attributes whose write restyles of the element what the rules that name it do, or a `style` its own block.
+const NAMED: [&str; 3] = ["class", "id", "style"];
 
 impl StyleSlot {
     // `node`'s slot, as its attributes stand.
@@ -220,6 +226,7 @@ impl StyleSlot {
             styled_empty: Cell::new(None),
             styled_filtered: Cell::new(false),
             styled_margins: Cell::new([false; 2]),
+            reads_named: Cell::new(false),
             has_snapshot: Cell::new(false),
         }
     }
@@ -234,6 +241,7 @@ impl StyleSlot {
         self.animation_dirty_descendants.set(false);
         self.has_snapshot.set(false);
         self.handled_snapshot.set(false);
+        self.reads_named.set(false);
         self.clear_caches();
     }
 
@@ -1899,7 +1907,7 @@ impl StyleEngine {
 
     // The attributes `names` of `id` are about to change: the element is snapshotted as it stands, and the level the
     // change lands on is hinted — a `style` attribute re-cascades that one block, `class` and `id` are the snapshot's
-    // alone, any other may be a presentational hint of the element; a language, a direction and `exportparts`
+    // alone, but where an `attr()` of it reads one of them; any other may be a presentational hint of the element; a language, a direction and `exportparts`
     // (which of a shadow tree's parts an outer `::part()` reaches) reach its whole subtree, and a table's
     // `cellpadding`, `bordercolor`, `border` and `rules` its cells.
     pub(crate) fn attributes_will_change(&mut self, arena: &RealmArena, id: NodeId, names: &[&str]) {
@@ -1942,10 +1950,10 @@ impl StyleEngine {
             let mut hint = RestyleHint::empty();
             for &name in names {
                 hint |= match name {
-                    "style" => RestyleHint::RESTYLE_STYLE_ATTRIBUTE,
                     "lang" | "dir" | "xml:lang" | "exportparts" | "cellpadding" | "bordercolor" | "border" | "rules" => RestyleHint::restyle_subtree(),
-                    "class" | "id" => RestyleHint::empty(),
-                    _ => RestyleHint::RESTYLE_SELF,
+                    _ if slot.reads_named.get() || !NAMED.contains(&name) => RestyleHint::RESTYLE_SELF,
+                    "style" => RestyleHint::RESTYLE_STYLE_ATTRIBUTE,
+                    _ => RestyleHint::empty(),
                 };
                 // (…a container query that asked the element for it may be of any descendant, by its `container-name`)
                 if self.containers.asks_attribute(name) {
@@ -6583,6 +6591,9 @@ impl<'a> TElement for StyleNode<'a> {
         declarations
     }
     fn get_attr(&self, attr: &LocalName, ns: &style::Namespace) -> Option<String> {
+        if NAMED.contains(&&*attr.0) {
+            self.slot().reads_named.set(true);
+        }
         if ns.0.is_empty() { crate::counters::sheet_attr(self.arena(), self.id, &attr.0) } else { self.node().ns_attr(&ns.0, &attr.0) }.map(str::to_owned)
     }
     fn note_queried_attributes(&self, attributes: &AttributeReferences) {
