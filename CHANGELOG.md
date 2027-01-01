@@ -200,6 +200,8 @@
 - A pressed link is `rgb(238, 0, 0)`, as in Chrome and Firefox, and a `<body>`'s `link` and `alink` colour its links.
 - In the CSS Typed OM, `border-image-repeat` and the computed values of the logical corner radii (`border-start-start-radius`) are
   objects of their interfaces.
+- An animation's `getComputedTiming()` has a `startTime`.
+- An `SVGLength` of a property that takes no negative value reads a negative one as its initial value.
 
 ### Canvas
 
