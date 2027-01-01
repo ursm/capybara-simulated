@@ -514,6 +514,12 @@
 
 - **`appendHTML()`, `prependHTML()`, `beforeHTML()`, `afterHTML()` and `replaceWithHTML()`**, and their `Unsafe` counterparts, put
   sanitized markup, or markup as it is, into an element or a shadow root and beside a node.
+- **`streamHTML()`, `streamAppendHTML()`, `streamPrependHTML()`, `streamBeforeHTML()`, `streamAfterHTML()` and
+  `streamReplaceWithHTML()`**, and their `Unsafe` counterparts, give a `WritableStream` that parses what it is written into the
+  page as it comes.
+- A custom element that misnested markup of a page moves has its `disconnectedCallback` with each move, and its
+  `connectedCallback` however deep it is in what moves.
+- A `<style>` that `document.write()` has left open has no sheet until it is closed.
 - The `runScripts` option of `setHTMLUnsafe()` and its like has the scripts of the markup run.
 - Trusted Types make the options of a parse too: `createParserOptions`, a policy's and the `default` one's.
 - A script of a `createContextualFragment()` in an XML document does not run.

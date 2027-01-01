@@ -131,6 +131,7 @@ mod intersection_observers;
 mod observations;
 mod html_parse;
 mod html_sanitize;
+mod html_stream;
 mod hyperlinks;
 mod data_url;
 mod declarative_refresh;

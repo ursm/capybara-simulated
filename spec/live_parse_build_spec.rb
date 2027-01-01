@@ -89,4 +89,48 @@ RSpec.describe 'a page parse the engine builds' do
     session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] }).tap {|s| s.visit '/' }
     expect(session.evaluate_script("[window.log, document.getElementById('q').constructor === customElements.get('x-\\uD800')]")).to eq([['0:0'], true])
   end
+
+  # HTML "insert an element at the adjusted insertion location": not where "targetParent is a Document node that already has an
+  # element child", nor text in a document (Chrome, Firefox).
+  it 'foster parents nothing beside a table that a script made the document element' do
+    page = <<~HTML
+      <!DOCTYPE html><meta charset="utf-8"><table id=t><script>const t = document.getElementById('t'); document.replaceChild(t, document.documentElement)</script>text<b>x</b><tr><td>in</table>
+    HTML
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] }).tap {|s| s.visit '/' }
+    expect(session.evaluate_script('[document.documentElement === t, document.childNodes.length, t.textContent.endsWith("in"), t.nextSibling]')).to eq([true, 2, true, nil])
+  end
+
+  # …and a `<style>` has its sheet as it is popped off the stack of open elements (Chrome, Firefox).
+  it 'gives a style element written in part no sheet until it is closed' do
+    page = <<~HTML
+      <!DOCTYPE html><meta charset="utf-8"><body><script>
+      window.seen = [];
+      const look = () => seen.push([document.getElementById('s').sheet === null, document.styleSheets.length, getComputedStyle(document.body).color]);
+      document.write('<style id=s>body { color: red }');
+      look();
+      document.write('</style>');
+      look();
+      </script>
+    HTML
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] }).tap {|s| s.visit '/' }
+    expect(session.evaluate_script('window.seen')).to eq([[true, 0, 'rgb(0, 0, 0)'], [false, 1, 'rgb(255, 0, 0)']])
+  end
+
+  # A custom element that its own attributeChangedCallback puts elsewhere as its attributes are appended is moved from there to
+  # where the parser inserts it: Chrome's and Firefox's, where HTML has the insertion return as "element's parent is non-null".
+  it 'inserts a custom element that put itself elsewhere' do
+    page = <<~HTML
+      <!DOCTYPE html><meta charset="utf-8"><body><div id=else></div><script>
+      window.log = [];
+      customElements.define('x-m', class extends HTMLElement {
+        static observedAttributes = ['a'];
+        attributeChangedCallback() { document.getElementById('else').append(this); }
+        connectedCallback() { log.push(this.parentNode.id); }
+        disconnectedCallback() { log.push('out'); }
+      });
+      </script><p id=here><x-m a=1></x-m></p>
+    HTML
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page]] }).tap {|s| s.visit '/' }
+    expect(session.evaluate_script('window.log')).to eq(%w[else out here])
+  end
 end

@@ -23,6 +23,8 @@ pub(crate) struct Unkept {
     // What is out of the page's tree for it: the ones removed and what is in them, whose steps (`Build::answer`) none runs
     // — until the adoption agency moves it out of there (`Build::insert`).
     pub(crate) inert: FxHashSet<NodeId>,
+    // …the bindings' steps of those, kept for that by a parse that goes on.
+    pub(crate) steps: Vec<(NodeId, Vec<String>, u32)>,
 }
 
 impl Unkept {

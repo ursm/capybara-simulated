@@ -37,6 +37,16 @@ impl RealmArena {
         }
         self.observers.note_observations(cid);
     }
+    // …where a sheet came or went in the tree `node` is in — the version too on a page with shadow trees, whose sheets are
+    // handed to the style engine by it.
+    pub(crate) fn stale_cascade_of(&mut self, node: NodeId) {
+        let Some(cid) = self.get(node).map(|n| n.realm) else { return };
+        let (in_shadow, shadow_hosts) = (self.get(self.root_of(node)).is_some_and(|r| r.host.is_some()), self.shadow_hosts);
+        self.stale_cascade(cid, in_shadow);
+        if shadow_hosts {
+            self.stale_cascade(cid, true);
+        }
+    }
     // …or its rule set moved by what its engine was handed already — an `@import` landed into a document sheet's tree
     // (sheet_fetch.rs `imports_land`): its generation moves, what reads by it — the layout's gate, the `@font-face`
     // rules (cascade.js `currentFontFaces`) — reads again, and nothing is handed the engine again for it.

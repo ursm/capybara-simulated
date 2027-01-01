@@ -20,6 +20,9 @@ pub(crate) struct Location {
 pub(crate) struct Redirections(FxHashMap<NodeId, Location>);
 
 impl Redirections {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
     pub(crate) fn redirect(&mut self, node: NodeId, to: Location) {
         self.0.insert(node, to);
     }

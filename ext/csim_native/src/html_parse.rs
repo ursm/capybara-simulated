@@ -23,6 +23,7 @@ use html5ever::{Attribute, LocalName, Namespace, QualName, TokenizerResult};
 use crate::document_state::ALLOWS_DECLARATIVE;
 use crate::dom::register;
 use crate::html_sanitize::Unkept;
+use crate::html_stream::Streamed;
 use crate::insertion_location::{Location, Redirections};
 use crate::sanitizer::{Action, Rules};
 
@@ -411,7 +412,7 @@ impl TreeSink for Sink {
 // parsing tokens in foreign content (HTML §13.2.6.5): an end tag `script` where the current node is an SVG script
 // element, and the self-closing start tag of one, pop it and process it there, as a `</script>` does an HTML one — the
 // parse stops for it. (…an end tag that closes other elements on its way to the script processes none)
-struct TreeConstruction(TreeBuilder<u32, Sink>);
+pub(crate) struct TreeConstruction(TreeBuilder<u32, Sink>);
 
 impl TreeConstruction {
     fn sink(&self) -> &Sink {
@@ -557,8 +558,11 @@ struct Parse {
     // took out of the tree is the parser's still (an open element, the form element pointer).
     handles: Vec<Option<crate::dom::NodeId>>,
     held: Vec<v8::cppgc::Persistent<crate::node_handle::NodeHandle>>,
-    // …its insertion target redirection map
+    // …its insertion target redirection map, and what it made that its sanitizer's configuration doesn't keep.
     redirections: Redirections,
+    unkept: Unkept,
+    // A streamed fragment's (html_stream.rs).
+    streamed: Option<Streamed>,
     // …and, where a build paused (`Pause`), the steps of its batch left and the status the parse stopped with
     // (`htmlRunBuilt`).
     pending: Option<(std::vec::IntoIter<Operand>, i32)>,
@@ -605,6 +609,8 @@ impl Parse {
             handles: Vec::new(),
             held: Vec::new(),
             redirections: Redirections::default(),
+            unkept: Unkept::default(),
+            streamed: None,
             pending: None,
             sheet_owners: Vec::new(),
             before_body: false,
@@ -710,11 +716,72 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "htmlParseDocument", html_parse_document);
 }
 
+// A streamed fragment's parse begun, by `tokenizer`, what it makes of `doc` (`document`) and what goes into its root into `to`:
+// its number.
+pub(crate) fn start_stream<'s>(scope: &mut v8::PinScope<'s, '_>, cid: i32, (doc, document): (crate::dom::NodeId, Option<v8::Local<'s, v8::Object>>), tokenizer: Tokenizer<TreeConstruction>, to: Location, streamed: Streamed) -> Option<u32> {
+    let mut build = Build::new(cid, document, vec![None, None, None]);
+    let root = build.fragment_root(scope, &tokenizer)?;
+    build.redirections.redirect(root, to);
+    let parse = Parse {
+        tokenizer: Some(tokenizer),
+        script_created: true,
+        handles: build.nodes,
+        held: build.held,
+        redirections: build.redirections,
+        streamed: Some(streamed),
+        ..Parse::of(doc, cid)
+    };
+    let all = parses(scope);
+    let id = all.next_id();
+    all.live.insert(id, parse);
+    Some(id)
+}
+// …and the parse `id` of one aborted (HTML "abort a parser"): what it has yet to build thrown away, all it has left to do is
+// pop the elements that are open. Its pending parsing-blocking script, 0 for none.
+pub(crate) fn abort_stream(scope: &mut v8::PinScope<'_, '_>, id: u32) -> u32 {
+    let Some(p) = parses(scope).live.get_mut(&id) else { return 0 };
+    let Some(tokenizer) = &p.tokenizer else { return 0 };
+    p.ended = true;
+    let sink = tokenizer.sink.sink();
+    sink.ops.borrow_mut().clear();
+    tokenizer.sink.end();
+    // (…but one it never built)
+    let popped = |step: &[Operand]| match step {
+        [_, Operand::Int(handle)] if p.handles.get(*handle as usize).is_some_and(Option::is_some) => Some([Operand::Int(OP_POP), Operand::Int(*handle)]),
+        _ => None,
+    };
+    let pops: Vec<Operand> = sink.ops.take().chunks(2).filter_map(popped).flatten().collect();
+    p.pending = Some((pops.into_iter(), -1));
+    p.pending_script.take().unwrap_or(0)
+}
+// The fragment parser's tokenizer for the context element `context` (none, or a node that is none: a body), of a context
+// document `doc`: HTML "initialize an HTML fragment parser", the handle of its root 0 and, where it has one, its form element
+// pointer's 2.
+pub(crate) fn fragment_tokenizer(arena: &crate::dom::RealmArena, context: Option<crate::dom::NodeId>, doc: Option<crate::dom::NodeId>, declarative: bool) -> Tokenizer<TreeConstruction> {
+    // (…in its context element's context, where it is one — "in body" where it is none — the form element pointer its
+    // nearest `form`, the mode its node document's)
+    let element = context.and_then(|c| arena.get(c).map(|n| (c, n))).filter(|(_, n)| n.kind == crate::dom::NodeKind::Element);
+    let name = element.map_or_else(
+        || QualName::new(None, html5ever::ns!(html), html5ever::local_name!("body")),
+        |(_, n)| QualName::new(None, Namespace::from(&*n.ns), LocalName::from(&*n.local_name)),
+    );
+    let form = element.and_then(|(c, _)| arena.element_ancestor(c, &web_atoms::ns!(html), "form", true)).map(|_| 2);
+    let mode = doc.map_or(0, |d| arena.document_states.mode(d));
+    // (…its scripting flag the context's node document's: off for one with no browsing context — a DOMParser's, a
+    // `createHTMLDocument` one's — or one sandboxed against scripts, a `<noscript>`'s content then markup: HTML "parse
+    // HTML from a string", "scripting is disabled")
+    let scripting = doc.is_some_and(|d| arena.scripting_enabled(d));
+    let opts = TreeBuilderOpts { scripting_enabled: scripting, quirks_mode: quirks_mode(i32::try_from(mode).ok()), ..Default::default() };
+    let builder = TreeBuilder::new_for_fragment(Sink::new(Some(name), declarative, false), 1, form, opts);
+    let initial_state = Some(builder.tokenizer_state_for_context_elem(scripting));
+    Tokenizer::new(TreeConstruction(builder), TokenizerOpts { initial_state, discard_bom: false, ..Default::default() })
+}
+
 // Run a parser op, catching a panic (a bug in the parser, or one a page's input found) where it would otherwise unwind
 // into V8's callback frame and abort the process: the parse it was running is ended — what it built so far stands,
 // the rest of its input is lost (`Parse::abort`) — the bug goes to stderr, and the op answers `panicked` (steps that
 // end the parse, so the page side winds it down as it would one whose input ran out, `htmlDone` and all).
-fn parser_op(
+pub(crate) fn parser_op(
     scope: &mut v8::PinScope<'_, '_>,
     id: Option<u32>,
     rv: &mut v8::ReturnValue<'_, v8::Value>,
@@ -916,6 +983,8 @@ const SELECT_NODE_INSERTED: i32 = -3;
 const SELECT_NODE_POPPED: i32 = -4;
 const CONNECT_INSERTED: i32 = -5;
 const MALFORMED: i32 = -6;
+// (…or, of a streamed fragment, what was to go before a child of its target found it there no more — they error its stream)
+const DISPLACED: i32 = -7;
 
 // Whether a token's attributes hold `customelementregistry` (no namespace): the element's registry the null one, and no
 // constructor run for it.
@@ -936,6 +1005,20 @@ struct ElementToken {
     prefix: Option<Box<str>>,
     local: String,
     attrs: Vec<TokenAttribute>,
+}
+
+// The text of a step whose operands before it, its code first, were `of` — and of the steps after it that put more text there:
+// one insertion, as the tree builder's pending text is (HTML "flush pending text").
+fn text_run(ops: &mut std::vec::IntoIter<Operand>, of: &[i32]) -> Option<String> {
+    let Some(Operand::Str(mut text)) = ops.next() else { return None };
+    while let Some((more, Operand::Str(next))) = ops.as_slice().get(..=of.len()).and_then(|step| step.split_last()).map(|(text, head)| (head, text)) {
+        if !more.iter().zip(of).all(|(o, n)| matches!(o, Operand::Int(i) if i == n)) {
+            break;
+        }
+        text.push_str(next);
+        ops.nth(of.len());
+    }
+    Some(text)
 }
 
 // Where the step of `ops` at `i` ends: the index of the next one's code.
@@ -979,7 +1062,31 @@ fn insertion_parent(ops: &[Operand], handle: i32) -> Option<(i32, Option<i32>)> 
     None
 }
 
-// __dom.htmlRunBuilt(id, flags, document, html, head, body) -> [status, sheets, connect, images, reused, count, nodes…,
+// Where the adoption agency's step that begins at `ops` — the last node `handle` taken out of its parent — leads: the place
+// (`insertion_parent`'s) of the whole of what it moves, past the clones of the formatting elements between, each made by then
+// and given the last node to hold before it is moved itself.
+fn adopted_into(mut ops: &[Operand], mut handle: i32) -> Option<(i32, Option<i32>)> {
+    loop {
+        let (parent, based) = insertion_parent(ops, handle)?;
+        let mut i = 0;
+        // (…its insertion, and the making of the next clone, skipped)
+        while matches!(ops.get(i), Some(Operand::Int(OP_APPEND | OP_APPEND_BASED | OP_ELEMENT | OP_HANDLER_LINE | OP_TEXT_LINE))) {
+            i = op_end(ops, i)?;
+        }
+        match ops.get(i..i + 2) {
+            Some([Operand::Int(OP_REMOVE), Operand::Int(removed)]) if *removed == parent && based.is_none() => {
+                (ops, handle) = (&ops[i + 2..], parent);
+            }
+            _ => return Some((parent, based)),
+        }
+    }
+}
+
+// What a batch leaves the bindings beside its nodes (`htmlRunBuilt`'s `owed`): a style sheet's element came in; and the
+// reactions of custom elements the adoption agency moved are on the backup element queue, its microtask theirs to queue.
+const SHEETS_INSERTED: i32 = 1;
+const BACKUP_QUEUED: i32 = 2;
+// __dom.htmlRunBuilt(id, flags, document, html, head, body) -> [status, owed, connect, images, reused, count, nodes…,
 // element, names, flags, …]: the parse run on to where it stops — a script to run first (its handle), or the input run
 // out (-1) — and the batch built as the page's own insertions are (`Build`'s live mode), its nodes in `document`, the
 // first `<html>`, `<head>` and `<body>` it parses the document's own (`html`, `head`, `body`): whether a style sheet's
@@ -1010,19 +1117,25 @@ fn html_run_built(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
         if handles.is_empty() {
             handles = vec![Some(document), None, None];
         }
-        let (standins, redirections) = (p.standins, std::mem::take(&mut p.redirections));
+        let (standins, redirections, unkept) = (p.standins, std::mem::take(&mut p.redirections), std::mem::take(&mut p.unkept));
+        let streamed = p.streamed.as_ref().map(|s| (s.sanitizer.clone(), s.run_scripts));
         let live = Live {
             observed: flags & OBSERVED != 0,
             ce_defined: flags & CE_DEFINED != 0,
             browsing_context: flags & IN_BROWSING_CONTEXT != 0,
+            streamed: p.streamed.as_ref().map(|s| s.before),
             skeleton,
             ..Live::default()
         };
         let mut build = Build::new(cid, doc, handles);
         build.standins = standins;
         build.redirections = redirections;
+        build.unkept = unkept;
         build.live = Some(live);
-        let built = build.take(scope, ops, None);
+        // (…a streamed fragment's scripts, where they are not to run, already started in a template too)
+        let (sanitizer, run_scripts) = streamed.unwrap_or((None, true));
+        build.contents_script = if run_scripts { 0 } else { crate::script::SCRIPT_ALREADY_STARTED };
+        let built = build.take(scope, ops, rules_of(&sanitizer).as_ref());
         let live = build.live.take().unwrap_or_default();
         let (paused, failed) = (build.paused.take(), built.is_none());
         if let Some(p) = parses(scope).live.get_mut(&id) {
@@ -1044,12 +1157,27 @@ fn html_run_built(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
             Some(Pause::Select(node, true)) => (SELECT_NODE_POPPED, Some(node)),
             Some(Pause::Script(handle)) => (handle, None),
             Some(Pause::Malformed) => (MALFORMED, None),
+            Some(Pause::Displaced) => (DISPLACED, None),
             None => (status, None),
         };
         let arena = crate::dom::realm(scope, cid);
+        // (…a streamed fragment's style sheets its document's or its shadow tree's at once, as a script's insertion makes them)
+        for &style in &live.styles {
+            if let Some(n) = arena.get_mut_quietly(style) {
+                n.element_flags |= crate::element_flags::STYLE_BEING_PARSED;
+            }
+            arena.style_block_changed(style);
+        }
+        if live.streamed.is_some() {
+            for &el in &live.inserted {
+                if arena.is_connected(el) && arena.get(el).is_some_and(crate::sheet_owners::is_sheet_owner) {
+                    arena.stale_cascade_of(el);
+                }
+            }
+        }
         arena.note_parsed_request_policies(&live.inserted);
         let named = |e: &crate::dom::NodeId, names: &[&str]| arena.get(*e).is_some_and(|n| names.iter().any(|t| *t == &*n.local_name));
-        let connect: Vec<crate::dom::NodeId> = live.inserted.iter().copied().filter(|&e| arena.get(e).is_some_and(crate::connection_steps::has_connection_step)).collect();
+        let connect: Vec<crate::dom::NodeId> = live.inserted.iter().copied().filter(|&e| arena.get(e).is_some_and(crate::connection_steps::has_connection_step) && (live.streamed.is_none() || arena.is_connected(e) || upgrades(arena, e))).collect();
         let images: Vec<crate::dom::NodeId> = live.inserted.iter().copied().filter(|&e| arena.get(e).is_some_and(crate::image_requests::is_image_element)).collect();
         let sheets = live.inserted.iter().any(|e| named(e, &["style", "link"]));
         let sheet_owners = connect.iter().copied().filter(|&e| arena.get(e).is_some_and(crate::sheet_owners::is_sheet_owner)).collect();
@@ -1060,9 +1188,13 @@ fn html_run_built(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
             p.body = p.body.or(body);
             p.stopped_at = usize::try_from(status).ok().and_then(|handle| p.handles.get(handle).copied().flatten());
         }
-        let counts = [status, i32::from(sheets), connect.len() as i32, images.len() as i32, live.reused.len() as i32];
+        let counts = [status, i32::from(sheets) * SHEETS_INSERTED | i32::from(live.backup) * BACKUP_QUEUED, connect.len() as i32, images.len() as i32, live.reused.len() as i32];
         let tops: Vec<crate::dom::NodeId> = connect.into_iter().chain(images).chain(live.reused).chain(stepped).collect();
-        let Some(answer) = build.answer(scope, &tops) else { return };
+        let answer = build.answer(scope, &tops);
+        if let Some(p) = parses(scope).live.get_mut(&id) {
+            p.unkept = std::mem::take(&mut build.unkept);
+        }
+        let Some(answer) = answer else { return };
         let mut out: Vec<v8::Local<'_, v8::Value>> = counts.iter().map(|&n| v8::Integer::new(scope, n).into()).collect();
         out.extend(answer);
         rv.set(v8::Array::new_with_elements(scope, &out).into());
@@ -1124,7 +1256,9 @@ fn html_script_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
         if let Some(p) = parses(scope).live.get_mut(&id) {
             p.pending_over(prepared);
             let mut rest = Vec::new();
-            while let Some(chunk) = p.input.pop_front() {
+            // (…none of a streamed fragment's, no insertion point of whose its script writes at: what it writes to the stream goes
+            // to its input's end)
+            while let Some(chunk) = (p.streamed.is_none()).then(|| p.input.pop_front()).flatten() {
                 rest.push(chunk);
             }
             p.set_aside.push(rest);
@@ -1272,7 +1406,9 @@ fn html_pending_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     let facts = parses(scope).live.get(&id).and_then(|p| Some((p.realm, p.doc, p.pending_script?)));
     let ready = facts.is_some_and(|(realm, _, prepared)| crate::script_lists::prepared_ready_now(scope, realm, prepared));
     let (what, prepared) = parses(scope).live.get_mut(&id).map_or((PENDING_NONE, 0), |p| pending_next(p, on_stack, ready));
-    if let (PENDING_QUEUE | PENDING_QUEUE_AGAIN, Some((realm, doc, _))) = (what, facts) {
+    // (…but for a streamed fragment's, no part of the document's load but for its scripts' fetches)
+    let streamed = parses(scope).live.get(&id).is_some_and(|p| p.streamed.is_some());
+    if let (PENDING_QUEUE | PENDING_QUEUE_AGAIN, Some((realm, doc, _)), false) = (what, facts, streamed) {
         crate::document_lifecycle::hold_written_load(crate::dom::realm(scope, realm), realm, doc);
     }
     let items = [v8::Integer::new_from_unsigned(scope, what).into(), v8::Integer::new_from_unsigned(scope, prepared).into()];
@@ -1301,7 +1437,8 @@ fn html_resume(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     rv.set_uint32(RESUME_GONE);
     let Some(doc) = crate::dom::nid_arg(scope, &args, 1) else { return };
     let active = crate::dom::dom(scope).arena.document_states.parser(doc) == id;
-    let Some(p) = parses(scope).active_mut(doc, id).filter(|_| active) else { return };
+    // (…a streamed fragment's its own, whatever document its target has come to be in)
+    let Some(p) = parses(scope).live.get_mut(&id).filter(|p| p.streamed.is_some() || active && p.doc == doc) else { return };
     if p.pending_script != Some(prepared) {
         return rv.set_uint32(RESUME_STALE);
     }
@@ -1435,12 +1572,20 @@ enum Pause {
     Script(i32),
     // …or at the first error of an XML document that is not well-formed, whose tree so far the bindings take out
     Malformed,
+    // …or where a streamed fragment has no place left for what comes next (`Build::location`)
+    Displaced,
 }
 
 // Whether the parser goes on only once `n`, which it inserted, is connected (`Pause::Connect`): a frame container, or a
 // `<meta http-equiv=Content-Security-Policy>`, whose policy governs what comes after it alone.
 fn connects_now(n: &crate::dom::NodeData) -> bool {
     n.is_frame() || (n.is_html_named("meta") && crate::csp::sets_policy(n))
+}
+
+// Whether `el`, which a streamed fragment's parser inserted, is of a custom element's name, whose constructor and reactions run
+// as its insertion ends — no fragment parser makes its element custom.
+fn upgrades(arena: &crate::dom::RealmArena, el: crate::dom::NodeId) -> bool {
+    arena.get(el).is_some_and(|n| n.ns == web_atoms::ns!(html) && arena.ce_reactions.defined_anywhere(&n.local_name, n.plain_attr("is")))
 }
 
 // Whether `node`, just inserted or `popped`, is a customizable select's node the bindings act on: a `<selectedcontent>`
@@ -1470,10 +1615,18 @@ struct Live {
     ce_defined: bool,
     // (…whether its document has a browsing context, whose connection sets a select's options up)
     browsing_context: bool,
+    // (…whether it is a streamed fragment's, whose target may be in no document: the child of that it inserts before, if any)
+    streamed: Option<Option<crate::dom::NodeId>>,
     skeleton: [Option<crate::dom::NodeId>; 3],
     made: rustc_hash::FxHashSet<crate::dom::NodeId>,
     inserted: Vec<crate::dom::NodeId>,
     reused: Vec<crate::dom::NodeId>,
+    // (…the style elements it has not closed, whose sheets wait for that)
+    styles: Vec<crate::dom::NodeId>,
+    // (…the custom elements the adoption agency took out of a connected tree on their own, until it puts them back)
+    moved: Vec<crate::dom::NodeId>,
+    // (…whether the backup element queue's microtask is to be queued)
+    backup: bool,
 }
 
 impl Live {
@@ -1549,10 +1702,10 @@ impl<'s> Build<'s> {
     // element's intended parent — its document's, or a scoped one — defines a custom element of the token's name, or a
     // customized built-in of its name and `is` value: its constructor run now, as the parser makes it (a page's hook,
     // which holds the throw-on-dynamic-markup-insertion counters while it runs). Template contents' registry and the null
-    // one define none. The element, and whether it is custom (a constructor that failed leaves an HTMLUnknownElement);
-    // None where no constructor runs. `rest` the steps after the token's.
+    // one define none, and a streamed fragment's parser runs none (`upgrades`). The element, and whether it is custom (a
+    // constructor that failed leaves an HTMLUnknownElement); None where no constructor runs. `rest` the steps after the token's.
     fn construct(&mut self, scope: &mut v8::PinScope<'s, '_>, token: &ElementToken, handle: i32, rest: &[Operand]) -> Option<(crate::dom::NodeId, bool)> {
-        if !self.live.as_ref().is_some_and(|l| l.ce_defined) || token.ns != web_atoms::ns!(html) || names_null_registry(&token.attrs) {
+        if !self.live.as_ref().is_some_and(|l| l.ce_defined && l.streamed.is_none()) || token.ns != web_atoms::ns!(html) || names_null_registry(&token.attrs) {
             return None;
         }
         let (local, is) = (token.local.as_str(), is_attribute(&token.attrs));
@@ -1597,6 +1750,16 @@ impl<'s> Build<'s> {
             None => self.node(parent)?,
         };
         Some(self.redirections.of(Location { parent, before: None }).map_or(parent, |to| to.parent))
+    }
+    // …and whether that is in something the sanitizer removes, or an element it replaces with its children whose place is gone.
+    fn goes_nowhere(&self, scope: &mut v8::PinScope<'s, '_>, handle: i32, rest: &[Operand]) -> bool {
+        let Some(parent) = self.intended_parent(scope, handle, rest) else { return false };
+        if self.unkept.inert.contains(&parent) {
+            return true;
+        }
+        let arena = crate::dom::realm(scope, self.cid);
+        let to = insertion_parent(rest, handle).and_then(|(parent, _)| self.redirections.of(Location { parent: self.node(parent)?, before: None }));
+        to.is_some_and(|to| to.before.is_some_and(|b| arena.parent_of(b) != Some(to.parent)))
     }
     // HTML's declarative shadow root steps for a `<template shadowrootmode>` (the bindings', a hook: dom-nodes.js
     // `attachDeclarativeShadow`): the shadow root they attached to `host`, as its attributes ask — none where the host
@@ -1702,11 +1865,39 @@ impl<'s> Build<'s> {
     // The adjusted insertion location (HTML) of what the tree builder puts into `parent` before `before` (none: last): there,
     // or where the redirection map has it — none where the child that is to go before has left its parent since, and what
     // would go there is dropped.
-    fn location(&self, scope: &mut v8::PinScope<'s, '_>, parent: crate::dom::NodeId, before: Option<crate::dom::NodeId>) -> Option<Location> {
+    fn location(&mut self, scope: &mut v8::PinScope<'s, '_>, parent: crate::dom::NodeId, before: Option<crate::dom::NodeId>) -> Option<Location> {
         let at = Location { parent, before };
         let Some(to) = self.redirections.of(at) else { return Some(at) };
         let arena = crate::dom::realm(scope, self.cid);
-        to.before.is_none_or(|b| arena.parent_of(b) == Some(to.parent)).then_some(to)
+        let there = to.before.is_none_or(|b| arena.parent_of(b) == Some(to.parent));
+        // (…the child a stream inserts before, that is: one it replaced an element with its children before is none of its own)
+        if !there && self.live.as_ref().is_some_and(|l| l.streamed.is_some_and(|before| before == to.before)) {
+            self.paused = Some(Pause::Displaced);
+        }
+        there.then_some(to)
+    }
+    // …of what is foster parented: before the table `el`, where that has a parent, else into the element before it on the
+    // stack of open elements, `prev` — a template there its contents.
+    fn foster(&self, scope: &mut v8::PinScope<'s, '_>, el: crate::dom::NodeId, prev: crate::dom::NodeId) -> Location {
+        let arena = crate::dom::realm(scope, self.cid);
+        match arena.parent_of(el) {
+            Some(parent) => Location { parent, before: Some(el) },
+            None => Location { parent: arena.get(prev).and_then(|n| n.template_content).unwrap_or(prev), before: None },
+        }
+    }
+    // Whether what the adoption agency takes `handle` out of its parent for, the steps `rest` after that, has a place to go: it
+    // stays where it is otherwise.
+    fn has_place(&mut self, scope: &mut v8::PinScope<'s, '_>, handle: i32, rest: &[Operand]) -> bool {
+        if self.redirections.is_empty() {
+            return true;
+        }
+        let Some((parent, based)) = adopted_into(rest, handle) else { return true };
+        let Some(parent) = self.node(parent) else { return true };
+        let at = match based.and_then(|prev| self.node(prev)) {
+            Some(prev) => self.foster(scope, parent, prev),
+            None => Location { parent, before: None },
+        };
+        self.location(scope, at.parent, at.before).is_some()
     }
     // …`child`, and a text, inserted at it.
     fn insert_at(&mut self, scope: &mut v8::PinScope<'s, '_>, parent: crate::dom::NodeId, child: crate::dom::NodeId, before: Option<crate::dom::NodeId>) {
@@ -1719,6 +1910,15 @@ impl<'s> Build<'s> {
     }
     // `child` at `at`, as the sanitizer's configuration has it: there, nowhere, or its children there.
     fn insert_kept(&mut self, scope: &mut v8::PinScope<'s, '_>, at: Location, child: crate::dom::NodeId) {
+        let arena = crate::dom::realm(scope, self.cid);
+        // (…not beside a document's element, nor, of a stream, what the adoption agency left where it was (`has_place`): HTML "insert an
+        // element at the adjusted insertion location" — whose "element's parent is non-null" Chrome and Firefox have a page's parser
+        // move from there, where an attributeChangedCallback put it)
+        let left = |live: &Live| live.streamed.is_some() && arena.parent_of(child).is_some();
+        let second = |parent: &crate::dom::NodeData| parent.kind == crate::dom::NodeKind::Document && arena.is_element(child) && parent.children.iter().any(|&c| arena.is_element(c));
+        if self.live.as_ref().is_some_and(|live| left(live) || arena.get(at.parent).is_some_and(second)) {
+            return;
+        }
         match self.unkept.action(child) {
             Action::Keep => self.insert(scope, at.parent, child, at.before),
             Action::Remove => {}
@@ -1772,14 +1972,41 @@ impl<'s> Build<'s> {
             crate::dom::realm(scope, self.cid).csp_style_attribute_set(id);
         }
     }
+    // The `<style>` `id` popped off the stack of open elements: its sheet made, where an earlier batch left it open.
+    fn style_closed(&mut self, scope: &mut v8::PinScope<'s, '_>, id: crate::dom::NodeId) {
+        let Some(live) = self.live.as_mut() else { return };
+        live.styles.retain(|&style| style != id);
+        let arena = crate::dom::realm(scope, self.cid);
+        let Some(n) = arena.get(id).filter(|n| n.element_flags & crate::element_flags::STYLE_BEING_PARSED != 0).map(|n| n.element_flags) else { return };
+        if let Some(style) = arena.get_mut_quietly(id) {
+            style.element_flags = n & !crate::element_flags::STYLE_BEING_PARSED;
+        }
+        arena.style_block_changed(id);
+        arena.stale_cascade_of(id);
+    }
     fn text_at(&mut self, scope: &mut v8::PinScope<'s, '_>, parent: crate::dom::NodeId, text: &str, before: Option<crate::dom::NodeId>) {
-        if let Some(at) = self.location(scope, parent, before) {
+        // (…none in a document: HTML "insert a character")
+        let document = |at: &Location, arena: &crate::dom::RealmArena| arena.get(at.parent).is_some_and(|p| p.kind == crate::dom::NodeKind::Document);
+        if let Some(at) = self.location(scope, parent, before).filter(|at| !document(at, crate::dom::realm(scope, self.cid))) {
             self.text(scope, at.parent, text, at.before);
+            // (…the style element a stream has for its target another block: its sheet renewed as its child came)
+            let arena = crate::dom::realm(scope, self.cid);
+            if self.live.as_ref().is_some_and(|l| l.streamed.is_some()) && at.parent != parent && arena.get(at.parent).is_some_and(|n| &*n.local_name == "style") {
+                arena.stale_cascade_of(at.parent);
+            }
         }
     }
     // `child` into `parent` before `before` (none: last) — its node document the inert one where `parent` is in template
     // contents — and what the parser making it gives it (`script_made`).
     pub(crate) fn insert(&mut self, scope: &mut v8::PinScope<'s, '_>, parent: crate::dom::NodeId, child: crate::dom::NodeId, before: Option<crate::dom::NodeId>) {
+        // (…none into itself, its target moved there: HTML "element is a host-including inclusive ancestor of targetParent")
+        if self.live.as_ref().is_some_and(|l| l.streamed.is_some()) && crate::mutation::host_including_ancestor(crate::dom::realm(scope, self.cid), child, parent) {
+            return;
+        }
+        // (…from where a script of its own put it)
+        if self.live.is_some() && crate::dom::realm(scope, self.cid).parent_of(child).is_some() {
+            self.take_out(scope, child);
+        }
         let [inert, was_inert] = [parent, child].map(|n| self.unkept.inert.contains(&n));
         if inert != was_inert {
             self.set_inert(scope, child, inert, Some(parent));
@@ -1797,7 +2024,8 @@ impl<'s> Build<'s> {
         }
         self.inherit_registry(scope, parent, child);
         let contents = self.in_template_contents(scope, parent);
-        if let Some(live) = self.live.as_mut().filter(|_| !contents) {
+        let moved = self.moved_in(scope, child);
+        if let Some(live) = self.live.as_mut().filter(|_| !contents && !moved) {
             let arena = crate::dom::realm(scope, self.cid);
             if arena.is_element(child) && arena.parent_of(child) == Some(parent) {
                 live.inserted.push(child);
@@ -1808,6 +2036,8 @@ impl<'s> Build<'s> {
                 } else if live.browsing_context && select_node(arena, child, false) {
                     self.paused = Some(Pause::Select(child, false));
                 } else if live.browsing_context && arena.get(child).is_some_and(connects_now) {
+                    self.paused = Some(Pause::Connect);
+                } else if live.streamed.is_some() && live.ce_defined && upgrades(arena, child) {
                     self.paused = Some(Pause::Connect);
                 }
             }
@@ -1829,6 +2059,18 @@ impl<'s> Build<'s> {
         if open_named && !arena.open_details_in_group(child).is_empty() {
             self.close_details(scope, child);
         }
+    }
+    // `child` inserted with what is in it, which the adoption agency moves — an element just made has nothing in it — the custom
+    // elements there owed their connected callbacks; whether it is itself one that was connected before, whose connection that is.
+    fn moved_in(&mut self, scope: &mut v8::PinScope<'s, '_>, child: crate::dom::NodeId) -> bool {
+        let Some(live) = self.live.as_mut().filter(|l| l.ce_defined) else { return false };
+        let at = live.moved.iter().position(|&m| m == child);
+        let moved = at.map(|k| live.moved.swap_remove(k)).is_some();
+        let arena = crate::dom::realm(scope, self.cid);
+        if (moved || arena.get(child).is_some_and(|n| !n.children.is_empty())) && arena.is_connected(child) {
+            self.tell_custom_elements(scope, child, crate::ce_reactions::CONNECTED);
+        }
+        moved
     }
     // A `customelementregistry` attribute the parser gives an element: its registry the null one, which the elements the
     // parser inserts under it take after it — where it makes the element, and where a later `<body>` or `<html>` tag adds
@@ -1880,7 +2122,7 @@ impl<'s> Build<'s> {
         let Some(n) = arena.get(node) else { return };
         let script = &*n.local_name == "script" && (n.ns == web_atoms::ns!(html) || n.ns == web_atoms::ns!(svg));
         // (…once, as the parser first inserts it: one it moves later may be preparable again, `leave_preparable`)
-        if script && n.script_flags & crate::script::SCRIPT_NOT_FORCE_ASYNC == 0 {
+        if script && n.script_flags & (crate::script::SCRIPT_NOT_FORCE_ASYNC | crate::script::SCRIPT_OWN_TEXT) == 0 {
             if let Some(n) = arena.get_mut_quietly(node) {
                 n.script_flags |= crate::script::SCRIPT_NOT_FORCE_ASYNC | crate::script::SCRIPT_OWN_TEXT | if contents { self.contents_script } else { crate::script::SCRIPT_ALREADY_STARTED };
             }
@@ -1960,12 +2202,25 @@ impl<'s> Build<'s> {
             _ => false,
         }
     }
+    // The custom elements under `node`, which the adoption agency moves, owed their connected or disconnected callbacks.
+    fn tell_custom_elements(&mut self, scope: &mut v8::PinScope<'s, '_>, node: crate::dom::NodeId, which: usize) {
+        for id in crate::dom::realm(scope, self.cid).custom_elements_in(node) {
+            let backup = crate::ce_reactions::enqueue_callback(scope, id, which, &[]);
+            self.live.iter_mut().for_each(|l| l.backup |= backup);
+        }
+    }
     // `node` out of its parent — a live document's as any removal from it.
     fn take_out(&mut self, scope: &mut v8::PinScope<'s, '_>, node: crate::dom::NodeId) {
         if let Some(live) = self.live.as_ref() {
             let observed = live.observed;
             let arena = crate::dom::realm(scope, self.cid);
             let (parent, siblings) = (arena.parent_of(node), (arena.sibling(node, -1), arena.sibling(node, 1)));
+            if live.ce_defined && arena.is_connected(node) {
+                if arena.get(node).is_some_and(|n| n.state & crate::dom::STATE_CUSTOM != 0) {
+                    self.live.iter_mut().for_each(|l| l.moved.push(node));
+                }
+                self.tell_custom_elements(scope, node, crate::ce_reactions::DISCONNECTED);
+            }
             crate::dom::take_out(scope, self.cid, node);
             if let Some(parent) = parent.filter(|_| observed) {
                 crate::mutation::record_child_list(scope, self.maker, parent, &[], &[node], Some(siblings), None);
@@ -2060,7 +2315,7 @@ impl<'s> Build<'s> {
                         Action::Replace if contents != 0 => Action::Remove,
                         action => action,
                     };
-                    let inert = !self.unkept.inert.is_empty() && self.intended_parent(scope, handle, ops.as_slice()).is_some_and(|p| self.unkept.inert.contains(&p));
+                    let inert = !self.unkept.is_empty() && self.goes_nowhere(scope, handle, ops.as_slice());
                     let reused = self.live.as_mut().and_then(|l| l.reuse(&token));
                     let el = if let Some(el) = reused {
                         self.reset(scope, el, token.attrs);
@@ -2073,6 +2328,9 @@ impl<'s> Build<'s> {
                         self.element(scope, token, action, inert)
                     };
                     self.set(handle, el);
+                    if action == Action::Keep && crate::dom::realm(scope, self.cid).get(el).is_some_and(|n| n.is_html_named("style")) {
+                        self.live.iter_mut().for_each(|l| l.styles.push(el));
+                    }
                     if contents != 0 {
                         let frag = self.contents_of(scope, el);
                         self.unkept.inherit(frag, el);
@@ -2108,25 +2366,19 @@ impl<'s> Build<'s> {
                     }
                 }
                 OP_APPEND_TEXT => {
-                    let (parent, text) = (self.node(int(ops.next())?)?, string(ops.next())?);
+                    let handle = int(ops.next())?;
+                    let (parent, text) = (self.node(handle)?, text_run(&mut ops, &[OP_APPEND_TEXT, handle])?);
                     self.text_at(scope, parent, &text, None);
                 }
-                // (…the foster parent: before the table, where it has a parent, else into the element before it on the
-                // stack of open elements)
                 OP_APPEND_BASED | OP_APPEND_BASED_TEXT => {
-                    let (el, prev) = (self.node(int(ops.next())?)?, self.node(int(ops.next())?)?);
-                    let parent = crate::dom::realm(scope, self.cid).parent_of(el);
-                    let (to, before) = match parent {
-                        Some(p) => (p, Some(el)),
-                        // (…a template there its contents)
-                        None => (crate::dom::realm(scope, self.cid).get(prev).and_then(|n| n.template_content).unwrap_or(prev), None),
-                    };
+                    let [el, prev] = [int(ops.next())?, int(ops.next())?];
+                    let to = self.foster(scope, self.node(el)?, self.node(prev)?);
                     if op == OP_APPEND_BASED_TEXT {
-                        let text = string(ops.next())?;
-                        self.text_at(scope, to, &text, before);
+                        let text = text_run(&mut ops, &[OP_APPEND_BASED_TEXT, el, prev])?;
+                        self.text_at(scope, to.parent, &text, to.before);
                     } else {
                         let child = self.node(int(ops.next())?)?;
-                        self.insert_at(scope, to, child, before);
+                        self.insert_at(scope, to.parent, child, to.before);
                     }
                 }
                 OP_INSERT_BEFORE | OP_INSERT_TEXT_BEFORE => {
@@ -2178,10 +2430,11 @@ impl<'s> Build<'s> {
                     }
                 }
                 OP_REMOVE => {
-                    let id = self.node(int(ops.next())?)?;
+                    let handle = int(ops.next())?;
+                    let id = self.node(handle)?;
                     if self.unkept.action(id) == Action::Replace {
                         self.redirections.forget(id);
-                    } else if crate::dom::realm(scope, self.cid).parent_of(id).is_some() {
+                    } else if crate::dom::realm(scope, self.cid).parent_of(id).is_some() && self.has_place(scope, handle, ops.as_slice()) {
                         self.take_out(scope, id);
                     }
                 }
@@ -2205,8 +2458,10 @@ impl<'s> Build<'s> {
                     if self.unkept.action(id) != Action::Keep {
                         continue;
                     }
+                    self.style_closed(scope, id);
                     let connected = self.live.as_ref().is_some_and(|l| l.browsing_context) && !self.in_template_contents(scope, id);
                     let arena = crate::dom::realm(scope, self.cid);
+                    let connected = connected && (self.live.as_ref().is_some_and(|l| l.streamed.is_none()) || arena.is_connected(id));
                     // (…a media element's text tracks selected at once in a document's parse, in a fragment's by the
                     // task its insertion queues: Chrome, Firefox)
                     arena.media_made(id, if self.live.is_some() { crate::text_tracks::Made::Closed } else { crate::text_tracks::Made::Whole });
@@ -2254,6 +2509,8 @@ impl<'s> Build<'s> {
                         n.script_flags |= match op {
                             // (…told twice of a fragment's: as it is made, and as the text ends before its end tag)
                             OP_SCRIPT_STARTED if n.script_flags & crate::script::SCRIPT_ALREADY_STARTED != 0 => crate::script::SCRIPT_UNCLOSED,
+                            // (…a streamed fragment's as any live parse's: `script_made`)
+                            OP_SCRIPT_STARTED if self.live.is_some() && n.script_flags & crate::script::SCRIPT_NOT_FORCE_ASYNC == 0 => 0,
                             OP_SCRIPT_STARTED => crate::script::SCRIPT_ALREADY_STARTED | crate::script::SCRIPT_NOT_FORCE_ASYNC,
                             _ => crate::script::SCRIPT_DUPLICATE_ATTRIBUTES,
                         };
@@ -2285,6 +2542,10 @@ impl<'s> Build<'s> {
                     let into = match asks.then(|| self.attach_shadow(scope, host, template)).flatten() {
                         Some(shadow) => {
                             self.unkept.inherit(shadow, host);
+                            // (…the template in no tree, its customized built-in element upgraded all the same)
+                            if let Some(live) = self.live.as_mut().filter(|l| l.streamed.is_some() && l.ce_defined) {
+                                live.inserted.push(template);
+                            }
                             if self.live.is_none() {
                                 self.shadows.push(shadow);
                             }
@@ -2319,28 +2580,10 @@ fn html_parse_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
         let mut standins = StandIns::default();
         let well_formed = args.get(1).boolean_value(scope);
         let html = parser_text(scope, args.get(0), well_formed, &mut standins);
-        // (…in its context element's context, where it is one — "in body" where it is none — the form element pointer its
-        // nearest `form`, the mode its node document's)
         let context = crate::dom::nid_arg(scope, &args, 2);
         let context_doc = crate::node_handle::nid_of(scope, args.get(3));
         let cid = crate::dom::realm_id(scope);
-        let arena = crate::dom::realm(scope, cid);
-        let element = context.and_then(|c| arena.get(c).map(|n| (c, n))).filter(|(_, n)| n.kind == crate::dom::NodeKind::Element);
-        let name = element.map_or_else(
-            || QualName::new(None, html5ever::ns!(html), html5ever::local_name!("body")),
-            |(_, n)| QualName::new(None, Namespace::from(&*n.ns), LocalName::from(&*n.local_name)),
-        );
-        let form = element.and_then(|(c, _)| arena.element_ancestor(c, &web_atoms::ns!(html), "form", true)).map(|_| 2);
-        let mode = context_doc.map_or(0, |d| arena.document_states.mode(d));
-        // (…its scripting flag the context's node document's: off for one with no browsing context — a DOMParser's, a
-        // `createHTMLDocument` one's — or one sandboxed against scripts, a `<noscript>`'s content then markup: HTML "parse
-        // HTML from a string", "scripting is disabled")
-        let scripting = context_doc.is_some_and(|d| arena.scripting_enabled(d));
-        let opts = TreeBuilderOpts { scripting_enabled: scripting, quirks_mode: quirks_mode(i32::try_from(mode).ok()), ..Default::default() };
-        let declarative = args.get(4).boolean_value(scope);
-        let builder = TreeBuilder::new_for_fragment(Sink::new(Some(name), declarative, false), 1, form, opts);
-        let initial_state = Some(builder.tokenizer_state_for_context_elem(scripting));
-        let tokenizer = Tokenizer::new(TreeConstruction(builder), TokenizerOpts { initial_state, discard_bom: false, ..Default::default() });
+        let tokenizer = fragment_tokenizer(crate::dom::realm(scope, cid), context, context_doc, args.get(4).is_true());
         // (…re-rooted in this scope, as the build's other handles are)
         let doc = v8::Local::<v8::Object>::try_from(args.get(3)).ok().map(|d| v8::Local::new(scope, d));
         let mut build = Build::new(cid, doc, vec![None, None, None]);
@@ -2350,21 +2593,17 @@ fn html_parse_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
         build.registry = (registry != 0).then_some((registry, registry_object));
         build.images = true;
         build.standins = standins;
-        let root = build.make(scope, crate::dom::NodeData::of_kind(crate::dom::NodeKind::Fragment, Vec::new()));
-        build.set(0, root);
-        // (…its root `<html>`, none of the markup's, no configuration's to take out)
-        let (made, held) = (taken(&tokenizer), sanitizer_of(scope, args.get(7)));
-        if build.take(scope, made.into_iter(), None).is_none() || build.take(scope, parsed(tokenizer, html).into_iter(), rules_of(&held).as_ref()).is_none() {
+        let held = sanitizer_of(scope, args.get(7));
+        let Some(root) = build.fragment_root(scope, &tokenizer) else { return };
+        if build.take(scope, parsed(tokenizer, html).into_iter(), rules_of(&held).as_ref()).is_none() {
             return;
         }
         build.finish(scope, None);
         if args.get(8).is_true() {
             build.scripts_to_run(scope);
         }
-        // (…the parse's nodes: the children of the root `<html>` it made, taken out of it)
-        let arena = crate::dom::realm(scope, cid);
-        let html_root = arena.get(root).and_then(|n| n.children.first().copied());
-        let tops = html_root.map_or_else(Vec::new, |h| build.detached_children(scope, h));
+        // (…the parse's nodes: the children of its root, taken out of it)
+        let tops = build.detached_children(scope, root);
         if let Some(out) = build.answer(scope, &tops) {
             rv.set(v8::Array::new_with_elements(scope, &out).into());
         }
@@ -2400,7 +2639,7 @@ fn html_parse_document(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
 }
 
 // The configuration the bindings hand a parse, by its text: none where they hand none.
-fn sanitizer_of(scope: &mut v8::PinScope<'_, '_>, text: v8::Local<'_, v8::Value>) -> Option<std::rc::Rc<crate::sanitizer::Held>> {
+pub(crate) fn sanitizer_of(scope: &mut v8::PinScope<'_, '_>, text: v8::Local<'_, v8::Value>) -> Option<std::rc::Rc<crate::sanitizer::Held>> {
     let held = |text: &str| crate::sanitizer::Held::of(text);
     // (…a text of no configuration, which the bindings have none of, sanitizing all the same)
     text.is_string().then(|| held(&text.to_rust_string_lossy(scope)).or_else(|| held("default")))?
@@ -2454,6 +2693,14 @@ impl<'s> Build<'s> {
             standins: StandIns::default(),
         }
     }
+    // The root `<html>` of a fragment parse, which `tokenizer` has made and nothing of the markup's has: no configuration's to take
+    // out.
+    fn fragment_root(&mut self, scope: &mut v8::PinScope<'s, '_>, tokenizer: &Tokenizer<TreeConstruction>) -> Option<crate::dom::NodeId> {
+        let document = self.make(scope, crate::dom::NodeData::of_kind(crate::dom::NodeKind::Fragment, Vec::new()));
+        self.set(0, document);
+        self.take(scope, taken(tokenizer).into_iter(), None)?;
+        crate::dom::realm(scope, self.cid).get(document).and_then(|n| n.children.first().copied())
+    }
     // The insertion steps of the engine's own over what no later insertion runs them for — a document's children, every
     // template's contents (a fragment's top-level nodes have theirs as they are inserted): its radio buttons' (a group's
     // last checked one the one left checked, as each insertion in turn left it: dom.rs `insertion_steps`), and its
@@ -2490,8 +2737,11 @@ impl<'s> Build<'s> {
     // None past a node factory that threw: its exception is what the op ends with.
     pub(crate) fn answer(&mut self, scope: &mut v8::PinScope<'s, '_>, tops: &[crate::dom::NodeId]) -> Option<Vec<v8::Local<'s, v8::Value>>> {
         self.built_tree(scope);
-        // (…none of what the sanitizer took out)
-        self.steps.retain(|(id, ..)| !self.unkept.inert.contains(id));
+        // (…none of what the sanitizer took out, but as it moves out of there)
+        if !self.unkept.is_empty() {
+            let steps = std::mem::take(&mut self.unkept.steps).into_iter().chain(std::mem::take(&mut self.steps));
+            (self.unkept.steps, self.steps) = steps.partition(|(id, ..)| self.unkept.inert.contains(id));
+        }
         if self.images {
             let arena = crate::dom::realm(scope, self.cid);
             let images: Vec<crate::dom::NodeId> = tops.iter().flat_map(|&t| arena.shadow_including_elements(t, crate::image_requests::is_image_element)).collect();
