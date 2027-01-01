@@ -642,6 +642,7 @@ RSpec.describe "execCommand's draft algorithms" do
     ["<ul><li>a<ul><li>b</li><li>[d</li></ul>\n}</li><li>c</li></ul>", [%w[insertUnorderedList], %w[insertText Q]], "<ul><li>a</li><ul><li>b</li></ul><li>Q</li>\n<li>c</li></ul>"],
     ['<ol><li>c[<ul><li>d</li></ul><!--a-->}</li><li>e</li></ol>', [%w[outdent], %w[insertText Q]], 'cQ<ol><!--a--><li>e</li></ol>'],
     ["<ol><li>[c<ul><li>d</li></ul>\n}</li><li>e</li></ol>", [%w[outdent], %w[delete]], "<br><ol>\n<li>e</li></ol>"],
+    ["<ul><li>{a<ul><li>b<ul><li>c</li></ul>\n</li></ul>}</li><li>d</li></ul>", [%w[outdent]], "a<ul><li>b<ul><li>c</li></ul>\n</li><li>d</li></ul>"],
     ['<ul><li>c<ol><li>d</li></ol><!--a-->{</li><li>]e</li></ul>', [%w[insertUnorderedList], %w[insertText Q]], '<ul><li>c</li><ol><li>d</li></ol><li>Qe</li></ul>'],
     ['<ul><li>b</li>{<li>c</li>}</ul>', [%w[insertOrderedList], %w[insertText Q]], '<ul><li>b</li></ul><ol><li>Q</li></ol>', 'CF'],
     ['<ul><li>b</li>{<li>c</li></ul>}', [%w[insertOrderedList], %w[insertText Q]], '<ul><li>b</li></ul><ol><li>Q</li></ol>', 'CF'],
