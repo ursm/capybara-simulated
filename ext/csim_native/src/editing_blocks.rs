@@ -386,20 +386,23 @@ impl Draft<'_, '_> {
         // Firefox)
         let (mut first, mut last) = self.with_blank_edges(scope, node, last)?;
         for element in between {
-            let line_end = self.ask(scope, |t| {
-                let br = t.arena.sibling(last, 1).filter(|&n| t.is_html(n, &["br"]))?;
-                (t.is_inline(last) && !t.is_html(last, &["br"])).then_some(br)
-            });
-            if let Some(br) = line_end {
-                self.remove(scope, br)?;
-            }
+            last = self.with_line_end(scope, last);
             let part = self.isolate(scope, element, first, last)?;
             (first, last) = self.with_blank_edges(scope, part, part)?;
         }
+        last = self.with_line_end(scope, last);
         let holder = self.parent(scope, first)?;
         let children = self.children(scope, holder);
         let at = |node: NodeId| children.iter().position(|&c| c == node);
-        self.split_parent(scope, &children[at(first)?..=at(last)?])
+        self.split_lines_out(scope, &children[at(first)?..=at(last)?])
+    }
+    // The `<br>` that ends the line of `last`, which goes with it (Chrome, Firefox); else `last`.
+    fn with_line_end(&mut self, scope: &mut Scope<'_, '_>, last: NodeId) -> NodeId {
+        let br = self.ask(scope, |t| {
+            let br = t.arena.sibling(last, 1).filter(|&n| t.is_html(n, &["br"]));
+            br.filter(|_| t.is_inline(last) && !t.is_html(last, &["br"]))
+        });
+        br.unwrap_or(last)
     }
     // The children `first` to `last` of an element, and the white space that is all there is before them, or after.
     fn with_blank_edges(&mut self, scope: &mut Scope<'_, '_>, first: NodeId, last: NodeId) -> Option<(NodeId, NodeId)> {

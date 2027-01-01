@@ -586,6 +586,11 @@ RSpec.describe "execCommand's draft algorithms" do
     ['<blockquote> <p>[a]</p></blockquote>', [['outdent']], ' <p>a</p>', 'C']
   )
   shapes(
+    'takes the line break that ends a line outdented out with it',
+    ['<blockquote><div><b>[a]</b><br>c</div></blockquote>', [['outdent']], '<div><b>a</b><br></div><blockquote><div>c</div></blockquote>', 'F'],
+    ['<blockquote>[b]<br>c</blockquote>', [['outdent']], 'b<br><blockquote>c</blockquote>', 'CF']
+  )
+  shapes(
     'aligns what is in a <center>, which stays',
     ['<center><p>[a</p><p>b]</p></center>', [['justifyCenter']], '<center><p>a</p><p>b</p></center>', 'C'],
     ['<center><p>[a</p><p>b]</p></center>', [['justifyRight']], '<center style="text-align: right;"><p>a</p><p>b</p></center>', ''],

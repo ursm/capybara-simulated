@@ -430,6 +430,13 @@ impl<'s, 'a> Draft<'s, 'a> {
     // what came before them in a copy of it and what came after them staying in it — it gone where that leaves nothing —
     // each line's end kept.
     pub(crate) fn split_parent(&mut self, scope: &mut Scope<'_, '_>, nodes: &[NodeId]) -> Option<()> {
+        self.split_out(scope, nodes, false)
+    }
+    // …the `<br>` that ends the last of their lines staying, before a block though it is (Chrome, Firefox as they outdent).
+    pub(crate) fn split_lines_out(&mut self, scope: &mut Scope<'_, '_>, nodes: &[NodeId]) -> Option<()> {
+        self.split_out(scope, nodes, true)
+    }
+    fn split_out(&mut self, scope: &mut Scope<'_, '_>, nodes: &[NodeId], keeps_break: bool) -> Option<()> {
         let (&first, &last) = (nodes.first()?, nodes.last()?);
         let Some(original) = self.parent(scope, first) else { return Some(()) };
         let Some(outer) = self.parent(scope, original).filter(|_| self.ask(scope, |t| t.is_editable(original))) else { return Some(()) };
@@ -469,7 +476,7 @@ impl<'s, 'a> Draft<'s, 'a> {
         if self.children(scope, original).is_empty() {
             self.remove(scope, original)?;
             self.break_after(scope, last, precedes)?;
-        } else {
+        } else if !keeps_break {
             self.remove_extraneous_before(scope, original)?;
         }
         if self.sibling(scope, last, 1).is_none() {
