@@ -334,10 +334,11 @@ impl Timed {
             self.iteration = (now.since(current.begin).0.max(0) / self.spec.dur.0) as u64;
         }
     }
-    // The elements whose intervals or iterations begin it.
+    // The elements whose intervals or iterations begin it, or the events of them.
     fn begun_by(&self) -> impl Iterator<Item = NodeId> {
         self.spec.begin.iter().filter_map(|c| match c {
             Condition::Sync { base, .. } | Condition::Repeat { base, .. } => self.base(base),
+            Condition::Event { base: Some(base), name, .. } if matches!(&**name, "beginEvent" | "endEvent" | "repeatEvent") => self.base(base),
             _ => None,
         })
     }
@@ -596,10 +597,9 @@ impl Timing {
     fn step_of(&self, timed: &Timed) -> Option<(Time, Edge)> {
         Timing::next_step(timed, || self.instances(timed, Edge::Begin)).filter(|(time, _)| time.is_definite())
     }
-    // When something next happens on `timeline`, but to those that are `endless`, once they have been round: nobody waits for the end
-    // of that.
-    pub(crate) fn next_time(&self, timeline: NodeId) -> Option<Time> {
-        let awaited = self.on(timeline).filter(|(id, t)| t.past.is_empty() || !self.endless().contains(id));
+    // When something next happens on `timeline` — to those that are `endless`, once they have been round, only where that counts.
+    pub(crate) fn next_time(&self, timeline: NodeId, endless: bool) -> Option<Time> {
+        let awaited = self.on(timeline).filter(|(id, t)| endless || t.past.is_empty() || !self.endless().contains(id));
         let times = awaited.flat_map(|(id, t)| {
             // (…an iteration that one that has never been is to begin or end by, too)
             let repeat = t.next_iteration().filter(|_| self.timed_by(id).any(|(_, by)| by.awaits_repeat_of(id, t.iteration)));
@@ -607,7 +607,7 @@ impl Timing {
         });
         times.min()
     }
-    // The elements a round of syncbases begins again and again, those in it and those after it: what is left once each begun by none
+    // The elements a round of one another begins again and again, those in it and those after it: what is left once each begun by none
     // that is left is taken out.
     fn endless(&self) -> &BTreeSet<NodeId> {
         self.rounds.get_or_init(|| {

@@ -369,8 +369,8 @@ impl Smil {
     }
 
     // The time to what next happens on its timelines, for which a frame is due: nobody waits for one that goes round for ever once it has
-    // been round, nor for an iteration but where `iterations` are heard.
-    fn next_frame_delay(&self, arena: &RealmArena, iterations: bool) -> Option<f64> {
+    // been round, nor for an iteration, but where, `rounds`, something hears of it.
+    fn next_frame_delay(&self, arena: &RealmArena, rounds: bool) -> Option<f64> {
         let now = arena.event_loop.now();
         let begun = |timeline: &NodeId| arena.svg_timelines.get(timeline).filter(|svg| svg.begun_at().is_some());
         if !self.events.is_empty() {
@@ -380,14 +380,15 @@ impl Smil {
         if self.synced.is_none() && arena.loaded_at.is_some() {
             return Some(0.0);
         }
-        let repeats = iterations && arena.listener_types.heard("repeatEvent");
+        let heard = |what| rounds && arena.listener_types.heard(event_type(what));
+        let (endless, repeats) = (heard(Happening::Begin) || heard(Happening::End), heard(Happening::Repeat(0)));
         let delay = |timeline: NodeId| {
             let svg = begun(&timeline)?;
             if !self.played.contains_key(&timeline) {
                 return Some(0.0);
             }
             let repeat = if repeats { self.timing.next_repeat(timeline) } else { None };
-            let next = self.timing.next_time(timeline).into_iter().chain(repeat.map(|(time, _)| time)).min()?;
+            let next = self.timing.next_time(timeline, endless).into_iter().chain(repeat.map(|(time, _)| time)).min()?;
             (!svg.is_paused()).then(|| (next.ms() - svg.time(now)).max(0.0))
         };
         self.timing.timelines().filter_map(delay).reduce(f64::min)
@@ -535,9 +536,9 @@ pub(crate) fn sync_realm(d: &mut crate::dom::Dom, cid: i32) {
     }
 }
 // The time to realm `realm`'s next frame for what its animation elements do.
-pub(crate) fn next_frame_delay(arena: &RealmArena, realm: i32, iterations: bool) -> Option<f64> {
+pub(crate) fn next_frame_delay(arena: &RealmArena, realm: i32, rounds: bool) -> Option<f64> {
     let smil = &arena.realm_state(realm)?.smil;
-    if smil.elements.is_empty() || arena.rendering_held(realm) { None } else { smil.next_frame_delay(arena, iterations) }
+    if smil.elements.is_empty() || arena.rendering_held(realm) { None } else { smil.next_frame_delay(arena, rounds) }
 }
 // The timeline `timeline` moved otherwise than by the clock, by `change`.
 pub(crate) fn move_timeline<R>(d: &mut crate::dom::Dom, timeline: NodeId, change: impl FnOnce(&mut RealmArena) -> R) -> Option<R> {

@@ -115,6 +115,14 @@ RSpec.describe 'the timing of SVG animation elements' do
       await frame(); await frame();
       return [...answers, told];
     JS
+    # …where by the text "each method call creates a single instance time (in the appropriate instance times list)": an end list with none
+    # after the begin to come, which would then not be (SMIL 3)
+    expect(js('<svg id=s><rect id=r><animate id=a attributeName=x from=0 to=100 begin=2s dur=10s /></rect></svg>', <<~JS)).to eq([0, 10, 50])
+      s.pauseAnimations();
+      s.setCurrentTime(1);
+      a.endElement();
+      return [1.5, 3, 7].map((time) => { s.setCurrentTime(time); return Math.round(x()); });
+    JS
     expect(js('<svg id=s><rect id=r><animate id=a attributeName=x from=0 to=100 begin=indefinite dur=10s /></rect></svg>', <<~JS)).to eq([['b'], 1, 5, 'InvalidStateError'])
       const told = [];
       for (const type of ['begin', 'end']) a.addEventListener(type + 'Event', () => told.push(type[0]));
@@ -240,6 +248,19 @@ RSpec.describe 'the timing of SVG animation elements' do
     expect(js(markup, 'await wait(400); return told')).to eq([*1..39, 'endEvent'])
   end
 
+  # …a ring that never ends too, each within a frame or two of its time, as an endless CSS animation tells of its own.
+  it 'tells of what goes round for ever as it happens' do
+    told = js(<<~HTML, <<~JS)
+      <svg><rect><set id=a attributeName=x to=5 begin="0s;b.end" dur=.03s /><set id=b attributeName=x to=5 begin=a.end dur=.04s /></rect></svg>
+    HTML
+      const told = [];
+      a.addEventListener('beginEvent', () => told.push(performance.now()));
+      await wait(700);
+      return told;
+    JS
+    expect(told.first(8).map.with_index(1) {|time, i| time - (i * 70) }).to all(be_between(0, 45))
+  end
+
   it 'tells of the begin of one that begins between two frames once' do
     markup = '<svg><rect><set attributeName=x to=5 begin=.105s dur=9s repeatCount=5 onbegin="told.push(evt.type)" onrepeat="told.push(evt.detail)" /></rect></svg><script>told = []</script>'
     expect(js(markup, 'await wait(400); return told')).to eq(['beginEvent'])
@@ -292,9 +313,10 @@ RSpec.describe 'the timing of SVG animation elements' do
   # …as one of CSS's does, which is waited for until it has begun and been once round.
   describe 'an animation that never ends, to a waiting finder' do
     # How far the page's clock goes as a finder waits for what never comes, in milliseconds.
-    define_method :waited do |*animations, script: ''|
+    define_method :waited do |*animations, script: '', framed: false|
       shapes  = animations.map {|attributes| "<rect width=9 height=9><animate attributeName=x from=0 to=9 #{attributes} /></rect>" }.join
-      session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=utf-8><svg>#{shapes}</svg><script>#{script}</script>"]] })
+      html    = "<!DOCTYPE html><meta charset=utf-8><svg>#{shapes}</svg><script>#{script}</script>"
+      session = simulated_session(->(env) { [200, {'content-type' => 'text/html'}, [framed && env['PATH_INFO'] == '/' ? '<!DOCTYPE html><iframe src="/framed"></iframe>' : html]] })
       session.visit '/'
       expect(session).to have_no_css('.late', wait: 0.1)
       expect(session.has_css?('.late', wait: 1)).to be false
@@ -304,6 +326,10 @@ RSpec.describe 'the timing of SVG animation elements' do
     {
       'one of itself'                            => [0..300, 'dur=.5s repeatCount=indefinite'],
       'a ring'                                   => [300..1000, 'id=a dur=.3s begin="0;b.end"', 'id=b dur=.3s begin=a.end'],
+      'one begun by its own event'               => [300..1000, 'id=a dur=.3s begin="0;a.endEvent"'],
+      'a ring of events that another begins by'  => [300..1000, 'id=a dur=.3s begin="0;b.endEvent"', 'id=b dur=.3s begin=a.end', 'dur=.1s begin=b.beginEvent'],
+      'a ring of three by their events'          => [500..1500, 'id=a dur=.2s begin="0;c.endEvent"', 'id=b dur=.2s begin=a.endEvent', 'id=c dur=.2s begin=b.endEvent'],
+      'a ring of events some time after them'    => [500..1500, 'id=a dur=.2s begin="0;b.endEvent+.2s"', 'id=b dur=.2s begin=a.beginEvent+.3s'],
       'a ring that others begin by'              => [600..1200, 'id=a dur=.6s begin="0;c.end+.25s"', 'dur=.6s begin="a.begin+.1s"', 'id=c dur=.6s begin="a.begin+.2s"'],
       'a ring that others begin by one another'  => [300..1000, 'id=a dur=.3s begin="0;b.end"', 'id=b dur=.3s begin=a.end', 'id=c dur=.1s begin=b.begin+.1s', 'dur=.1s begin=c.end'],
       'a ring that others end by'                => [300..1000, 'id=a dur=.3s begin="0;b.end"', 'id=b dur=.3s begin=a.end', 'dur=9s begin="0;a.end" end="b.begin;a.begin"'],
@@ -315,6 +341,10 @@ RSpec.describe 'the timing of SVG animation elements' do
       it "is waited for no longer than it is new, of #{what}" do
         expect(waited(*animations)).to be_between(clock.begin, clock.end)
       end
+    end
+
+    it 'is waited for no longer than it is new, of a ring of events in a frame' do
+      expect(waited('id=a dur=.3s begin="0;b.endEvent"', 'id=b dur=.3s begin=a.endEvent', framed: true)).to be_between(300, 1200)
     end
 
     it 'is waited for no longer than it is new, of a ring an event began' do
