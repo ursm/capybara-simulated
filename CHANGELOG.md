@@ -304,6 +304,8 @@
   as that summary.
 - The wheel over a `::before` or `::after` that scrolls scrolls it, and its element hears the `scroll`.
 - The line feed that ends a text in an editing host stays as the text before it is typed over.
+- `execCommand('outdent')` leaves the part of a `<blockquote>` that stays its attributes and the elements its lines are in, and an
+  alignment leaves a `<center>` in place.
 
 ### Navigation
 

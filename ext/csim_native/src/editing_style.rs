@@ -241,7 +241,7 @@ impl Draft<'_, '_> {
                 let target = next.unwrap_or(node);
                 // (…a font or a `span` that says more too split round it: Chrome, Firefox)
                 if !simple && self.ask(scope, |t| t.is_split_round(ancestor, style)) {
-                    let part = self.isolate(scope, ancestor, target)?;
+                    let part = self.isolate(scope, ancestor, target, target)?;
                     self.clear_value(scope, part, style)?;
                     continue;
                 }
@@ -267,19 +267,6 @@ impl Draft<'_, '_> {
             }
         }
         Some(())
-    }
-    // `element` split round its child `child`: the part of it that has that alone.
-    fn isolate(&mut self, scope: &mut Scope<'_, '_>, element: NodeId, child: NodeId) -> Option<NodeId> {
-        if self.sibling(scope, child, -1).is_some() {
-            self.part(scope, element, child)?;
-        }
-        match self.sibling(scope, child, 1) {
-            Some(next) => {
-                self.part(scope, element, next)?;
-                self.sibling(scope, element, -1)
-            }
-            None => Some(element),
-        }
     }
     // "To force the value of a node node, …"
     pub(crate) fn force_value(&mut self, scope: &mut Scope<'_, '_>, node: NodeId, style: Style, value: Option<&str>) -> Option<()> {
