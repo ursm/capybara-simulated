@@ -609,6 +609,14 @@ impl ListenerTypes {
     pub(crate) fn heard(&self, ty: &str) -> bool {
         self.types.contains(ty)
     }
+    // `ty` one some node has a listener of, or is as good as: whether none had before.
+    pub(crate) fn note(&mut self, ty: &str) -> bool {
+        let new = !self.types.contains(ty) && self.types.insert(ty.to_owned());
+        if new {
+            self.gained();
+        }
+        new
+    }
     fn gained(&mut self) {
         self.gained = self.gained.wrapping_add(1);
         if let Some(view) = &self.view {
@@ -1019,10 +1027,7 @@ fn dispatch_path(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
 // had before, counted.
 fn note_listener_type(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let ty = args.get(0).to_rust_string_lossy(scope);
-    let types = &mut crate::dom::dom(scope).arena.listener_types;
-    if types.types.insert(ty) {
-        types.gained();
-    }
+    crate::dom::dom(scope).arena.listener_types.note(&ty);
 }
 
 // `__dom.noteLegacyListener()`: an object has a listener of a legacy event type — `legacyListened` set, for good.

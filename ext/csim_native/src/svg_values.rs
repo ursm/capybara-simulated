@@ -74,8 +74,8 @@ fn transform_text(t: &[f64]) -> String {
 }
 
 // …and an angle's, `SVG_ANGLETYPE_*` as far as those go.
-const ANGLE_UNITS: [&str; 5] = ["", "deg", "rad", "grad", "turn"];
-fn lengths(s: &str) -> Option<Vec<f64>> {
+pub(crate) const ANGLE_UNITS: [&str; 5] = ["", "deg", "rad", "grad", "turn"];
+pub(crate) fn lengths(s: &str) -> Option<Vec<f64>> {
     let s = s.trim_ascii();
     if s.is_empty() {
         return Some(Vec::new());
@@ -93,6 +93,19 @@ fn integers(s: &str) -> Option<Vec<f64>> {
     let numbers = number_list(s).filter(|_| s.chars().all(of_digits))?;
     Some(numbers.iter().map(|n| n.clamp(f64::from(i32::MIN), f64::from(i32::MAX))).collect())
 }
+// Whether the text is a `preserveAspectRatio`: an alignment, and `meet` or `slice` after it.
+pub(crate) fn is_aspect_ratio(s: &str) -> bool {
+    let is_align = |s: &str| {
+        let sides = |s: &str| ["Min", "Mid", "Max"].iter().any(|side| s == *side);
+        s == "none" || s.strip_prefix('x').and_then(|s| s.split_once('Y')).is_some_and(|(x, y)| sides(x) && sides(y))
+    };
+    match s.split_ascii_whitespace().collect::<Vec<_>>()[..] {
+        [align] => is_align(align),
+        [align, fit] => is_align(align) && matches!(fit, "meet" | "slice"),
+        _ => false,
+    }
+}
+
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     register(scope, ns, "svgPoints", points_op);
     register(scope, ns, "svgPointsText", points_text_op);

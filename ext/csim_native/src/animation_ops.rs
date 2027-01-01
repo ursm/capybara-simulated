@@ -83,7 +83,9 @@ fn frame_delay(scope: &mut v8::PinScope<'_, '_>, realm: i32, iterations: bool) -
         engine.find_skipped_animations(arena);
         delay = engine.web_animations.next_frame_delay(iterations);
     });
-    let event_loop = &dom(scope).arena.event_loop;
+    let arena = &dom(scope).arena;
+    let event_loop = &arena.event_loop;
+    let delay = delay.into_iter().chain(crate::smil::next_frame_delay(arena, realm, iterations)).reduce(f64::min);
     delay.map(|delay| if delay > 0.0 { delay + event_loop.now() - event_loop.clock } else { delay })
 }
 // …whether one is due now (__dom.animationFrameDue() of the calling realm's)…

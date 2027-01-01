@@ -1,6 +1,6 @@
 // The timeline of an SVG document fragment (SVG Animations §5.8), which its outermost `<svg>` pauses and seeks and
-// every `<svg>` in it reads: `getCurrentTime()`, `setCurrentTime()`, `animationsPaused()`, `pauseAnimations()`. No SMIL
-// animation is modelled, so nothing runs on one but its time — the event loop's, as every other timeline's is.
+// every `<svg>` in it reads: `getCurrentTime()`, `setCurrentTime()`, `animationsPaused()`, `pauseAnimations()`. The
+// fragment's animation elements run on it (smil.rs); its time is the event loop's, as every other timeline's is.
 //
 // An inner `<svg>` "is not the outermost svg element", so what it pauses or seeks does nothing: Firefox's, where Chrome
 // gives each its own timeline (measured 2026-12-26). One that has not begun reads 0, and is seeked as it begins:
@@ -23,7 +23,14 @@ impl SvgTimeline {
             self.paused = self.paused.map(|_| self.seek);
         }
     }
-    fn time(&self, now: f64) -> f64 {
+    // The time it began at, once it has.
+    pub(crate) fn begun_at(&self) -> Option<f64> {
+        self.zero.map(|_| self.seek)
+    }
+    pub(crate) fn is_paused(&self) -> bool {
+        self.paused.is_some()
+    }
+    pub(crate) fn time(&self, now: f64) -> f64 {
         match (self.zero, self.paused) {
             (None, _) => 0.0,
             (_, Some(at)) => at,
@@ -60,7 +67,7 @@ impl RealmArena {
     }
     // The timeline of the outermost `<svg>` `svg`, begun at its document's load where that is over ("the exact time at
     // which the `svg` element's load event is triggered") — one that came later began as it was inserted.
-    fn svg_timeline(&mut self, svg: NodeId) -> &mut SvgTimeline {
+    pub(crate) fn svg_timeline(&mut self, svg: NodeId) -> &mut SvgTimeline {
         let doc = self.shadow_including_root(svg);
         let loaded = self.get(doc).map(|n| n.realm).filter(|&cid| self.realm_document(cid) == Some(doc)).and_then(|cid| self.realm_state(cid)?.loaded_at);
         let timeline = self.svg_timelines.entry(svg).or_default();
@@ -85,10 +92,17 @@ fn of_fragment<R>(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackA
     let now = arena.event_loop.now();
     Some(ask(arena.svg_timeline(outermost), now))
 }
-// …where that `<svg>` is its fragment's outermost.
-fn of_own<R>(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, ask: impl FnOnce(&mut SvgTimeline, f64) -> R) -> Option<R> {
-    let svg = nid_arg(scope, args, 0)?;
-    crate::svg_geometry::outer_svg(&dom(scope).arena, svg).is_none().then(|| of_fragment(scope, args, ask)).flatten()
+// …where that `<svg>` is its fragment's outermost, whose animations go by what it does.
+fn of_own(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, change: impl FnOnce(&mut SvgTimeline, f64)) {
+    let Some(svg) = nid_arg(scope, args, 0) else { return };
+    let d = dom(scope);
+    if crate::svg_geometry::outer_svg(&d.arena, svg).is_some() {
+        return;
+    }
+    crate::smil::move_timeline(d, svg, |arena| {
+        let now = arena.event_loop.now();
+        change(arena.svg_timeline(svg), now);
+    });
 }
 // __dom.svgCurrentTime(svg) -> the time of its timeline, a `float` of seconds.
 fn current_time_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -102,7 +116,7 @@ fn set_current_time_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
 }
 // __dom.svgAnimationsPaused(svg) -> whether its timeline is paused.
 fn animations_paused_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    rv.set_bool(of_fragment(scope, &args, |timeline, _| timeline.paused.is_some()).unwrap_or(false));
+    rv.set_bool(of_fragment(scope, &args, |timeline, _| timeline.is_paused()).unwrap_or(false));
 }
 // __dom.pauseSvgAnimations(svg, paused)
 fn pause_animations_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {

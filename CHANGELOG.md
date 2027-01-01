@@ -114,6 +114,9 @@
 
 ### Styles
 
+- **SVG's animation elements run**: `<animate>`, `<set>`, `<animateTransform>` and `<animateMotion>`, with their timing (`begin`, `end`,
+  `repeatCount` and the rest, begun by one another, by events and by `beginElement()`), in what is drawn, clicked, measured and
+  computed, and in `animVal`. `beginEvent`, `endEvent` and `repeatEvent` are fired, and an SVG clock can be paused and set.
 - An `<svg>` hears `load`, as in Chrome.
 - The computed `d` of a `<path>` is its attribute's path, and `d: none` draws nothing.
 - **Scroll-driven animations**: `animation-timeline: scroll()` and `view()` have an animation as far on as the page is scrolled, or as

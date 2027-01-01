@@ -2010,6 +2010,7 @@ fn ask_once<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask: &mut impl FnMut(
     crate::dom::style_op(scope, cid, |scope| {
         let d = crate::dom::dom(scope);
         let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return };
+        crate::smil::sync(arena, Some(engine));
         let mut out = ask(engine, arena, now);
         while crate::pickers::settle(engine, arena) {
             out = ask(engine, arena, now);

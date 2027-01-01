@@ -1,0 +1,253 @@
+# frozen_string_literal: true
+
+require 'capybara/simulated'
+require 'tmpdir'
+require_relative 'support/raster'
+require_relative 'support/session_teardown'
+
+# What SVG's animation elements show of an element (ext/csim_native/src/smil.rs, smil_values.rs, smil_style.rs). Measured in Chrome 159
+# and Firefox 162 (2027-01-01): every figure is both's, but where one is told apart.
+RSpec.describe 'what SVG animation elements show' do
+  define_method :page do |body|
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=utf-8><body style=\"margin: 0\">#{body}"]] })
+    session.visit '/'
+    session
+  end
+
+  define_method :js do |body, script|
+    page(body).evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      const wait = (ms) => new Promise((go) => setTimeout(go, ms));
+      const style = (el, name) => getComputedStyle(el).getPropertyValue(name);
+      const at = (times, ask) => { s.pauseAnimations(); return times.map((t) => { s.setCurrentTime(t); return ask(); }); };
+      (async () => { #{script} })().then(done, (e) => done(String(e)));
+    JS
+  end
+
+  # What `ask` is at 0, 1, 2 and 3 seconds of `animation`, 4 seconds long, on `<rect id=r x=10 …>`.
+  define_method :shown do |animation, ask = 'r.x.animVal.value', rect = 'x=10 width=20 height=20'|
+    js("<svg id=s width=200 height=100><rect id=r #{rect}>#{animation.sub('>', ' dur=4s>')}</rect></svg>", "return at([0, 1, 2, 3], () => #{ask})")
+  end
+
+  describe 'the values gone through' do
+    {
+      '<animate attributeName=x from=0 to=80></animate>'                                                            => [0, 20, 40, 60],
+      '<animate attributeName=x to=90></animate>'                                                                   => [10, 30, 50, 70],
+      '<animate attributeName=x by=80></animate>'                                                                   => [10, 30, 50, 70],
+      '<animate attributeName=x from=0 by=80></animate>'                                                            => [0, 20, 40, 60],
+      '<animate attributeName=x values="0;80;20;"></animate>'                                                       => [0, 40, 80, 50],
+      '<animate attributeName=x values="0;80;20" keyTimes="0;.25;1"></animate>'                                     => [0, 80, 60, 40],
+      '<animate attributeName=x values="0;80;20" keyTimes="0;.25;.5"></animate>'                                    => [10, 10, 10, 10],
+      '<animate attributeName=x values="0;30;120" calcMode=paced></animate>'                                        => [0, 30, 60, 90],
+      '<animate attributeName=x values="0;80;20;40" calcMode=discrete></animate>'                                   => [0, 80, 20, 40],
+      '<animate attributeName=x values="0;80" calcMode=spline keySplines="0 0 1 1"></animate>'                      => [0, 20, 40, 60],
+      # (…Chrome's, where Firefox goes on with no splines: the text has a list that is wrong in error)
+      '<animate attributeName=x values="0;80" calcMode=spline></animate>'                                           => [10, 10, 10, 10],
+      '<animate attributeName=x from=0 to=80 additive=sum></animate>'                                               => [10, 30, 50, 70],
+      '<animate attributeName=x from=0 to=foo></animate>'                                                           => [10, 10, 10, 10],
+      '<animate attributeName=x from=0></animate>'                                                                  => [10, 10, 10, 10],
+      '<set attributeName=x to=5></set>'                                                                            => [5, 5, 5, 5],
+      '<animate attributeName=nothing from=0 to=80></animate>'                                                      => [10, 10, 10, 10]
+    }.each do |animation, values|
+      it "is #{values.inspect} of #{animation[1..].delete_suffix(animation[/<\/\w+>/])}" do
+        expect(shown(animation)).to eq(values)
+      end
+    end
+
+    it 'adds an animation to the one that began before it, and an iteration to those before' do
+      expect(js(<<~HTML, 'return at([0, 1, 2, 3], () => [r.x.animVal.value, r.y.animVal.value, r.x.baseVal.value])')).to eq([[0, 0, 10], [40, 20, 10], [100, 40, 10], [100, 60, 10]])
+        <svg id=s><rect id=r x=10>
+          <animate attributeName=x by=20 begin=1s dur=1s fill=freeze />
+          <animate attributeName=x from=0 to=80 dur=2s fill=freeze />
+          <animate attributeName=y from=0 to=20 dur=1s repeatCount=4 accumulate=sum />
+        </rect></svg>
+      HTML
+    end
+
+    # (…at the half of it as Firefox has it, where Chrome is in the second unit there, still at the first value of two, and goes from a
+    # colour to nothing but a colour.)
+    it 'goes from one unit to another, and jumps where there is nothing between' do
+      expect(shown('<animate attributeName=x from=10px to=50%></animate>', 'r.x.animVal.valueAsString')).to eq(%w[10px 32.5px 55px 38.75%])
+      expect(shown('<animate attributeName=fill from=red to="url(#a)"></animate>', "style(r, 'fill')")).to eq(['rgb(255, 0, 0)', 'rgb(255, 0, 0)', 'url("#a")', 'url("#a")'])
+      expect(shown('<animate attributeName=visibility to=hidden></animate>', "style(r, 'visibility')")).to eq(%w[visible visible hidden hidden])
+    end
+  end
+
+  describe 'the place of an animated property in the cascade' do
+    # (SVG Animations has the "SMIL override" sheet over the author's rules, and an `!important` one over that.)
+    it 'is over the rules and the style attribute, and under an important one and a CSS animation' do
+      expect(js(<<~HTML, <<~JS)).to eq(['rgb(0, 0, 1)', 'rgb(0, 0, 2)', 'rgb(0, 0, 9)', 'rgb(0, 0, 8)', 'red'])
+        <style>rect { fill: lime } #c { fill: rgb(0 0 9) !important } @keyframes k { from, to { fill: rgb(0 0 8) } } #d { animation: k 9s }</style>
+        <svg id=s>
+          <rect id=a fill=red><set attributeName=fill to="rgb(0 0 1)" /></rect>
+          <rect id=b style="fill: red"><set attributeName=fill to="rgb(0 0 2)" /></rect>
+          <rect id=c><set attributeName=fill to="rgb(0 0 3)" /></rect>
+          <rect id=d><set attributeName=fill to="rgb(0 0 4)" /></rect>
+        </svg>
+      HTML
+        return [...[a, b, c, d].map((el) => style(el, 'fill')), a.getAttribute('fill')];
+      JS
+    end
+
+    it 'has the style with no animation under it, and what inherits of it over it' do
+      expect(js(<<~HTML, <<~JS)).to eq([['0.5', '40px', '20px'], ['0.75', '60px', '30px'], ['0.5', '40px', '20px']])
+        <svg id=s><g id=g style="opacity: .5; font-size: 40px">
+          <animate attributeName=opacity to=1 dur=2s /><animate attributeName=font-size by=40 dur=2s /><text id=t style="font-size: .5em">a</text>
+        </g></svg>
+      HTML
+        return at([0, 1, 2], () => [style(g, 'opacity'), style(g, 'font-size'), style(t, 'font-size')]);
+      JS
+    end
+
+    it 'takes a value as the attribute does: no declaration, no importance' do
+      expect(shown('<set attributeName=fill to="red;"></set>', "style(r, 'fill')").uniq).to eq(['rgb(0, 0, 0)'])
+      expect(shown('<set attributeName=fill to="red !important"></set>', "style(r, 'fill')").uniq).to eq(['rgb(0, 0, 0)'])
+    end
+
+    # …whatever `attributeType` says: neither engine reads it.
+    it 'animates a property and a geometry attribute alike under any attributeType' do
+      expect(shown('<animate attributeName=x attributeType=CSS to=90></animate>', "[r.x.animVal.value, style(r, 'x')]")).to eq([[10, '10px'], [30, '30px'], [50, '50px'], [70, '70px']])
+      expect(shown('<animate attributeName=opacity attributeType=XML from=0 to=1></animate>', "style(r, 'opacity')")).to eq(%w[0 0.25 0.5 0.75])
+    end
+  end
+
+  describe 'the DOM' do
+    it 'has the animated value in animVal alone' do
+      expect(js(<<~HTML, <<~JS)).to eq([['b', 'a', 'a', true, false], ['#q', '#p'], [1, 2, 3, 4], [0, 0], [5, 5], ['0,0', '9,9'], 2])
+        <svg id=s viewBox="0 0 9 9"><set attributeName=viewBox to="1 2 3 4" />
+          <rect id=r class=a><set attributeName=class to=b /></rect>
+          <use id=u href="#p"><set attributeName=href to="#q" /></use>
+          <polygon id=p points="0,0 1,1"><set attributeName=points to="5,5 9,9" /></polygon>
+          <marker id=m><set attributeName=markerUnits to=strokeWidth /></marker>
+        </svg>
+      HTML
+        const b = s.viewBox.animVal, own = (p) => [p.x, p.y], svgPoints = p.animatedPoints;
+        return [[r.className.animVal, r.className.baseVal, r.getAttribute('class'), r.matches('.b'), r.classList.contains('b')], [u.href.animVal, u.href.baseVal],
+          [b.x, b.y, b.width, b.height], own(p.points[0]), own(svgPoints[0]), [own(p.points[0]).join(), own(svgPoints[1]).join()], m.markerUnits.animVal];
+      JS
+    end
+
+    it 'has the transform list an animateTransform makes' do
+      expect(shown('<animateTransform attributeName=transform type=scale from=1 to=3></animateTransform>', '[r.transform.animVal.length, r.transform.animVal[0].matrix.a, r.transform.baseVal[0].matrix.e]', 'transform="translate(5)"'))
+        .to eq([[1, 1, 5], [1, 1.5, 5], [1, 2, 5], [1, 2.5, 5]])
+      expect(shown('<animateTransform attributeName=transform type=rotate by=90 additive=sum></animateTransform>', '[r.transform.animVal.length, r.transform.animVal[1].angle, r.getCTM().e]', 'transform="translate(5)"'))
+        .to eq([[2, 0, 5], [2, 22.5, 5], [2, 45, 5], [2, 67.5, 5]])
+    end
+  end
+
+  describe 'what is drawn' do
+    it 'moves the boxes, the hit test and what a finder sees' do
+      session = page('<svg width=200 height=50><rect id=r width=20 height=20><set attributeName=x to=100 /></rect><rect id=h width=20 height=20><set attributeName=display to=none /></rect></svg>')
+      expect(session.evaluate_script("[r.getBoundingClientRect().x, r.getBBox().x, document.elementFromPoint(110, 10).id, document.elementFromPoint(10, 10).localName]")).to eq([100, 100, 'r', 'svg'])
+      expect(session).to have_css('#r')
+      expect(session).to have_no_css('#h')
+    end
+
+    it 'goes along a path, turned with it, about its own transform' do
+      box = '(() => { const m = r.getCTM(); return [m.a, m.b, m.e, m.f].map((v) => Math.round(v * 100) / 100); })()'
+      expect(shown('<animateMotion path="M0,0 H40 V40" rotate=auto></animateMotion>', box, 'transform="translate(5 0)"')).to eq([[1, 0, 5, 0], [1, 0, 25, 0], [0, 1, 40, 5], [0, 1, 40, 25]])
+      expect(shown('<animateMotion values="0,0; 40,0; 40,120"></animateMotion>', box, '')).to eq([[1, 0, 0, 0], [1, 0, 40, 0], [1, 0, 40, 40], [1, 0, 40, 80]])
+      expect(shown('<animateMotion path="M0,0 H40" keyPoints="0;1;.5" keyTimes="0;.25;1" calcMode=linear></animateMotion>', box, '')).to eq([[1, 0, 0, 0], [1, 0, 40, 0], [1, 0, 33.33, 0], [1, 0, 26.67, 0]])
+    end
+
+    # (…the text's, which makes no exception of it, and Chrome's: Firefox moves it nowhere)
+    it 'goes along the path of the very shape it moves' do
+      expect(js('<svg id=s><path id=r d="M0,0 H40"><animateMotion dur=4s><mpath href="#r" /></animateMotion></path></svg>', 'return at([1, 2], () => r.getCTM().e)')).to eq([10, 20])
+    end
+
+    # (…a shape of any kind, as the text and Firefox have it: Chrome takes a `<path>` alone)
+    it 'goes along the shape an mpath names' do
+      expect(js('<svg id=s><circle id=c r=10 /><rect id=r><animateMotion dur=4s><mpath href="#c" /></animateMotion></rect></svg>', 'return at([0, 1, 2, 3], () => [r.getCTM().e, r.getCTM().f].map(Math.round))'))
+        .to eq([[10, 0], [0, 10], [-10, 0], [0, -10]])
+    end
+
+    # (…an mpath that comes later too, Chrome's: Firefox doesn't look at it)
+    it 'goes along the path of an mpath put in it later' do
+      expect(js('<svg id=s><path id=p d="M0,0 H40" /><rect id=r><animateMotion dur=4s /></rect></svg>', <<~JS)).to eq([0, 20])
+        s.pauseAnimations();
+        s.setCurrentTime(2);
+        const before = r.getCTM().e, mpath = document.createElementNS('http://www.w3.org/2000/svg', 'mpath');
+        mpath.setAttribute('href', '#p');
+        r.firstChild.append(mpath);
+        return [before, r.getCTM().e];
+      JS
+    end
+
+    it 'goes by what its values refer to as that is now' do
+      markup = <<~HTML
+        <svg id=s style="stroke-width: 3px; stop-opacity: .5">
+          <rect id=r><set attributeName=stroke-width to=1rem /></rect>
+          <rect id=q><set attributeName=stop-opacity to=inherit /></rect>
+          <path id=p d="M0 0H5"><animate attributeName=d by="M0 0H10" dur=2s /></path>
+        </svg>
+      HTML
+      expect(js(markup, <<~JS)).to eq([['16px', '0.5', 'path("M 0 0 H 10")'], ['20px', '0.25', 'path("M 0 0 H 12")']])
+        s.pauseAnimations();
+        s.setCurrentTime(1);
+        const shown = () => [getComputedStyle(r).strokeWidth, getComputedStyle(q).stopOpacity, getComputedStyle(p).d];
+        const before = shown();
+        document.documentElement.style.fontSize = '20px';
+        s.style.stopOpacity = '.25';
+        p.setAttribute('d', 'M0 0H7');
+        return [before, shown()];
+      JS
+    end
+
+    # (…Chrome's: "the supplemental transformation is applied … on top of any transformations due to the target element's transform
+    # property" is none of that property, whose computed value Firefox has it in)
+    it 'leaves a motion out of the transform a style has' do
+      expect(shown('<animateMotion to="40,0"></animateMotion>', "[style(r, 'transform'), r.transform.animVal.length]").uniq).to eq([['none', 0]])
+    end
+
+    it 'paints it, in an instance, and in an image as it is at 0' do
+      image   = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='40'><rect width='40' height='40' fill='red'><animate attributeName='fill' values='lime;blue' dur='1s'/></rect></svg>"
+      session = page(<<~HTML)
+        <svg width=40 height=40 style="display: block"><rect width=40 height=40 fill=red><set attributeName=fill to=lime /></rect></svg>
+        <svg width=40 height=40 style="display: block"><use href="#g" /></svg>
+        <img src="#{image}" style="display: block">
+        <svg style="display: none"><rect id=g width=40 height=40 fill=red><set attributeName=fill to=lime /></rect></svg>
+      HTML
+      session.evaluate_async_script('setTimeout(arguments[0], 300)')
+      Dir.mktmpdir do |dir|
+        path = File.join(dir, 'shot.png')
+        session.driver.save_screenshot(path)
+        raster = Raster.read(path)
+        expect([20, 60, 100].map {|y| raster[20, y].first(3) }).to eq([[0, 255, 0]] * 3)
+      end
+    end
+  end
+
+  # (…as soon as it is asked: Chrome shows what came in at the next frame, and Firefox goes on with what was taken out until then)
+  it 'follows its element into a clone, out of the document and to another place' do
+    expect(js('<svg id=s><g id=g><rect id=r x=1><set attributeName=x to=5 /></rect></g></svg>', <<~JS)).to eq([5, 1, 5, 1, 5])
+      const el = document.getElementById('r'), copy = el.cloneNode(true), animation = el.firstChild, answers = [el.x.animVal.value, copy.x.animVal.value];
+      g.append(copy);
+      answers.push(copy.x.animVal.value);
+      copy.append(animation);
+      el.remove();
+      answers.push(el.x.animVal.value, copy.x.animVal.value);
+      return answers;
+    JS
+  end
+
+  it 'runs in a frame on its own' do
+    session = page('<iframe id=f srcdoc="<svg id=s><rect id=r width=9 height=9><animate attributeName=x from=0 to=80 dur=4s></animate></rect></svg>"></iframe>')
+    session.within_frame('f') do
+      expect(session.evaluate_script('(s.pauseAnimations(), s.setCurrentTime(2), r.x.animVal.value)')).to eq(40)
+    end
+  end
+
+  # Conditional processing (SVG 2 §5.6): of the element as it is now, of what it is in as it was inserted.
+  it 'does nothing in what is not processed' do
+    expect(js(<<~HTML, <<~JS)).to eq([0, 2, 0, 0])
+      <svg id=s><rect id=r /><g id=g systemLanguage=xx><set href="#r" attributeName=x to=1 /></g>
+        <switch><g systemLanguage=xx></g><g><set href="#r" attributeName=y to=2 /></g></switch>
+        <set systemLanguage=xx href="#r" attributeName=width to=3 /></svg>
+    HTML
+      const answers = [r.x.animVal.value, r.y.animVal.value, r.width.animVal.value];
+      g.removeAttribute('systemLanguage');
+      await wait(50);
+      return [...answers, r.x.animVal.value];
+    JS
+  end
+end

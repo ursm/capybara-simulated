@@ -634,7 +634,7 @@ fn own_source(arena: &RealmArena, id: NodeId, kind: Kind) -> Option<String> {
     match kind {
         Kind::Img => n.plain_attr("src").filter(|_| !uses_srcset_or_picture(arena, id)).map(str::to_owned),
         // (…a `<feImage>`'s of an element of its document none: the painter draws that, svg_paint.rs `fe_image`)
-        Kind::SvgImage => n.svg_href().filter(|href| &*n.local_name == "image" || crate::svg_geometry::own_fragment(arena, id, href).is_none()).map(str::to_owned),
+        Kind::SvgImage => n.shown_href().filter(|href| &*n.local_name == "image" || crate::svg_geometry::own_fragment(arena, id, href).is_none()).map(str::to_owned),
         Kind::InputImage => n.plain_attr("src").map(str::to_owned),
         Kind::Poster => n.plain_attr("poster").map(str::to_owned),
     }

@@ -155,7 +155,7 @@ impl Gathered<'_> {
             self.position(n, &lengths, from);
         }
         if let Some(length) = length {
-            self.adjusted.push(Adjusted { units: from..self.count, length, glyphs: n.plain_attr("lengthAdjust") == Some("spacingAndGlyphs") });
+            self.adjusted.push(Adjusted { units: from..self.count, length, glyphs: n.shown_attr("lengthAdjust") == Some("spacingAndGlyphs") });
         }
         if on_path {
             self.paths.push((from..self.count, TextPath::of(self.arena, id, self.vp)));
@@ -227,7 +227,7 @@ impl Gathered<'_> {
     fn position(&mut self, n: &NodeData, lengths: &Lengths, from: usize) {
         let starts = &self.starts[self.starts.partition_point(|&at| at < from)..];
         for (k, name) in POSITIONS.iter().enumerate() {
-            let Some(list) = n.plain_attr(name) else { continue };
+            let Some(list) = n.shown_attr(name) else { continue };
             let basis = if k % 2 == 0 { self.vp[0] } else { self.vp[1] };
             // (…none of a list that has an item that is no length, as Chrome and Firefox, nor of one with a comma more than
             // between two, as Firefox)

@@ -55,7 +55,7 @@ const SHED_AFTER_PAGES: u32 = 16;
 // `nid` (packed) and as every internal tree edge, so a reference outliving its node's freeing is
 // detectable (the slot's live gen no longer equals `gen`). `Copy` so the matcher's Element-returning
 // methods stay cheap.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub(crate) struct NodeId {
     pub(crate) idx: u32,
     pub(crate) generation: u32,
@@ -341,6 +341,8 @@ pub(crate) struct NodeData {
     // the style engine computes the element's style from while the attribute still holds that text, rather than a
     // parse of it (cssom_decl.rs: the text rounds what the write said).
     pub(crate) written_style: Option<Box<crate::cssom_decl::WrittenStyle>>,
+    // What SVG's animation elements show of an element, over its attributes (smil.rs).
+    pub(crate) shown: Option<Box<crate::smil::Shown>>,
     // The layout epoch (`RealmArena::layout_epoch`) at which this node's FLAT SUBTREE — it, or anything the flat tree
     // puts under it — last changed in a way a layout walk reads: its data, children, attributes, state or style. A
     // subtree stamped no later than the epoch the last walk began at is built as that walk built it (`walk_reuse`).
@@ -497,6 +499,7 @@ impl NodeData {
             shows_image: std::cell::Cell::new(false),
             style: std::cell::OnceCell::new(),
             written_style: None,
+            shown: None,
             stamp: std::cell::Cell::new(0),
         }
     }
@@ -561,13 +564,29 @@ impl NodeData {
     pub(crate) fn is_hyperlink(&self) -> bool {
         match &*self.local_name {
             "a" | "area" if self.is_html() => self.plain_attr("href").is_some(),
-            "a" if self.ns == ns!(svg) => self.svg_href().is_some(),
+            "a" if self.ns == ns!(svg) => self.shown_href().is_some(),
             _ => false,
         }
     }
     // …and the URL it is followed to, as it is written: its `href`, an SVG `<a>`'s XLink one where it has none.
     pub(crate) fn hyperlink_href(&self) -> Option<&str> {
-        if self.ns == ns!(svg) { self.svg_href() } else { self.plain_attr("href") }
+        if self.ns == ns!(svg) { self.shown_href() } else { self.plain_attr("href") }
+    }
+    // …the value it shows: the one an animation element gives it, or its own.
+    pub(crate) fn shown_attr(&self, local: &str) -> Option<&str> {
+        self.shown.as_ref().and_then(|shown| shown.attribute(local)).or_else(|| self.plain_attr(local))
+    }
+    // …each it has or is given, by its key.
+    pub(crate) fn shown_attributes(&self) -> impl Iterator<Item = (&str, &str)> {
+        let given = self.shown.iter().flat_map(|shown| &shown.attributes).filter(|(name, _)| self.plain_attr(name).is_none());
+        let own = self.attributes.iter().map(|(key, value)| {
+            let given = self.shown.as_ref().and_then(|shown| shown.attribute(key)).filter(|_| self.attr_ns.iter().all(|(k, _, _)| k != key));
+            (key.as_str(), given.unwrap_or(value))
+        });
+        own.chain(given.map(|(name, value)| (name.as_str(), value.as_str())))
+    }
+    pub(crate) fn shown_href(&self) -> Option<&str> {
+        self.shown.as_ref().and_then(|shown| shown.attribute("href")).or_else(|| self.svg_href())
     }
     // SVG 2's URL reference attribute, of an SVG element that has one: its `href`, even an empty one, else its XLink
     // `href`.
@@ -1222,6 +1241,11 @@ pub(crate) struct RealmArena {
     // Whether some realm's observer observes another realm's node, read with no call by every realm's bindings
     // (`__dom.foreignObserved`): a change in any realm then asks those realms for their observations too.
     pub(crate) foreign_observed: SharedWord,
+    // Whether some animation element is timed by an event, listened to or not, read so by every dispatch
+    // (`__dom.eventsTiming`; smil.rs).
+    pub(crate) events_timing: SharedWord,
+    // …and the types of those events.
+    pub(crate) timing_events: rustc_hash::FxHashSet<String>,
     // How many times some realm's origin's domain moved — a `document.domain` write, a document's origin given another
     // record — read with no call by every realm's bindings (`__dom.domainWrites`): what a WindowProxy's memo of whether
     // its window is same origin-domain keys on — none, the common page's, keeps it a load of a word (realm_location.rs
@@ -1700,6 +1724,8 @@ pub(crate) struct RealmState {
     pub(crate) layout_pass: u64,
     // The event loop's time as its document's load event began, none until then: its `<svg>`s' timelines begin there.
     pub(crate) loaded_at: Option<f64>,
+    // Its animation elements (smil.rs).
+    pub(crate) smil: crate::smil::Smil,
     // …whether it laid out any `<foreignObject>`: a box inside elements that have none.
     pub(crate) foreign_laid: bool,
     // …and whether it laid out a box that has a transform (`layout::TRAIT_TRANSFORMS`): the geometry of a page of none maps
@@ -2319,6 +2345,36 @@ impl RealmArena {
             self.get_mut(id)
         }
     }
+    // What its animation elements show of the element `id` is `shown` from now on: each attribute of it that moved as one
+    // written is — of the elements that name it by a class, with the engine told ahead.
+    pub(crate) fn show_animated(&mut self, engine: Option<&mut crate::style::StyleEngine>, id: NodeId, shown: Option<crate::smil::Shown>) {
+        let Some(n) = self.get(id) else { return };
+        if n.shown.as_deref() == shown.as_ref() {
+            return;
+        }
+        let was = n.shown.as_deref().cloned().unwrap_or_default();
+        let is = shown.clone().unwrap_or_default();
+        let names = was.attributes.iter().chain(&is.attributes).map(|(name, _)| name.as_str());
+        let mut moved: Vec<&str> = names.filter(|name| was.attribute(name) != is.attribute(name)).collect();
+        moved.sort_unstable();
+        moved.dedup();
+        // (…a motion drawn by as a `transform`)
+        if was.motion != is.motion && !moved.contains(&"transform") {
+            moved.push("transform");
+        }
+        if moved.contains(&"class") {
+            before_attribute_write(self, engine, id, &["class"]);
+        }
+        for name in moved {
+            if let Some(n) = self.get_mut_attribute(id, name) {
+                n.attr_changed(Some(name));
+            }
+        }
+        if let Some(n) = self.get_mut_quietly(id) {
+            n.shown = shown.map(Box::new);
+        }
+        self.mark_retargeted(&[id]);
+    }
     // The element `id`'s namespace prefix becomes `prefix` (and its exact units `units`, where it carries a lone
     // surrogate).
     pub(crate) fn set_prefix(&mut self, id: NodeId, prefix: Option<String>, units: Option<Vec<u16>>) {
@@ -2897,7 +2953,7 @@ impl RealmArena {
     // …those of `retargeted`, the elements whose animations' properties a style flush changed (a CSS animation made or
     // let go, an effect moved) in something a layout reads: each one in a tree a document roots — its own or a shadow tree
     // of it — with its subtree.
-    fn mark_retargeted(&self, retargeted: &[NodeId]) {
+    pub(crate) fn mark_retargeted(&self, retargeted: &[NodeId]) {
         let shown = retargeted.iter().filter(|&&n| self.get(self.shadow_including_root(n)).is_some_and(|r| r.kind == NodeKind::Document)).count();
         if shown > 0 {
             self.mark_shown(shown as u32);
@@ -4641,6 +4697,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::element_references::install(scope, ns);
     crate::svg_geometry::install(scope, ns);
     crate::svg_timelines::install(scope, ns);
+    crate::smil::install(scope, ns);
     crate::svg_text::install(scope, ns);
     crate::svg_values::install(scope, ns);
     crate::cloning::install(scope, ns);
@@ -5813,6 +5870,9 @@ fn attribute_steps(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, names
     if names.iter().any(|n| matches!(*n, "name" | "content")) {
         arena.meta_referrer_steps(id);
         arena.meta_color_scheme_steps(id);
+    }
+    if names.iter().any(|n| matches!(*n, "begin" | "end")) {
+        arena.smil_timing_steps(id);
     }
     arena.note_style_attributes(id, |name| names.contains(&name));
 }
