@@ -104,6 +104,8 @@ RSpec.describe 'hit testing texts and shapes' do
     expect(hits("<div id='w'><b id='k' style='display:contents;pointer-events:none'>ccccc</b></div>", [5, 10])).to eq(['w: w'])
     slot = "<div id='h'>ccccc<i id='i'>iii</i></div><script>h.attachShadow({mode: 'open'}).innerHTML = '<p id=p style=margin:0><slot id=sl></slot></p>'</script>"
     expect(hits(slot, [5, 10], [80, 10])).to eq(['h: h', 'i: i h'])
+    bare = "<div id='h'>ccccc</div><script>const root = h.attachShadow({mode: 'open'}); root.innerHTML = '<slot></slot>'; h.title = root.elementFromPoint(5, 10)?.id</script>"
+    expect(hits(bare + '<script>h.id = h.title</script>', [5, 10])).to eq(['h: h'])
   end
 
   it 'clicks the link a text is out of the box of' do

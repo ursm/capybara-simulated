@@ -883,7 +883,7 @@ impl<'a> Painting<'a> {
         for (layer, _) in found {
             let hit = match layer {
                 Layer::Content(id) if shapes.contains_key(&id) => (id, true),
-                Layer::Text(text) => (text_owner(self.arena, text), false),
+                Layer::Text(text) => (hit_by_text(self.arena, text), false),
                 _ => (layer.node(), false),
             };
             let hit = (crate::geometry::originating_element(self.arena, hit.0), hit.1);
@@ -1148,6 +1148,11 @@ impl<'a> Painting<'a> {
 // The element a text is right in — or the control it is the value of, or the generated box it is in, which it is told by.
 fn text_owner(arena: &RealmArena, text: NodeId) -> NodeId {
     flat_parent(arena, text).filter(|_| arena.get(text).is_some_and(|n| n.kind == NodeKind::Text)).unwrap_or(text)
+}
+// …and the element a hit on it is on: that, but for a text in a slot, the host it is a child of (Chrome and Firefox).
+fn hit_by_text(arena: &RealmArena, text: NodeId) -> NodeId {
+    let parent = arena.parent_of(text).filter(|&p| arena.get(text).is_some_and(|n| n.kind == NodeKind::Text) && arena.get(p).is_some_and(|p| p.kind == NodeKind::Element));
+    parent.unwrap_or_else(|| text_owner(arena, text))
 }
 // The nearest box a text is in, or the one it is the value or the generated text of.
 fn boxed_around(arena: &RealmArena, text: NodeId) -> Option<NodeId> {
