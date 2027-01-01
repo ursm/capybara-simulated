@@ -304,9 +304,10 @@ impl TreeSink for Sink {
         self.push([Operand::Int(OP_COMMENT), Operand::Int(handle as i32), Operand::Str(text.to_string())]);
         handle
     }
-    fn create_pi(&self, _target: StrTendril, data: StrTendril) -> u32 {
-        // (an HTML parse makes none — a `<?…>` is a bogus comment — but the trait asks)
-        self.create_comment(data)
+    fn create_pi(&self, target: StrTendril, data: StrTendril) -> u32 {
+        let handle = self.new_handle(Node::default());
+        self.push([Operand::Int(OP_PI), Operand::Int(handle as i32), Operand::Str(target.to_string()), Operand::Str(data.to_string())]);
+        handle
     }
     fn append(&self, parent: &u32, child: NodeOrText<u32>) {
         let parent = self.insertion_parent(*parent, &child);

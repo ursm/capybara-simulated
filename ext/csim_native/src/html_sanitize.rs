@@ -157,6 +157,10 @@ impl Tree<'_> {
                 let action = if self.rules.comments() { Action::Keep } else { Action::Remove };
                 self.make(h, Node::new(action, step));
             }
+            OP_PI => {
+                let action = if self.rules.allows_instruction(string(&step, 2)) { Action::Keep } else { Action::Remove };
+                self.make(h, Node::new(action, step));
+            }
             OP_APPEND => self.append(h, handle(&step, 2)),
             OP_APPEND_TEXT => self.insert_text((h, None), string(&step, 2)),
             // (…the foster parent as the page's build finds it — but that a table taken out has no parent, and the element

@@ -73,7 +73,7 @@ impl Writer<'_> {
                             self.push(&n.local_name);
                             self.push(" ");
                             self.out.extend_from_slice(&n.data);
-                            self.push(">");
+                            self.push("?>");
                         }
                         // (…a document's doctype: its name alone, no public or system id — HTML §13.3)
                         NodeKind::Other => {
