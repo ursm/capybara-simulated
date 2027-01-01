@@ -752,8 +752,8 @@ fn lone_pseudo_element(text: &str) -> Option<String> {
 // selector names alone (`lone_pseudo_element`), or one the CSS specifications define (CSS Forms 1, Overflow 5, Multicol 2,
 // Pseudo-Elements 4) that no selector here matches, which an effect names all the same (Chrome 159 takes each).
 pub fn effect_pseudo_element(text: &str) -> Option<String> {
-    // (…but a `::cue`, which no element here has: Chrome, Firefox)
-    if let Some(name) = lone_pseudo_element(text).filter(|name| name != "cue") {
+    // (…but a `::cue`, which no element here has, and a `::-webkit-…` — but Chrome takes a scroll bar's: Chrome, Firefox)
+    if let Some(name) = lone_pseudo_element(text).filter(|name| name != "cue" && !name.starts_with("-webkit-")) {
         return Some(format!("::{name}{}", argument(text, &name)));
     }
     let lower = text.to_ascii_lowercase();
