@@ -320,6 +320,7 @@
 - The line feed that ends a text in an editing host stays as the text before it is typed over.
 - `execCommand('outdent')` leaves the part of a `<blockquote>` that stays its attributes and the elements its lines are in, and takes
   the `<br>` that ends a line out with it; an alignment leaves a `<center>` in place.
+- A click on an image with a `usemap` is the click of the `<area>` under it: the link of a shape is followed, and hears the events.
 
 ### Navigation
 

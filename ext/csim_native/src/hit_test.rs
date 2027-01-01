@@ -1520,11 +1520,12 @@ pub(crate) fn painting_in<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask: im
     })
 }
 
-// __dom.hitTest(x, y) -> the topmost element a hit at the viewport point lands on (`Painting::hit`), or null.
+// __dom.hitTest(x, y) -> the topmost element a hit at the viewport point lands on (`Painting::hit`), or null — of an image
+// with a map, the area of it there (image_map.rs).
 fn hit_test_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let [x, y] = [0, 1].map(|k| args.get(k).number_value(scope).unwrap_or(f64::NAN));
     let cid = crate::dom::realm_id(scope);
-    let hit = topmost(scope, cid, x, y);
+    let hit = topmost(scope, cid, x, y).map(|hit| crate::image_map::pointed(crate::dom::realm(scope, cid), hit, x, y));
     rv.set(crate::dom::node_value(scope, hit));
 }
 // The topmost element a hit at the point of realm `cid`'s viewport lands on (`Painting::hit`), none for none: the last one asked
@@ -1595,7 +1596,7 @@ fn elements_from_point_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
 // __dom.pointerTarget(nid, x, y) -> what the driver's pointer aimed at the element `nid` at the viewport point lands on —
 // the event's real target, as WebDriver's element click's is — where that is inside it in the flat tree (a closed
 // details' summary, a button's icon, a node in its shadow tree), or the element has no size or is clipped away there; the
-// element itself otherwise.
+// element itself otherwise. (…on the area of an image map there, where that is an image with one: image_map.rs)
 fn pointer_target_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(target) = crate::dom::nid_arg(scope, &args, 0) else { return rv.set_null() };
     let [x, y] = [1, 2].map(|k| args.get(k).number_value(scope).unwrap_or(f64::NAN));
@@ -1608,8 +1609,8 @@ fn pointer_target_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
         let sizeless = |p: &Painting<'_>| crate::geometry::rendered_box(p.arena, target).is_some_and(|[_, _, w, h]| w <= 0.0 || h <= 0.0);
         (inside || (in_page && (sizeless(p) || clipped_away(p.arena, target) || p.clipped_off(target, x, y)))).then_some(hit)
     });
-    let at = at.flatten();
-    rv.set(crate::dom::node_value(scope, Some(at.unwrap_or(target))));
+    let at = crate::image_map::pointed(crate::dom::realm(scope, cid), at.flatten().unwrap_or(target), x, y);
+    rv.set(crate::dom::node_value(scope, Some(at)));
 }
 // __dom.clickRefusal(nid, x, y, sized, clipped) -> why an element click aimed at the element at the viewport point is
 // refused ("element not interactable"), or undefined where it is not: it is in a box hidden for where its anchor is
