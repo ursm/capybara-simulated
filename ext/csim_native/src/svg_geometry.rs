@@ -995,12 +995,13 @@ fn is_own_data(data: &SVGPathData) -> bool {
 fn attribute_data(n: &NodeData) -> &str {
     n.plain_attr("d").unwrap_or("")
 }
+// …that attribute's data, where the style `s` is of it.
+pub(crate) fn styled_data<'a>(n: &'a NodeData, s: &ComputedValues) -> Option<&'a str> {
+    matches!(&s.get_svg().d, DProperty::Path(data) if is_own_data(data)).then(|| attribute_data(n))
+}
 // The computed `d` of the element `n`, of style `s`.
 pub(crate) fn computed_path(n: &NodeData, s: &ComputedValues) -> DProperty {
-    match &s.get_svg().d {
-        DProperty::Path(data) if is_own_data(data) => written_path(attribute_data(n)),
-        d => d.clone(),
-    }
+    styled_data(n, s).map_or_else(|| s.get_svg().d.clone(), written_path)
 }
 // The path an attribute's data `text` says, up to where that is in error: no path none.
 pub(crate) fn written_path(text: &str) -> DProperty {

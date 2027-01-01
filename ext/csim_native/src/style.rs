@@ -367,6 +367,8 @@ pub(crate) struct StyleEngine {
     pub(crate) containers: crate::container_queries::Containers,
     // The pseudo-elements whose style has animated values in it, as it was last made (`pseudo_animation_declarations`).
     animated_pseudos: RefCell<rustc_hash::FxHashSet<waapi::Target>>,
+    // The `d` each element had whose style was of it, since written, as the document was last styled: what a transition goes from.
+    paths_before: rustc_hash::FxHashMap<NodeId, String>,
     // The rule of each element that SVG's animation elements style (smil_style.rs).
     pub(crate) smil_rules: rustc_hash::FxHashMap<NodeId, crate::smil_style::Rule>,
     // The lazy pseudo-elements a rule of the page's names, of those its style can animate (`STYLE_ANIMATED`), as of the last
@@ -896,6 +898,7 @@ impl StyleEngine {
             held_back: RefCell::default(),
             containers: Default::default(),
             animated_pseudos: Default::default(),
+            paths_before: Default::default(),
             smil_rules: Default::default(),
             lazy_ruled: Vec::new(),
             first_line_ruled: false,
@@ -1012,6 +1015,7 @@ impl StyleEngine {
         self.animation_tasks.borrow_mut().clear();
         self.containers = Default::default();
         self.animated_pseudos.borrow_mut().clear();
+        self.paths_before.clear();
         self.smil_rules.clear();
         self.lazy_visited.borrow_mut().clear();
         self.lazy_styles.clear();
@@ -1913,6 +1917,12 @@ impl StyleEngine {
             }
             return;
         }
+        if names.contains(&"d") {
+            if let Some(data) = primary_style(arena, id).and_then(|style| crate::svg_geometry::styled_data(node, &style)) {
+                self.paths_before.entry(id).or_insert_with(|| data.to_owned());
+            }
+            self.web_animations.target_rewritten(id);
+        }
         let Some(slot) = arena.existing_style_slot(id) else { return };
         self.lang_written |= names.iter().any(|&name| matches!(name, "lang" | "xml:lang"));
         let this: *const StyleEngine = self;
@@ -2675,7 +2685,7 @@ impl StyleEngine {
             .collect();
         if let (Some(easing), Some(target)) = (&effect.implicit_easing, &effect.target) {
             let base = style.as_ref().map(|style| self.base_style(arena, target, style));
-            self.fill_keyframes(effect, base.as_deref(), writing_mode, &style_traits::ToCss::to_css_string(easing), |offset| place(offset, true), &mut frames);
+            self.fill_keyframes(arena, effect, base.as_deref(), writing_mode, &style_traits::ToCss::to_css_string(easing), |offset| place(offset, true), &mut frames);
         }
         frames
     }
@@ -2686,6 +2696,7 @@ impl StyleEngine {
     #[allow(clippy::too_many_arguments)]
     fn fill_keyframes(
         &self,
+        arena: &RealmArena,
         effect: &waapi::Effect,
         base: Option<&ComputedValues>,
         writing_mode: WritingMode,
@@ -2712,7 +2723,8 @@ impl StyleEngine {
             if missing.is_empty() {
                 continue;
             }
-            let value = |id: &&OwnedPropertyDeclarationId| Some(declaration_text(&AnimationValue::from_computed_values(id.as_borrowed(), base?)?.uncompute()));
+            let node = effect.target.as_ref().map(|target| target.node);
+            let value = |id: &&OwnedPropertyDeclarationId| Some(declaration_text(&animation_value(arena, node?, id.as_borrowed(), base?)?.uncompute()));
             let missing: Vec<(String, String)> = missing.iter().filter_map(|id| Some((id.as_borrowed().name().to_string(), value(id)?))).collect();
             let here = Some(waapi::Offset::At(end));
             let takes = |f: &&mut KeyframeText| f.offset == here && f.easing == easing && f.composite.as_deref().is_none_or(|c| c == "replace");
@@ -3193,7 +3205,7 @@ impl StyleEngine {
                 }
             }
             for (id, _, base_value) in &mut computed.properties {
-                *base_value = AnimationValue::from_computed_values(id.as_borrowed(), &base);
+                *base_value = animation_value(arena, target.node, id.as_borrowed(), &base);
             }
             (computed, refers)
         });
@@ -3384,6 +3396,7 @@ impl StyleEngine {
     fn update_animations(&mut self, arena: &RealmArena) {
         self.redisplayed.borrow_mut().clear();
         let tasks = std::mem::take(&mut *self.animation_tasks.borrow_mut());
+        let paths = std::mem::take(&mut self.paths_before);
         for task in crate::container_queries::joined(tasks) {
             let target = task.target();
             if task.tasks.contains(UpdateAnimationsTasks::CSS_ANIMATIONS) {
@@ -3394,7 +3407,8 @@ impl StyleEngine {
                 let running = self.web_animations.transitioning_properties(&target);
                 let (listed, changes) = match (&task.before_change_style, &task.after_change_style) {
                     (Some(before), Some(after)) if is_rendered(arena, &self.lazy_styles, &target) => {
-                        transition_changes(before, after, &running)
+                        let path = paths.get(&target.node).map(|data| crate::svg_geometry::written_path(data));
+                        transition_changes(arena, target.node, before, after, path, &running)
                     },
                     _ => Default::default(),
                 };
@@ -4630,13 +4644,25 @@ impl AnimationTask {
     }
 }
 
+// The value of `property` in the style `style` of the element `node`, as an animation goes from it.
+pub(crate) fn animation_value(arena: &RealmArena, node: NodeId, property: PropertyDeclarationId, style: &ComputedValues) -> Option<AnimationValue> {
+    match property {
+        PropertyDeclarationId::Longhand(LonghandId::D) => Some(AnimationValue::D(crate::svg_geometry::computed_path(arena.get(node)?, style))),
+        _ => AnimationValue::from_computed_values(property, style),
+    }
+}
+
 // The properties the after-change style's `transition-property` lists (physical, the last item naming each deciding
 // its duration, delay, timing function and behavior), and what the style change did to each (css-transitions-1 §3):
 // its values before and after — asked only where the change can have moved it or the element transitions it already
-// (`transitioning`), for `transition: all` names every property there is.
+// (`transitioning`), for `transition: all` names every property there is. (`path`: what the `d` of `node` was in the one
+// before, where its attribute said it and was written since.)
 fn transition_changes(
+    arena: &RealmArena,
+    node: NodeId,
     before: &ComputedValues,
     after: &ComputedValues,
+    path: Option<style::values::specified::svg::DProperty>,
     transitioning: &[OwnedPropertyDeclarationId],
 ) -> (PropertyDeclarationIdSet, Vec<TransitionChange>) {
     let ui = after.get_ui();
@@ -4649,13 +4675,12 @@ fn transition_changes(
         if !listed.insert(property) {
             continue;
         }
-        if AnimationValue::same_in(property, before, after) && !transitioning.iter().any(|p| p.as_borrowed() == property)
-        {
+        let path = path.as_ref().filter(|_| property == PropertyDeclarationId::Longhand(LonghandId::D));
+        if path.is_none() && AnimationValue::same_in(property, before, after) && !transitioning.iter().any(|p| p.as_borrowed() == property) {
             continue;
         }
-        let (Some(from), Some(to)) =
-            (AnimationValue::from_computed_values(property, before), AnimationValue::from_computed_values(property, after))
-        else {
+        let from = path.map_or_else(|| animation_value(arena, node, property, before), |path| Some(AnimationValue::D(path.clone())));
+        let (Some(from), Some(to)) = (from, animation_value(arena, node, property, after)) else {
             continue;
         };
         let i = item.index;

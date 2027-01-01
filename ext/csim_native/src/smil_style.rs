@@ -17,7 +17,7 @@ use crate::animations::Target;
 use crate::dom::{NodeId, RealmArena};
 use crate::smil::StyledBy;
 use crate::smil_values::Domain;
-use crate::style::{StyleEngine, primary_style, same_style};
+use crate::style::{animation_value, StyleEngine, primary_style, same_style};
 
 // The rule of an element, and what it was made of.
 pub(crate) struct Rule {
@@ -136,10 +136,7 @@ impl StyleEngine {
                     Err(longhand) => longhand.as_longhand().into_iter().collect(),
                 };
                 let declared = |text: &str| Some(self.declared_hints(&[(name, text.to_owned())], true)).filter(|block| !block.is_empty());
-                let computed = |id| match id {
-                    LonghandId::D => Some(AnimationValue::D(crate::svg_geometry::computed_path(arena.get(target.node)?, &base))),
-                    id => AnimationValue::from_computed_values(PropertyDeclarationId::Longhand(id), &base),
-                };
+                let computed = |id| animation_value(arena, target.node, PropertyDeclarationId::Longhand(id), &base);
                 let own = ids.iter().copied().map(computed).collect::<Option<Vec<_>>>();
                 let domain = Longhands { ids, declared: &declared, compute: &compute, context: &context };
                 let mut shown = None;
