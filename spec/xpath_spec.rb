@@ -109,23 +109,31 @@ RSpec.describe 'XPath' do
     expect(got).to eq([true, 1])
   end
 
-  # id() searches the tree the context node is in — the REC's document is the data model's root node — so a detached
-  # tree's own root is found (Firefox: 1; Chrome searches the node document instead, 0).
-  it "finds the root of a detached tree by id(), and rounds a negative half to -0" do
-    s = session_with('')
+  # XPath 1.0 §4.1's id() "selects elements by their unique ID", which are a document's: what is in no document asks its
+  # node document (Chrome 159; Firefox 162 searches the detached tree, which the REC knows nothing of).
+  it "selects by id() in the node document of a detached node, and in its own shadow tree" do
+    s = session_with('<p id="target"></p><div id="host"></div>')
     got = s.evaluate_script(<<~'JS')
       (() => {
-        const root = document.createElement('div');
-        root.id = 'droot';
-        root.innerHTML = '<p><i></i></p>';
-        const i = root.querySelector('i');
-        return [
-          document.evaluate('count(id("droot"))', i, null, XPathResult.NUMBER_TYPE, null).numberValue,
-          document.evaluate('1 div round(-0.5)', document, null, XPathResult.NUMBER_TYPE, null).numberValue === -Infinity
-        ];
+        const names = (expression, node) => {
+          const r = document.evaluate(expression, node, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+          return Array.from({length: r.snapshotLength}, (_, i) => r.snapshotItem(i).nodeName).sort().join();
+        };
+        const root = document.createElement('div'), attr = document.createAttribute('a');
+        root.innerHTML = '<b id="target"></b><i id="only"></i>';
+        const shadow = document.getElementById('host').attachShadow({mode: 'open'});
+        shadow.innerHTML = '<u id="target"></u>';
+        return [names('id("target") | . | *', root), names('id("only")', root), names('id("target") | .', attr),
+                names('id("target")', shadow.firstChild),
+                document.evaluate('id("target") | .', attr, null, XPathResult.UNORDERED_NODE_SNAPSHOT_TYPE, null).snapshotLength];
       })()
     JS
-    expect(got).to eq([1, true])
+    expect(got).to eq(['B,DIV,I,P', '', 'P,a', 'U', 2])
+  end
+
+  it 'rounds a negative half to -0' do
+    s = session_with('')
+    expect(s.evaluate_script("document.evaluate('1 div round(-0.5)', document, null, XPathResult.NUMBER_TYPE, null).numberValue === -Infinity")).to be(true)
   end
 
   # An unprefixed test in an HTML document names the HTML namespace, ASCII-lowercased and then compared exactly (HTML
@@ -214,13 +222,13 @@ RSpec.describe 'XPath' do
         const same = (expression) => { const r = value(expression); return [r.iterateNext() === a, r.iterateNext()]; };
         const none = (expression) => value(expression).iterateNext();
         return [
-          same('.'), same('/'), same('self::node()'), none('..'), none('@*'), none('//p'), none('following::*'), none('id("p")'),
+          same('.'), same('/'), same('self::node()'), none('..'), none('@*'), none('//p'), none('following::*'), none('id("p")').nodeName,
           value('string(.)').stringValue === a.value, value('name()').stringValue, value('namespace-uri()').stringValue, value('count(/)').numberValue,
           a.ownerElement, document.evaluate('.', a, null, 9).singleNodeValue === a
         ];
       })()
     JS
-    expect(got).to eq([[true, nil], [true, nil], [true, nil], nil, nil, nil, nil, nil, true, 'x:zz', 'urn:x', 1, nil, true])
+    expect(got).to eq([[true, nil], [true, nil], [true, nil], nil, nil, nil, nil, 'P', true, 'x:zz', 'urn:x', 1, nil, true])
   end
 
   it "throws in the caller's realm for a context node of another's" do

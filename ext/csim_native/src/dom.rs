@@ -6739,15 +6739,15 @@ fn xpath_evaluate(
     let attr_key = args.get(2).is_string().then(|| args.get(2).to_rust_string_lossy(scope));
     // (…an attribute of no element held, as it is evaluated, by a node of no kind)
     let detached = v8::Local::<v8::Array>::try_from(args.get(5)).ok().zip(attr_key.as_ref()).map(|(of, key)| {
-        let [object, ns, local, value] = std::array::from_fn(|i| of.get_index(scope, i as u32).unwrap_or_else(|| v8::undefined(scope).into()));
+        let [object, ns, local, value, document] = std::array::from_fn(|i| of.get_index(scope, i as u32).unwrap_or_else(|| v8::undefined(scope).into()));
         let ns = (!ns.is_null_or_undefined()).then(|| [utf16_arg(scope, ns), utf16_arg(scope, local)]);
         let mut holder = NodeData::of_kind(NodeKind::Other, Vec::new());
         let (text, exact) = read_v8_value(scope, value);
         holder.set_attr_full(key, text, exact);
         holder.set_attr_record(key, ns.as_ref().map(|[ns, local]| (&ns[..], &local[..])));
-        (object, realm(scope, cid).create(holder, None))
+        (object, realm(scope, cid).create(holder, None), crate::node_handle::nid_of(scope, document))
     });
-    let holder = detached.map(|(_, holder)| holder);
+    let holder = detached.map(|(_, holder, _)| holder);
     let Some(id) = holder.or_else(|| nid_arg(scope, &args, 1)).filter(|&id| dom(scope).arena.get(id).is_some()) else {
         return crate::clone::throw_named(scope, "NotSupportedError", "The context node is in a tree that is gone.");
     };
@@ -6759,7 +6759,7 @@ fn xpath_evaluate(
     // (…in the context node's document: an HTML document's name tests fold case)
     let doc = match dom(scope).arena.get(id) {
         Some(n) if n.kind == NodeKind::Document => Some(id),
-        _ => crate::editing::document_of(scope, id).and_then(|doc| crate::node_handle::nid_of(scope, doc.into())),
+        _ => detached.map_or_else(|| node_document(scope, id), |(_, _, document)| document),
     };
     let html = doc.is_some() && dom(scope).arena.document_mode(doc).1;
     let mut namespaces = std::collections::HashMap::new();
@@ -6780,7 +6780,7 @@ fn xpath_evaluate(
         },
         None => crate::xpath::XNode::Node(id),
     };
-    let answer = crate::xpath::evaluate(arena, &text, context, html, &namespaces, result_type);
+    let answer = crate::xpath::evaluate(arena, &text, context, doc, html, &namespaces, result_type);
     // (…the node-set as (node, key) pairs, read while the arena is borrowed)
     let answer = answer.map(|a| match a {
         crate::xpath::Answer::Nodes(nodes) => {
@@ -6800,22 +6800,25 @@ fn xpath_evaluate(
     }
     let (made, value, keys): (_, v8::Local<v8::Value>, v8::Local<v8::Value>) = match answer {
         Err(crate::xpath::XError::Syntax(m) | crate::xpath::XError::Type(m) | crate::xpath::XError::Namespace(m)) => return crate::clone::throw_type_error(scope, &m),
-        // (…the one node of its tree, where the attribute is of no element)
-        Ok(Err(pairs)) if let Some((object, _)) = detached => {
-            let nodes = v8::Array::new_with_elements(scope, &vec![object; pairs.len()]).into();
-            (crate::xpath::UNORDERED_NODE_ITERATOR_TYPE, nodes, v8::undefined(scope).into())
-        }
         Ok(Err(pairs)) => {
             let ids: Vec<NodeId> = pairs.iter().map(|&(n, _)| n).collect();
-            let keys: Vec<v8::Local<v8::Value>> = pairs
+            let mut keys: Vec<v8::Local<v8::Value>> = pairs
                 .iter()
                 .map(|(_, key)| match key.as_deref().and_then(|k| v8::String::new(scope, k)) {
                     Some(k) => k.into(),
                     None => v8::null(scope).into(),
                 })
                 .collect();
+            let nodes = nodes_value(scope, cid, &ids);
+            // (…an attribute of no element as it is itself, no element's attribute of its key)
+            if let Some(((object, holder, _), nodes)) = detached.zip(v8::Local::<v8::Array>::try_from(nodes).ok()) {
+                for at in (0..ids.len()).filter(|&at| ids[at] == holder) {
+                    nodes.set_index(scope, at as u32, object);
+                    keys[at] = v8::null(scope).into();
+                }
+            }
             let keys = v8::Array::new_with_elements(scope, &keys).into();
-            (crate::xpath::UNORDERED_NODE_ITERATOR_TYPE, nodes_value(scope, cid, &ids), keys)
+            (crate::xpath::UNORDERED_NODE_ITERATOR_TYPE, nodes, keys)
         }
         Ok(Ok(crate::xpath::Answer::Number(n))) => (crate::xpath::NUMBER_TYPE, v8::Number::new(scope, n).into(), v8::undefined(scope).into()),
         Ok(Ok(crate::xpath::Answer::Bool(b))) => (crate::xpath::BOOLEAN_TYPE, v8::Boolean::new(scope, b).into(), v8::undefined(scope).into()),

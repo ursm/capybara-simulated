@@ -377,6 +377,7 @@
   but not `<?xml … ?>`. It has `getAttribute()` and `setAttribute()`, and a sanitizer's `processingInstructions` tells which stay.
 - `innerHTML` writes a processing instruction with its `?>`, and its `setAttribute()` refuses a name or a value XML has none of.
 - A custom element or a frame the parser puts into an element a script has taken out of the page is not connected, and loads nothing.
+- XPath's `id()` searches the document of a node that is in none, and the results of an attribute of no element take other nodes.
 
 ### Content Security Policy
 
