@@ -882,7 +882,10 @@ mod tests {
 
     #[test]
     fn conditions_are_parsed_one_by_one() {
-        assert_eq!(conditions("foo bar; 3s;+ 1s; -1s;1s 2s;indefinite;"), [Condition::Offset(s(3.0)), Condition::Offset(s(1.0)), Condition::Offset(s(-1.0))]);
+        assert_eq!(
+            conditions("foo bar; 3s;+ 1s; -1s;1s 2s;indefinite;"),
+            [Condition::Offset(s(3.0)), Condition::Offset(s(1.0)), Condition::Offset(s(-1.0)), Condition::Indefinite]
+        );
         assert_eq!(
             conditions("a.end + 1s;a\\-b\\.c.begin;a-b.end"),
             [Condition::Sync { base: "a".into(), edge: Edge::End, offset: s(1.0) }, Condition::Sync { base: "a-b.c".into(), edge: Edge::Begin, offset: s(0.0) }]
