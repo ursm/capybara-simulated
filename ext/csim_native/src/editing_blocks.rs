@@ -114,9 +114,9 @@ impl Draft<'_, '_> {
         let mut made: Option<NodeId> = None;
         while self.children(scope, item).iter().any(|&c| self.is_html(scope, c, &LISTS)) {
             let child = *self.children(scope, item).last()?;
-            let blank = self.is_text(scope, child) && self.ask(scope, |t| t.is_blank(child));
+            let hidden = self.ask(scope, |t| t.is_between_items(child));
             let index = self.index(scope, item) + 1;
-            if self.is_html(scope, child, &LISTS) || (made.is_none() && blank) {
+            if self.is_html(scope, child, &LISTS) || (made.is_none() && hidden) {
                 made = None;
                 let parent = self.parent(scope, item)?;
                 self.move_to(scope, child, parent, index)?;
@@ -196,12 +196,11 @@ impl Draft<'_, '_> {
                     let list = t.arena.parent_of(comment).filter(|&p| t.is_html(p, &LISTS))?;
                     let held = t.children(list);
                     let end = if last { held.last() } else { held.first() };
-                    (end == Some(&comment)).then_some((at, list))
+                    (end == Some(&comment) && !t.is_list_beside(list, if last { 1 } else { -1 })).then_some((at, list))
                 })
             }) {
-                let (parent, index) = (self.parent(scope, list)?, self.index(scope, list));
                 let comment = comments.swap_remove(at);
-                self.move_to(scope, comment, parent, if last { index + 1 } else { index })?;
+                self.put_beside(scope, comment, list, if last { 1 } else { -1 })?;
             }
         }
         Some(())
@@ -252,7 +251,6 @@ impl Draft<'_, '_> {
     fn take_out(&mut self, scope: &mut Scope<'_, '_>, nodes: &[NodeId]) -> Option<()> {
         let items = self.trimmed(scope, nodes);
         let (Some(&first), Some(&last)) = (items.first(), items.last()) else { return Some(()) };
-        let list = self.parent(scope, first)?;
         // (…none where something else is on that side, nearest first)
         let [before, after] = self.ask(scope, |t| {
             [(first, -1), (last, 1)].map(|(end, step)| {
@@ -262,14 +260,8 @@ impl Draft<'_, '_> {
         });
         match (before, after) {
             (Some(before), Some(after)) => before.into_iter().chain(after).try_for_each(|n| self.remove(scope, n))?,
-            (Some(before), None) => before.into_iter().try_for_each(|n| {
-                let index = self.index(scope, last) + 1;
-                self.move_to(scope, n, list, index)
-            })?,
-            (None, Some(after)) => after.into_iter().try_for_each(|n| {
-                let index = self.index(scope, first);
-                self.move_to(scope, n, list, index)
-            })?,
+            (Some(before), None) => before.into_iter().try_for_each(|n| self.put_beside(scope, n, last, 1))?,
+            (None, Some(after)) => after.into_iter().try_for_each(|n| self.put_beside(scope, n, first, -1))?,
             (None, None) => {}
         }
         let values = self.record_values(scope, items);
@@ -1180,6 +1172,13 @@ impl Terms<'_> {
     fn is_list_in(&self, node: NodeId, name: &str) -> bool {
         let holder = self.ancestors(node).find(|&a| !self.is_html(a, &["li", "ol", "ul"]));
         self.parent_is_html(node, &["li"]) && holder.is_some_and(|holder| self.is_html(holder, &[name]) && self.is_editable(holder))
+    }
+    // Whether a list of the kind of `list` is next to it on the side `step`, with no more between than white space, comments and
+    // lists of those alone: one a comment taken out of `list` would keep apart from it.
+    fn is_list_beside(&self, list: NodeId, step: isize) -> bool {
+        let is_empty = |n: NodeId| self.is_between_items(n) || self.is_html(n, &LISTS) && self.children(n).iter().all(|&c| self.is_between_items(c));
+        let beside = std::iter::successors(self.arena.sibling(list, step), |&n| self.arena.sibling(n, step)).find(|&n| !is_empty(n));
+        beside.is_some_and(|n| LISTS.iter().any(|&tag| self.is_html(n, &[tag]) && self.is_html(list, &[tag])))
     }
     // Whether `id` is what may be written round the items of a list: white space or a comment.
     pub(crate) fn is_between_items(&self, id: NodeId) -> bool {

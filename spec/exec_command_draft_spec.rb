@@ -614,6 +614,9 @@ RSpec.describe "execCommand's draft algorithms" do
     ['<ol><li>y</li><li>[x]</li></ol><!--a-->', [%w[insertUnorderedList]], '<ol><li>y</li></ol><ul><li>x</li></ul><!--a-->', 'CF'],
     ['<p>[x</p><!--a--><p>y]</p><!--b-->', [%w[insertOrderedList]], '<ol><li>x</li><!--a--><li>y</li></ol><!--b-->'],
     ['<ol><li>p</li></ol><p>[x</p><!--a--><p>y]</p>', [%w[insertOrderedList]], '<ol><li>p</li><li>x</li><!--a--><li>y</li></ol>'],
+    ['<p>[a</p><!--a--><p>c]<br>d</p>', [%w[insertUnorderedList], %w[insertOrderedList]], '<ol><li>a</li><!--a--><li>c</li></ol><p>d</p>'],
+    ['<ol><li>c</li><li>[e</li><!--a--></ol><!--b--><div>f]</div>', [%w[insertUnorderedList], %w[insertOrderedList]], '<ol><li>c</li><li>e</li><!--a--><!--b--><li>f</li></ol>'],
+    ['<ol><li>a</li></ol><!--a--><p>[x]</p>', [%w[insertUnorderedList], %w[insertOrderedList]], '<ol><li>a</li></ol><!--a--><ol><li>x</li></ol>', 'F'],
     ['<p>a<br>[b<br><!--a-->c]</p>', [%w[insertOrderedList], %w[insertOrderedList]], '<p>a</p>b<!--a--><br>c'],
     ['<b>a</b>[b<!--a-->c]', [%w[bold]], '<b>ab<!--a-->c</b>', 'C']
   )
@@ -622,7 +625,12 @@ RSpec.describe "execCommand's draft algorithms" do
     ['<ul><li>x</li>{<!--a--><li>y]</li><li>z</li></ul>', [%w[insertUnorderedList]], '<ul><li>x</li><!--a--></ul>y<ul><li>z</li></ul>', 'F'],
     ['<ul><li>[x</li><!--a-->}<li>y</li></ul>', [%w[insertUnorderedList]], 'x<ul><!--a--><li>y</li></ul>', 'F'],
     ['<ul><li>x</li>{<!--a-->}<li>y</li></ul>', [%w[insertUnorderedList]], '<ul><li>x</li><!--a--><li>y</li></ul>', 'F'],
-    ['<ul>{<!--a-->}<li>y</li></ul>', [%w[outdent]], '<ul><!--a--><li>y</li></ul>', 'F']
+    ['<ul>{<!--a-->}<li>y</li></ul>', [%w[outdent]], '<ul><!--a--><li>y</li></ul>', 'F'],
+    ['<ol><!--a-->{<li>b</li>}<li>c</li></ol>', [%w[outdent], %w[bold]], '<b>b</b><ol><!--a--><li>c</li></ol>', 'F'],
+    ['<ol><!--a-->{<li>b</li>}<li>c</li></ol>', [%w[outdent], %w[insertText Q]], 'Q<ol><!--a--><li>c</li></ol>', 'F'],
+    ['<ol><li>b</li>{<li>c</li>}<!--a--></ol><p>z</p>', [%w[outdent], %w[insertText Q]], '<ol><li>b</li><!--a--></ol>Q<p>z</p>', 'F'],
+    ['<ol><li>[a<ul><li><p>c</p></li></ul></li><li>d]</li><!--a--></ol>', [%w[outdent], %w[outdent]], 'a<p>c</p><!--a-->d'],
+    ['<ol><li>x<ol><li>[g]</li></ol><!--a--></li></ol>', [%w[outdent]], '<ol><li>x</li><li>g</li><!--a--></ol>']
   )
   shapes(
     'makes a list with no item in it one of the other kind, and leaves what it holds as it is',

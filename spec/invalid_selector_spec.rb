@@ -145,6 +145,7 @@ RSpec.describe 'an invalid selector' do
       'p::details-content::cue(b)'        => nil,
       'li::before::marker'                => 'li::before::marker',
       'p::details-content::after::marker' => 'p::details-content::after::marker',
+      'li::before::marker::marker'        => nil,
       'li::before::after'                 => nil,
       'li::marker::before'                => nil
     }

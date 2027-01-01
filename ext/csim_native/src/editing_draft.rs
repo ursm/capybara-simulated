@@ -184,6 +184,19 @@ impl<'s, 'a> Draft<'s, 'a> {
         self.changed();
         Some(())
     }
+    // `comment` taken to the side `step` of `node`, the points beside either staying with `node`.
+    pub(crate) fn put_beside(&mut self, scope: &mut Scope<'_, '_>, comment: NodeId, node: NodeId, step: isize) -> Option<()> {
+        self.remove(scope, comment)?;
+        if step > 0 {
+            return self.insert_after(scope, comment, node);
+        }
+        let start = (self.parent(scope, node)?, self.index(scope, node));
+        self.insert_before(scope, comment, node)?;
+        for point in self.points.iter_mut().filter(|p| **p == start) {
+            point.1 += 1;
+        }
+        Some(())
+    }
     pub(crate) fn move_to_end(&mut self, scope: &mut Scope<'_, '_>, node: NodeId, parent: NodeId) -> Option<()> {
         self.move_to(scope, node, parent, u32::MAX)
     }
@@ -532,8 +545,9 @@ impl<'s, 'a> Draft<'s, 'a> {
             None => Some(element),
         }
     }
+    // (…none after a comment that no line comes before)
     fn break_after(&mut self, scope: &mut Scope<'_, '_>, node: NodeId, precedes: bool) -> Option<()> {
-        if precedes && !self.ask(scope, |t| t.precedes_line_break(node)) {
+        if precedes && !self.ask(scope, |t| t.precedes_line_break(node) || t.is_comment(node) && t.follows_line_break(node)) {
             let br = self.element(scope, "br");
             self.insert_after(scope, br, node)?;
         }
