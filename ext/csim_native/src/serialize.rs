@@ -246,7 +246,7 @@ fn preferred_prefix(map: &PrefixMap, ns: &str, preferred: Option<&str>) -> Optio
 }
 
 // The XML `Char` production over code units: a valid surrogate pair, or a permitted BMP unit.
-fn xml_chars(units: &[u16]) -> bool {
+pub(crate) fn xml_chars(units: &[u16]) -> bool {
     let mut i = 0;
     while i < units.len() {
         let c = units[i];

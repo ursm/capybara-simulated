@@ -1195,6 +1195,8 @@ pub(crate) struct RealmArena {
     pub(crate) sheet_epoch: u32,
     // Each element's nonce, once its `nonce` attribute was written or the element cloned with one (nonce.rs).
     pub(crate) nonces: rustc_hash::FxHashMap<NodeId, Vec<u16>>,
+    // The markers a `<template for>` finds (content_patching.rs).
+    pub(crate) markers: crate::content_patching::Markers,
     // Each dialog's return value, once a close or a script gave it one (dialogs.rs).
     pub(crate) dialog_return_values: rustc_hash::FxHashMap<NodeId, Vec<u16>>,
     // …and what a request to close it holds until it closes it (dialogs.rs `RequestClose`).
@@ -2428,7 +2430,15 @@ impl RealmArena {
 
     // Put `data` in a free slot (reusing a recycled index when one is listed, else growing), returning
     // its NodeId at the slot's CURRENT generation. A recycled slot's gen was already bumped at free.
-    pub(crate) fn alloc(&mut self, mut data: NodeData) -> NodeId {
+    pub(crate) fn alloc(&mut self, data: NodeData) -> NodeId {
+        let marker = crate::content_patching::is_marker(&data);
+        let id = self.take_slot(data);
+        if marker {
+            self.note_marker(id);
+        }
+        id
+    }
+    fn take_slot(&mut self, mut data: NodeData) -> NodeId {
         self.mutations += 1;
         if data.is_html_named("base") {
             self.base_elements += 1;
@@ -2498,6 +2508,9 @@ impl RealmArena {
         }
         if self.get(id).is_some_and(|n| n.is_html_named("details")) {
             self.details_elements = self.details_elements.saturating_sub(1);
+        }
+        if self.get(id).is_some_and(crate::content_patching::is_marker) {
+            self.markers.forget(id);
         }
         self.id_index.get_mut().forget(id);
         self.ce_reactions.forget_node(id);
@@ -5394,6 +5407,7 @@ pub(crate) fn splice_data(scope: &mut v8::PinScope<'_, '_>, id: NodeId, offset: 
         had_text = !node.data.is_empty();
         node.data.splice(offset..offset + count, units.iter().copied());
     }
+    arena.note_marker(id);
     text_changed(arena, engine, id, had_text);
 }
 // …`node`'s (the object): the node's data, or `appended` to it. Whether that changed it.
@@ -5416,6 +5430,7 @@ pub(crate) fn write_data_of(scope: &mut v8::PinScope<'_, '_>, node: v8::Local<'_
                 node.data = units;
             }
         }
+        arena.note_marker(id);
         text_changed(arena, engine, id, had_text);
     }
     if let Some(p) = arena.parent_of(id) {

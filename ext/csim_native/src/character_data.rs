@@ -14,6 +14,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "splitText", split_text_op);
     crate::dom::register(scope, ns, "normalize", normalize_op);
     crate::dom::register(scope, ns, "xmlName", xml_name_op);
+    crate::dom::register(scope, ns, "xmlChars", xml_chars_op);
     crate::dom::register(scope, ns, "pseudoAttributes", pseudo_attributes_op);
     crate::dom::register(scope, ns, "pseudoAttributesData", pseudo_attributes_data_op);
 }
@@ -62,9 +63,9 @@ pub(crate) fn pseudo_attributes(s: &[u16]) -> Option<Vec<(Vec<u16>, Vec<u16>)>> 
         i = end + 1;
     }
 }
-// …a value decoded: none where it holds a `<` or a reference that is no legal one.
+// …a value decoded: none where it holds a `<`, a character XML has none of, or a reference that is no legal one.
 fn pseudo_attribute_value(raw: &[u16]) -> Option<Vec<u16>> {
-    if raw.contains(&u16::from(b'<')) {
+    if raw.contains(&u16::from(b'<')) || !crate::serialize::xml_chars(raw) {
         return None;
     }
     let mut out = Vec::with_capacity(raw.len());
@@ -112,6 +113,11 @@ fn units_arg(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>) 
 fn xml_name_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let s = units_arg(scope, args.get(0));
     rv.set_bool(crate::xml_parse::is_xml_name(&s));
+}
+// __dom.xmlChars(s) -> whether `s` is of XML's characters alone (`serialize::xml_chars`).
+fn xml_chars_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let s = units_arg(scope, args.get(0));
+    rv.set_bool(crate::serialize::xml_chars(&s));
 }
 // __dom.pseudoAttributes(data) -> [name, value, …], or null where `data` is no list of pseudo-attributes.
 fn pseudo_attributes_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -466,6 +472,7 @@ mod tests {
         assert_eq!(parse(r#"a="1" a="2""#), None);
         assert_eq!(parse(r#"a="&#0;""#), None);
         assert_eq!(parse(r#"a="<""#), None);
+        assert_eq!(parse("a=\"\0\""), None);
         assert_eq!(parse(r#"a="&nbsp;""#), None);
         assert_eq!(parse(""), Some(vec![]));
     }

@@ -20,6 +20,7 @@ use html5ever::tokenizer::{BufferQueue, Tag, TagKind, Token, TokenSink, TokenSin
 use html5ever::tree_builder::{TreeBuilder, TreeBuilderOpts};
 use html5ever::{Attribute, LocalName, Namespace, QualName, TokenizerResult};
 
+use crate::content_patching::{Patch, PatchPlace, TemplateFor};
 use crate::document_state::ALLOWS_DECLARATIVE;
 use crate::dom::register;
 use crate::insertion_location::{Location, Redirections};
@@ -53,6 +54,8 @@ pub(crate) const OP_SCRIPT_END: i32 = 23; // script: its end tag, which a parse 
 pub(crate) const OP_MALFORMED: i32 = 24; // (none): what the parse made so far out of the document (`Pause::Malformed`)
 pub(crate) const OP_HANDLER_LINE: i32 = 25; // element, the line its event handler content attribute begins on, name
 pub(crate) const OP_DUPLICATE_ATTRIBUTES: i32 = 26; // script: one whose tag has an attribute twice
+pub(crate) const OP_TEMPLATE_FOR_DUE: i32 = 27; // (none): a `<template for>` comes next, which finds what came before it connected
+pub(crate) const OP_TEMPLATE_FOR: i32 = 28; // template, the `<body>` on the stack of open elements or 0: it patches as it is inserted
 
 // A namespace by number: the ones the parser ever gives an element or an attribute.
 fn ns_code(ns: &Namespace) -> i32 {
@@ -120,6 +123,10 @@ pub(crate) struct Sink {
     // (`TreeConstruction`).
     popped: std::cell::Cell<Option<u32>>,
     created: std::cell::Cell<Option<u32>>,
+    // The `<template for>` whose start tag was processed last, until the parse has stopped for it, and the `<body>` on
+    // the stack of open elements.
+    template_for: std::cell::Cell<Option<u32>>,
+    body: std::cell::Cell<Option<u32>>,
 }
 
 struct DocumentLines {
@@ -148,15 +155,30 @@ impl DocumentLines {
 }
 
 impl Sink {
-    fn new(context: Option<QualName>, declarative: bool, lines: bool) -> Sink {
+    // (…`annotated`: the context element a MathML `annotation-xml` of HTML, an HTML integration point)
+    fn new(context: Option<QualName>, annotated: bool, declarative: bool, lines: bool) -> Sink {
         // (handle 0, the document; 1 and 2 a fragment's context element and form element pointer)
         let mut nodes = vec![Node::default(), Node::default(), Node::default()];
         nodes[1].name = context.map(Box::new);
+        nodes[1].annotation_xml_integration_point = annotated;
         nodes[2].name = Some(Box::new(QualName::new(None, html5ever::ns!(html), html5ever::local_name!("form"))));
-        Sink { nodes: RefCell::new(nodes), ops: RefCell::new(Vec::new()), declarative, lines: lines.then(DocumentLines::new), popped: Default::default(), created: Default::default() }
+        Sink {
+            nodes: RefCell::new(nodes),
+            ops: RefCell::new(Vec::new()),
+            declarative,
+            lines: lines.then(DocumentLines::new),
+            popped: Default::default(),
+            created: Default::default(),
+            template_for: Default::default(),
+            body: Default::default(),
+        }
     }
     fn push(&self, items: impl IntoIterator<Item = Operand>) {
         self.ops.borrow_mut().extend(items);
+    }
+    // The steps made so far, taken to be built.
+    fn taken(&self) -> Vec<Operand> {
+        std::mem::take(&mut self.ops.borrow_mut())
     }
     fn int(&self, v: i32) {
         self.ops.borrow_mut().push(Operand::Int(v));
@@ -269,12 +291,23 @@ impl TreeSink for Sink {
             ..Node::default()
         });
         self.created.set(Some(handle));
+        if name.ns == html5ever::ns!(html) && name.local == html5ever::local_name!("body") {
+            self.body.set(Some(handle));
+        }
+        let patches = flags.template && attrs.iter().any(|a| a.name.ns == html5ever::ns!() && a.name.local == html5ever::local_name!("for") && !a.value.is_empty());
+        if patches {
+            self.int(OP_TEMPLATE_FOR_DUE);
+        }
         self.int(OP_ELEMENT);
         self.int(handle as i32);
         self.int(ns_code(&name.ns));
         self.str(&name.local);
         self.attrs(&attrs);
         self.int(contents as i32);
+        if patches {
+            self.template_for.set(Some(handle));
+            self.push([OP_TEMPLATE_FOR, handle as i32, self.body.get().unwrap_or(0) as i32].map(Operand::Int));
+        }
         // (…a script's the line of its document its text begins on, which its errors are counted from: its start tag's
         // last — and a style's, where its Content Security Policy's violation is)
         let script = &*name.local == "script" && (name.ns == html5ever::ns!(html) || name.ns == html5ever::ns!(svg));
@@ -337,6 +370,9 @@ impl TreeSink for Sink {
     fn pop(&self, node: &u32) {
         if self.popped.get().is_none() {
             self.popped.set(Some(*node));
+        }
+        if self.body.get() == Some(*node) {
+            self.body.set(None);
         }
         self.push([Operand::Int(OP_POP), Operand::Int(*node as i32)]);
     }
@@ -409,12 +445,22 @@ impl TreeSink for Sink {
 // The tree construction stage, the tokenizer's sink: html5ever's tree builder, and what it leaves out of the rules for
 // parsing tokens in foreign content (HTML §13.2.6.5): an end tag `script` where the current node is an SVG script
 // element, and the self-closing start tag of one, pop it and process it there, as a `</script>` does an HTML one — the
-// parse stops for it. (…an end tag that closes other elements on its way to the script processes none)
+// parse stops for it. (…an end tag that closes other elements on its way to the script processes none) And it stops past
+// the start tag of a `<template for>`, which patches what the build has made so far: where its contents go decides the
+// namespace they are parsed in.
 struct TreeConstruction(TreeBuilder<u32, Sink>);
 
 impl TreeConstruction {
     fn sink(&self) -> &Sink {
         &self.0.sink
+    }
+    // The contents of a `<template for>` go to `place`: parsed in the namespace there, and as deep.
+    fn patching(&self, place: &PatchPlace) {
+        let mut nodes = self.sink().nodes.borrow_mut();
+        let contents = nodes[place.template as usize].contents;
+        nodes[contents as usize].depth = place.depth;
+        drop(nodes);
+        self.0.set_template_content_namespace(&(place.template as u32), place.namespace.clone());
     }
 }
 impl TokenSink for TreeConstruction {
@@ -428,7 +474,10 @@ impl TokenSink for TreeConstruction {
             },
             _ => None,
         };
-        let Some(closed) = closes else { return self.0.process_token(token, line_number) };
+        let Some(closed) = closes else {
+            let answer = self.0.process_token(token, line_number);
+            return self.sink().template_for.get().map_or(answer, TokenSinkResult::Script);
+        };
         closed.set(None);
         let answer = self.0.process_token(token, line_number);
         let svg_script = |name: &QualName| name.ns == html5ever::ns!(svg) && name.local == html5ever::local_name!("script");
@@ -556,8 +605,9 @@ struct Parse {
     // took out of the tree is the parser's still (an open element, the form element pointer).
     handles: Vec<Option<crate::dom::NodeId>>,
     held: Vec<v8::cppgc::Persistent<crate::node_handle::NodeHandle>>,
-    // …its insertion target redirection map
+    // …its insertion target redirection map, and the `<template for>`s on the stack of open elements that patch
     redirections: Redirections,
+    patches: Vec<Patch>,
     // …and, where a build paused (`Pause`), the steps of its batch left and the status the parse stopped with
     // (`htmlRunBuilt`).
     pending: Option<(std::vec::IntoIter<Operand>, i32)>,
@@ -604,6 +654,7 @@ impl Parse {
             handles: Vec::new(),
             held: Vec::new(),
             redirections: Redirections::default(),
+            patches: Vec::new(),
             pending: None,
             sheet_owners: Vec::new(),
             before_body: false,
@@ -620,8 +671,8 @@ impl Parse {
         self.ended = true;
         self.pending = None;
     }
-    // Tokenize until the input runs out (-1) or a script has to run first (its handle). The input running out with
-    // none set aside is the end of the document.
+    // Tokenize until the input runs out (-1), a script has to run first (its handle) or a `<template for>` has to be built
+    // (`TEMPLATE_FOR_MADE`). The input running out with none set aside is the end of the document.
     fn run(&mut self) -> i32 {
         if self.ended {
             return -1;
@@ -639,6 +690,7 @@ impl Parse {
         loop {
             match tokenizer.feed(&self.input) {
                 TokenizerResult::Done => break,
+                TokenizerResult::Script(_) if tokenizer.sink.sink().template_for.take().is_some() => return TEMPLATE_FOR_MADE,
                 TokenizerResult::Script(handle) => return handle as i32,
                 TokenizerResult::EncodingIndicator(_) => continue,
             }
@@ -784,7 +836,7 @@ fn begin_parse(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: crate::dom::Node
     let opts = TreeBuilderOpts { scripting_enabled: scripting, iframe_srcdoc: start.iframe_srcdoc || start.plaintext, ..Default::default() };
     let declarative = crate::dom::dom(scope).arena.document_states.flag(doc, ALLOWS_DECLARATIVE);
     // (…the text is decoded already, its byte order mark gone with the decoding: a U+FEFF left is text)
-    let tokenizer = Tokenizer::new(TreeConstruction(TreeBuilder::new(Sink::new(None, declarative, true), opts)), TokenizerOpts { discard_bom: false, ..Default::default() });
+    let tokenizer = Tokenizer::new(TreeConstruction(TreeBuilder::new(Sink::new(None, false, declarative, true), opts)), TokenizerOpts { discard_bom: false, ..Default::default() });
     if start.plaintext {
         let preamble = BufferQueue::default();
         preamble.push_back(StrTendril::from("<pre>\n"));
@@ -915,6 +967,8 @@ const SELECT_NODE_INSERTED: i32 = -3;
 const SELECT_NODE_POPPED: i32 = -4;
 const CONNECT_INSERTED: i32 = -5;
 const MALFORMED: i32 = -6;
+// …and for one that stopped past the start tag of a `<template for>`, from which the parse goes on at once.
+const TEMPLATE_FOR_MADE: i32 = -7;
 
 // Whether a token's attributes hold `customelementregistry` (no namespace): the element's registry the null one, and no
 // constructor run for it.
@@ -946,7 +1000,7 @@ pub(crate) fn op_end(ops: &[Operand], i: usize) -> Option<usize> {
     let count = |k: usize| int(k).map(|n| n.max(0) as usize);
     Some(match int(i)? {
         OP_ELEMENT => i + 6 + 4 * count(i + 4)?,
-        OP_MALFORMED => i + 1,
+        OP_MALFORMED | OP_TEMPLATE_FOR_DUE => i + 1,
         OP_XML_ELEMENT => i + 7 + 4 * count(i + 5)?,
         OP_ADD_ATTRS => i + 3 + 4 * count(i + 2)?,
         OP_SHADOW_ROOT | OP_FORM => i + 5,
@@ -1001,13 +1055,13 @@ fn html_run_built(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
         let Some(p) = parses(scope).live.get_mut(&id) else { return };
         let ops = match resumed {
             Some((rest, _)) => rest,
-            None => p.tokenizer.as_ref().map(|t| std::mem::take(&mut *t.sink.sink().ops.borrow_mut())).unwrap_or_default().into_iter(),
+            None => p.tokenizer.as_ref().map(|t| t.sink.sink().taken()).unwrap_or_default().into_iter(),
         };
         let mut handles = std::mem::take(&mut p.handles);
         if handles.is_empty() {
             handles = vec![Some(document), None, None];
         }
-        let (standins, redirections) = (p.standins, std::mem::take(&mut p.redirections));
+        let (standins, redirections, patches) = (p.standins, std::mem::take(&mut p.redirections), std::mem::take(&mut p.patches));
         let live = Live {
             observed: flags & OBSERVED != 0,
             ce_defined: flags & CE_DEFINED != 0,
@@ -1018,6 +1072,7 @@ fn html_run_built(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
         let mut build = Build::new(cid, doc, handles);
         build.standins = standins;
         build.redirections = redirections;
+        build.patches = patches;
         build.live = Some(live);
         let built = build.take(scope, ops);
         let live = build.live.take().unwrap_or_default();
@@ -1025,6 +1080,10 @@ fn html_run_built(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
         if let Some(p) = parses(scope).live.get_mut(&id) {
             p.handles = std::mem::take(&mut build.nodes);
             p.redirections = std::mem::take(&mut build.redirections);
+            p.patches = std::mem::take(&mut build.patches);
+            if let (Some(place), Some(tokenizer)) = (build.patching.take(), &p.tokenizer) {
+                tokenizer.sink.patching(&place);
+            }
             p.held.append(&mut build.held);
             if let (Some(_), Some(rest)) = (&paused, built) {
                 p.pending = Some((rest, status));
@@ -1388,8 +1447,8 @@ pub(crate) struct Build<'s> {
     // (…its inert template document, once one of its templates asked: `template_document`)
     template_doc: Option<v8::Local<'s, v8::Object>>,
     nodes: Vec<Option<crate::dom::NodeId>>,
-    redirections: Redirections,
-    held: Vec<v8::cppgc::Persistent<crate::node_handle::NodeHandle>>,
+    pub(crate) redirections: Redirections,
+    pub(crate) held: Vec<v8::cppgc::Persistent<crate::node_handle::NodeHandle>>,
     in_contents: rustc_hash::FxHashSet<crate::dom::NodeId>,
     // …the template contents it made, roots of trees no later insertion runs steps over
     contents: Vec<crate::dom::NodeId>,
@@ -1400,12 +1459,19 @@ pub(crate) struct Build<'s> {
     // script it makes.
     pub(crate) contents_script: u8,
     // A live document's build (`htmlRunBuilt`): what it does as the page's own insertions do, none otherwise.
-    live: Option<Live>,
+    pub(crate) live: Option<Live>,
     // The registry association every element it makes takes (ce_reactions.rs codes, and the registry a code names): a
     // fragment parse's context's, where it has one — a scoped registry, the null one or the tracking null.
     pub(crate) registry: Option<(u32, Option<v8::Local<'s, v8::Object>>)>,
     // …and where it paused, for the bindings to act before it goes on (`Pause`).
     paused: Option<Pause>,
+    // A `<template for>` it made and is yet to insert; those on the stack of open elements that patch; and the place the
+    // contents of the last of them go, which the tree builder is told of (content_patching.rs).
+    template_for: Option<TemplateFor>,
+    pub(crate) patches: Vec<Patch>,
+    patching: Option<PatchPlace>,
+    // A fragment parse's context element, which its top-level nodes are as good as in.
+    pub(crate) context: Option<crate::dom::NodeId>,
     // A fragment's: the image elements among its top-level nodes' shadow-including inclusive descendants updated
     // (`BUILT_IMAGE`) — the spec's parse builds them in a document of its own, and their adoption into the context's,
     // fully active or not, is a relevant mutation ("update the image data"): an innerHTML `<img src=x onerror=…>` fires
@@ -1457,7 +1523,7 @@ fn select_node(arena: &crate::dom::RealmArena, node: crate::dom::NodeId, popped:
 // batch is the page's already, its data changed as any write changes it — and what the bindings act on after it: the
 // elements it inserted out of template contents, in order, and the skeleton elements it reused.
 #[derive(Default)]
-struct Live {
+pub(crate) struct Live {
     // (…and whether the page observes mutations, each insertion and removal then queuing its childList record, as the
     // page's own do)
     observed: bool,
@@ -1483,7 +1549,7 @@ impl Live {
 }
 
 impl<'s> Build<'s> {
-    fn node(&self, handle: i32) -> Option<crate::dom::NodeId> {
+    pub(crate) fn node(&self, handle: i32) -> Option<crate::dom::NodeId> {
         self.nodes.get(handle as usize).copied().flatten()
     }
     pub(crate) fn set(&mut self, handle: i32, id: crate::dom::NodeId) {
@@ -1551,7 +1617,7 @@ impl<'s> Build<'s> {
         let (parent, based) = insertion_parent(rest, handle)?;
         let parent = match based {
             // (…a foster parent: the table's parent, where it has one, else the element before it)
-            Some(prev) if prev >= 0 => crate::dom::realm(scope, self.cid).parent_of(self.node(parent)?).or_else(|| self.node(prev))?,
+            Some(prev) if prev >= 0 => crate::dom::realm(scope, self.cid).parent_of(self.node(parent)?).or_else(|| self.inside(scope, prev))?,
             Some(_) => crate::dom::realm(scope, self.cid).parent_of(self.node(parent)?)?,
             None => self.node(parent)?,
         };
@@ -1677,14 +1743,23 @@ impl<'s> Build<'s> {
             self.steps.push((id, names, 0));
         }
     }
+    // The node what goes into a handle's goes into: a template's contents, or itself.
+    fn inside(&self, scope: &mut v8::PinScope<'s, '_>, handle: i32) -> Option<crate::dom::NodeId> {
+        let node = self.node(handle)?;
+        Some(crate::dom::realm(scope, self.cid).get(node).filter(|n| n.is_html_named("template")).and_then(|n| n.template_content).unwrap_or(node))
+    }
     // The adjusted insertion location (HTML) of what the tree builder puts into `parent` before `before` (none: last): there,
     // or where the redirection map has it — none where the child that is to go before has left its parent since, and what
-    // would go there is dropped.
+    // would go there is dropped, but for a `<template for>`'s, which goes on at that parent's end ("the appropriate place
+    // for inserting a node").
     fn location(&self, scope: &mut v8::PinScope<'s, '_>, parent: crate::dom::NodeId, before: Option<crate::dom::NodeId>) -> Option<Location> {
         let at = Location { parent, before };
         let Some(to) = self.redirections.of(at) else { return Some(at) };
         let arena = crate::dom::realm(scope, self.cid);
-        to.before.is_none_or(|b| arena.parent_of(b) == Some(to.parent)).then_some(to)
+        if to.before.is_none_or(|b| arena.parent_of(b) == Some(to.parent)) {
+            return Some(to);
+        }
+        self.patches.iter().any(|p| p.contents == parent).then_some(Location { before: None, ..to })
     }
     // …`child`, and a text, inserted at it.
     fn insert_at(&mut self, scope: &mut v8::PinScope<'s, '_>, parent: crate::dom::NodeId, child: crate::dom::NodeId, before: Option<crate::dom::NodeId>) {
@@ -1697,9 +1772,16 @@ impl<'s> Build<'s> {
             self.text(scope, at.parent, text, at.before);
         }
     }
-    // `child` into `parent` before `before` (none: last) — its node document the inert one where `parent` is in template
-    // contents — and what the parser making it gives it (`script_made`).
+    // `child` into `parent` before `before` (none: last) — its node document `parent`'s where that is in template contents,
+    // or a script moved it into another document — and what the parser making it gives it (`script_made`). (…but for a `<template for>` that finds its marker,
+    // whose contents go there instead)
     pub(crate) fn insert(&mut self, scope: &mut v8::PinScope<'s, '_>, parent: crate::dom::NodeId, child: crate::dom::NodeId, before: Option<crate::dom::NodeId>) {
+        if let Some(template) = self.template_for.take_if(|t| t.element == child) {
+            self.patching = self.patch(scope, &template, parent);
+            if self.patching.is_some() {
+                return;
+            }
+        }
         // (…a live document's as any insertion into it: its style engine told, its ranges, slots and insertion steps)
         if let Some(live) = self.live.as_ref() {
             let observed = live.observed;
@@ -1729,11 +1811,11 @@ impl<'s> Build<'s> {
             }
         }
         if contents && self.in_contents.insert(child) {
-            let template_doc = self.template_document(scope);
+            let document = crate::editing::document_of(scope, parent);
             let handle = crate::dom::realm(scope, self.cid).get(child).and_then(|n| n.link.handle().map(|h| h as *const crate::node_handle::NodeHandle));
             // SAFETY: the node's handle lives while the build holds it, which it does every node it made.
             if let Some(h) = handle {
-                unsafe { &*h }.set_document(scope, template_doc);
+                unsafe { &*h }.set_document(scope, document);
             }
         }
         self.script_made(scope, child, contents);
@@ -1850,7 +1932,7 @@ impl<'s> Build<'s> {
     }
     // Whether `node` is in template contents: one the build made — or, a live document's, whose batches go on from where
     // an earlier one left a template open, one whose node document is not the page's: the inert one template contents
-    // are in (a fragment a script moved an open element into is the page's).
+    // are in (a fragment a script moved an open element into is the page's), or another a script moved it to.
     fn in_template_contents(&self, scope: &mut v8::PinScope<'s, '_>, node: crate::dom::NodeId) -> bool {
         if self.live.is_none() || self.in_contents.contains(&node) {
             return self.in_contents.contains(&node);
@@ -1864,7 +1946,7 @@ impl<'s> Build<'s> {
         }
     }
     // `node` out of its parent — a live document's as any removal from it.
-    fn take_out(&mut self, scope: &mut v8::PinScope<'s, '_>, node: crate::dom::NodeId) {
+    pub(crate) fn take_out(&mut self, scope: &mut v8::PinScope<'s, '_>, node: crate::dom::NodeId) {
         if let Some(live) = self.live.as_ref() {
             let observed = live.observed;
             let arena = crate::dom::realm(scope, self.cid);
@@ -1995,7 +2077,8 @@ impl<'s> Build<'s> {
                 // (…the foster parent: before the table, where it has a parent, else into the element before it on the
                 // stack of open elements)
                 OP_APPEND_BASED | OP_APPEND_BASED_TEXT => {
-                    let (el, prev) = (self.node(int(ops.next())?)?, self.node(int(ops.next())?)?);
+                    let el = self.node(int(ops.next())?)?;
+                    let prev = self.inside(scope, int(ops.next())?)?;
                     let parent = crate::dom::realm(scope, self.cid).parent_of(el);
                     let (to, before) = match parent {
                         Some(p) => (p, Some(el)),
@@ -2068,7 +2151,9 @@ impl<'s> Build<'s> {
                 // (…a select closed: its options set up — in a document with a browsing context by its connection, out of
                 // template contents)
                 OP_POP => {
-                    let id = self.node(int(ops.next())?)?;
+                    let handle = int(ops.next())?;
+                    let id = self.node(handle)?;
+                    self.patched(scope, handle);
                     let connected = self.live.as_ref().is_some_and(|l| l.browsing_context) && !self.in_template_contents(scope, id);
                     let arena = crate::dom::realm(scope, self.cid);
                     // (…a media element's text tracks selected at once in a document's parse, in a fragment's by the
@@ -2111,6 +2196,11 @@ impl<'s> Build<'s> {
                     }
                 }
                 OP_MALFORMED => self.paused = Some(Pause::Malformed),
+                OP_TEMPLATE_FOR_DUE => self.paused = self.live.as_ref().filter(|l| l.browsing_context).map(|_| Pause::Connect),
+                OP_TEMPLATE_FOR => {
+                    let (handle, body) = (int(ops.next())?, int(ops.next())?);
+                    self.template_for = Some(TemplateFor { handle, element: self.node(handle)?, body: self.node(body).filter(|_| body != 0) });
+                }
                 OP_SCRIPT_STARTED | OP_DUPLICATE_ATTRIBUTES => {
                     let id = self.node(int(ops.next())?)?;
                     if let Some(n) = crate::dom::realm(scope, self.cid).get_mut_quietly(id) {
@@ -2139,7 +2229,8 @@ impl<'s> Build<'s> {
                     }
                 }
                 // (…a declarative shadow root attached to its host — the template not inserted, the root what its
-                // contents go into — or, where the host takes none, the template inserted, its contents theirs)
+                // contents go into — or, where the host takes none, the template inserted, its contents theirs, or a patch
+                // where it has a `for`: whatwg/html#13075, where HTML's text has it inserted with no regard to that)
                 OP_SHADOW_ROOT => {
                     let (host, template, root, parent) = (self.node(int(ops.next())?)?, self.node(int(ops.next())?)?, int(ops.next())?, int(ops.next())?);
                     let into = match self.attach_shadow(scope, host, template) {
@@ -2188,7 +2279,10 @@ fn html_parse_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
             || QualName::new(None, html5ever::ns!(html), html5ever::local_name!("body")),
             |(_, n)| QualName::new(None, Namespace::from(&*n.ns), LocalName::from(&*n.local_name)),
         );
-        let form = element.and_then(|(c, _)| arena.element_ancestor(c, &web_atoms::ns!(html), "form", true)).map(|_| 2);
+        let encoding = element.filter(|(_, n)| n.ns == web_atoms::ns!(mathml) && &*n.local_name == "annotation-xml").and_then(|(_, n)| n.plain_attr("encoding"));
+        let annotated = encoding.is_some_and(|e| e.eq_ignore_ascii_case("text/html") || e.eq_ignore_ascii_case("application/xhtml+xml"));
+        let context = element.map(|(c, _)| c);
+        let form = context.and_then(|c| arena.element_ancestor(c, &web_atoms::ns!(html), "form", true)).map(|_| 2);
         let mode = context_doc.map_or(0, |d| arena.document_states.mode(d));
         // (…its scripting flag the context's node document's: off for one with no browsing context — a DOMParser's, a
         // `createHTMLDocument` one's — or one sandboxed against scripts, a `<noscript>`'s content then markup: HTML "parse
@@ -2196,7 +2290,7 @@ fn html_parse_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
         let scripting = context_doc.is_some_and(|d| arena.scripting_enabled(d));
         let opts = TreeBuilderOpts { scripting_enabled: scripting, quirks_mode: quirks_mode(i32::try_from(mode).ok()), ..Default::default() };
         let declarative = args.get(4).boolean_value(scope);
-        let builder = TreeBuilder::new_for_fragment(Sink::new(Some(name), declarative, false), 1, form, opts);
+        let builder = TreeBuilder::new_for_fragment(Sink::new(Some(name), annotated, declarative, false), 1, form, opts);
         let initial_state = Some(builder.tokenizer_state_for_context_elem(scripting));
         let tokenizer = Tokenizer::new(TreeConstruction(builder), TokenizerOpts { initial_state, discard_bom: false, ..Default::default() });
         // (…re-rooted in this scope, as the build's other handles are)
@@ -2207,11 +2301,11 @@ fn html_parse_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
         let registry_object = v8::Local::<v8::Object>::try_from(args.get(6)).ok().map(|r| v8::Local::new(scope, r));
         build.registry = (registry != 0).then_some((registry, registry_object));
         build.images = true;
-        let ops = sanitized(scope, args.get(7), parsed(tokenizer, html), true);
+        build.context = context;
         build.standins = standins;
         let root = build.make(scope, crate::dom::NodeData::of_kind(crate::dom::NodeKind::Fragment, Vec::new()));
         build.set(0, root);
-        if build.take(scope, ops.into_iter()).is_none() {
+        if build.parse(scope, tokenizer, html, args.get(7), true).is_none() {
             return;
         }
         build.finish(scope, None);
@@ -2237,13 +2331,12 @@ fn html_parse_document(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
         let Some(document) = crate::node_handle::nid_of(scope, args.get(2)) else { return };
         let opts = TreeBuilderOpts { scripting_enabled: false, ..Default::default() };
         let declarative = crate::dom::dom(scope).arena.document_states.flag(document, ALLOWS_DECLARATIVE);
-        let tokenizer = Tokenizer::new(TreeConstruction(TreeBuilder::new(Sink::new(None, declarative, false), opts)), TokenizerOpts { discard_bom: false, ..Default::default() });
+        let tokenizer = Tokenizer::new(TreeConstruction(TreeBuilder::new(Sink::new(None, false, declarative, false), opts)), TokenizerOpts { discard_bom: false, ..Default::default() });
         let cid = crate::dom::realm_id(scope);
         let doc = v8::Local::<v8::Object>::try_from(args.get(2)).ok().map(|d| v8::Local::new(scope, d));
-        let ops = sanitized(scope, args.get(3), parsed(tokenizer, html), false);
         let mut build = Build::new(cid, doc, vec![Some(document), None, None]);
         build.standins = standins;
-        if build.take(scope, ops.into_iter()).is_none() {
+        if build.parse(scope, tokenizer, html, args.get(3), false).is_none() {
             return;
         }
         build.finish(scope, Some(document));
@@ -2253,16 +2346,6 @@ fn html_parse_document(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     });
 }
 
-// The steps of a parse with what `sanitizer`, a configuration's text, takes out left out: all of them where there is none —
-// and none of them for a text that is no configuration's.
-fn sanitized(scope: &mut v8::PinScope<'_, '_>, sanitizer: v8::Local<'_, v8::Value>, ops: Vec<Operand>, fragment: bool) -> Vec<Operand> {
-    if !sanitizer.is_string() {
-        return ops;
-    }
-    let held = crate::sanitizer::Held::of(&sanitizer.to_rust_string_lossy(scope));
-    held.map_or_else(Vec::new, |h| crate::html_sanitize::sanitized(ops, &crate::sanitizer::Rules::of(&h.config), fragment))
-}
-
 // A document mode as `htmlParse` numbers it.
 fn quirks_mode(code: Option<i32>) -> QuirksMode {
     match code {
@@ -2270,14 +2353,6 @@ fn quirks_mode(code: Option<i32>) -> QuirksMode {
         Some(1) => QuirksMode::LimitedQuirks,
         _ => QuirksMode::NoQuirks,
     }
-}
-// The steps of a parse of `html` run to its end — a fragment's or a scriptless document's: no script runs anywhere.
-fn parsed(tokenizer: Tokenizer<TreeConstruction>, html: String) -> Vec<Operand> {
-    let input = BufferQueue::default();
-    input.push_back(StrTendril::from(html));
-    while let TokenizerResult::Script(_) | TokenizerResult::EncodingIndicator(_) = tokenizer.feed(&input) {}
-    tokenizer.end();
-    std::mem::take(&mut *tokenizer.sink.sink().ops.borrow_mut())
 }
 
 impl<'s> Build<'s> {
@@ -2298,9 +2373,36 @@ impl<'s> Build<'s> {
             live: None,
             registry: None,
             paused: None,
+            template_for: None,
+            patches: Vec::new(),
+            patching: None,
+            context: None,
             images: false,
             standins: StandIns::default(),
         }
+    }
+    // `html` parsed to its end and built — a fragment's or a scriptless document's: no script runs anywhere — stopping past
+    // the start tag of each `<template for>`, which patches what came before it. With a `sanitizer`, a configuration's text,
+    // what that leaves of it is built, of templates that do not patch — none of it for a text that is no configuration's.
+    fn parse(&mut self, scope: &mut v8::PinScope<'s, '_>, tokenizer: Tokenizer<TreeConstruction>, html: String, sanitizer: v8::Local<'_, v8::Value>, fragment: bool) -> Option<()> {
+        let sanitizer = sanitizer.is_string().then(|| crate::sanitizer::Held::of(&sanitizer.to_rust_string_lossy(scope)));
+        let input = BufferQueue::default();
+        input.push_back(StrTendril::from(html));
+        while let TokenizerResult::Script(_) | TokenizerResult::EncodingIndicator(_) = tokenizer.feed(&input) {
+            if tokenizer.sink.sink().template_for.take().is_some() && sanitizer.is_none() {
+                self.take(scope, tokenizer.sink.sink().taken().into_iter())?;
+                if let Some(place) = self.patching.take() {
+                    tokenizer.sink.patching(&place);
+                }
+            }
+        }
+        tokenizer.end();
+        let mut ops = tokenizer.sink.sink().taken();
+        if let Some(held) = sanitizer {
+            ops = held.map_or_else(Vec::new, |h| crate::html_sanitize::sanitized(ops, &crate::sanitizer::Rules::of(&h.config), fragment));
+        }
+        self.take(scope, ops.into_iter())?;
+        Some(())
     }
     // The insertion steps of the engine's own over what no later insertion runs them for — a document's children, every
     // template's contents (a fragment's top-level nodes have theirs as they are inserted): its radio buttons' (a group's

@@ -50,6 +50,7 @@ mod compression_streams;
 mod connection_steps;
 mod content_coding;
 mod content_images;
+mod content_patching;
 mod content_visibility;
 mod collections;
 mod combobox;

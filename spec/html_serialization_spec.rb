@@ -5,7 +5,6 @@ require_relative 'support/session_teardown'
 
 # HTML serialization is the arena's (serialize.rs): `innerHTML` of a processing instruction, a CDATA section, the
 # namespaced attributes of a foreign element, a template's contents and an `is` value — as HTML §13.3 writes each.
-# Chrome agrees on all but the processing instruction, which it closes `?>`; the spec's `>` is written.
 RSpec.describe 'HTML serialization' do
   let(:app) { ->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><body>x</body>']] } }
 
@@ -28,7 +27,7 @@ RSpec.describe 'HTML serialization' do
         return d.innerHTML;
       })()
     JS
-    expect(got).to eq('<?x y z>a&lt;b&amp;c<svg xlink:href="#a" xml:lang="en" p:q="1"></svg><template><b>t</b></template><div is="x-y"></div>')
+    expect(got).to eq('<?x y z?>a&lt;b&amp;c<svg xlink:href="#a" xml:lang="en" p:q="1"></svg><template><b>t</b></template><div is="x-y"></div>')
   end
 
   it "keeps a template's contents when it is copied into another document's realm" do
