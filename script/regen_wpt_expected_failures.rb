@@ -140,6 +140,7 @@ PROPOSAL_OUT = {
     'CLAUDE.md rule 1 ("Unratified specs default OUT"); re-audit if a second engine ships it.',
   'css/css-grid/grid-lanes/' => GRID_LANES,
   'css/css-break/grid/grid-lanes/' => GRID_LANES,
+  'shadow-dom/focus-navigation/reading-flow/grid-lanes-' => GRID_LANES,
   'css/css-masking/clip-path/animations/clip-path-animation-view-transition-mixed-change.html' => ELEMENT_TRANSITIONS,
   'css/css-view-transitions/scoped/' => ELEMENT_TRANSITIONS,
   'css/css-view-transitions/nested/' => VIEW_TRANSITIONS_CHROME.call('the nested groups (`view-transition-group`, `::view-transition-group-children()`)'),
@@ -149,10 +150,10 @@ PROPOSAL_OUT = {
     'from 2019 that only Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified specs default OUT"); ' \
     're-audit if a second engine ships it.'
 }.freeze
-# The reason of the entry of either that names `rel` or a directory holding it, if one does.
+# The reason of the entry of either that names `rel`, a directory holding it or what its name starts with, if one does.
 def proposal_reason(rel)
   [WICG_OUT, PROPOSAL_OUT].each do |reasons|
-    reason = reasons[rel] || reasons.find {|key, _| key.end_with?('/') && rel.start_with?(key) }&.last
+    reason = reasons[rel] || reasons.find {|key, _| key.end_with?('/', '-') && rel.start_with?(key) }&.last
     return reason if reason
   end
   nil
@@ -274,9 +275,54 @@ NEITHER_SHIPS = {
      'both lack the interface, and drop an `@supports-condition` rule', '2026-12-31', '2026-12-31'],
   %r{\Asvg/idlharness\.window\.js ShadowAnimation } =>
     ['`ShadowAnimation` (SVG 2 #InterfaceShadowAnimation)', 'both lack the interface', '2026-12-31', '2026-12-31'],
-  %r{\Ascroll-animations/css/timeline-names-ident-function\.html } =>
-    ['the `ident()` function (css-values-5 #ident), here as a timeline\'s name',
-     'both have `CSS.supports("scroll-timeline-name", "ident(\"--a\" 1)")` false', '2026-12-31', '2026-12-31']
+  %r{
+    \Acss/css-typed-om/(?:
+      stylevalue-subclasses/css(?:RGB|HSL|HWB|Lab|LCH|OKLab|OKLCH)\.html\  | historical\.html\ .*\bCSSColorValue\b |
+      idlharness\.html\ CSS(?:Color(?:Value)?|RGB|HSL|HWB|Lab|LCH|OKLab|OKLCH)\ interface
+    )
+  }x =>
+    ['the colour objects of the CSS Typed OM, `CSSColorValue` and its subclasses (css-typed-om-1 #colorvalue-objects)',
+     'both lack all nine interfaces, and have a colour be a plain `CSSStyleValue`', '2027-01-01', '2026-12-31'],
+  %r{\Aweb-animations/idlharness\.window\.js (?:GroupEffect|SequenceEffect|AnimationNodeList|AnimationEffect|AnimationTimeline) } =>
+    ['the group effects of web-animations-2 (#grouping-and-synchronization): `GroupEffect`, `SequenceEffect` and `AnimationNodeList`, the ' \
+     'members of `AnimationEffect` that tell and change its place in one, and `AnimationTimeline.play()`',
+     'both lack the three interfaces and the members', '2027-01-01', '2026-12-31'],
+  %r{\Aweb-animations/idlharness\.window\.js Animation interface: .*\btrigger\b} =>
+    ['`Animation.trigger` (web-animations-2)', 'both have `"trigger" in Animation.prototype` false', '2027-01-01', '2026-12-31'],
+  %r{\Acss/css-break/parsing/break-(?:after|before|inside)-(?:computed|valid)\.html .*\bregion\b} =>
+    ['the `region` and `avoid-region` breaks (css-break-4 #break-between)',
+     'both have `CSS.supports("break-after", "region")` and `CSS.supports("break-inside", "avoid-region")` false', '2027-01-01', '2026-12-31'],
+  %r{\Acss/css-(?:masking/parsing|shapes/shape-functions)/.* (?:e\.style\['[\w-]+'\] = "|Property [\w-]+ value ')ellipse\((?:[\w.%]+(?: at [^)]*)?\)|(?:closest|farthest)-corner\b)} =>
+    ['an `ellipse()` of one radius, or of a corner keyword (css-shapes-1 #funcdef-basic-shape-ellipse)',
+     'both have `CSS.supports("clip-path", "ellipse(3%)")` and `"ellipse(closest-corner 20%)"` false', '2027-01-01', '2026-12-31'],
+  %r{\Ahtml/dom/idlharness\.https\.html HTML(?:Input|Embed)Element interface: .*\b[hv]space\b} =>
+    ['the `hspace` and `vspace` of an `<input>` and an `<embed>` (HTML #dom-input-hspace)',
+     'both have `"hspace" in` the two prototypes false (an `<img>` has them)', '2027-01-01', '2026-12-31'],
+  %r{\Ahtml/dom/idlharness\.https\.html (?:MathMLAnchorElement |HTMLElement interface: .*\bhtmlCustomElementRegistry\b)} =>
+    ['`MathMLAnchorElement` and the `htmlCustomElementRegistry` of an element (HTML)', 'both lack them', '2027-01-01', '2026-12-31'],
+  %r{\Aservice-workers/service-worker/windowclient-ancestorOrigins\.} =>
+    ['`WindowClient.ancestorOrigins` (Service Workers #client-ancestororigins)', 'it is `undefined` in both', '2027-01-01', '2026-12-31'],
+  %r{\Acss/css-typed-om/the-stylepropertymap/properties/(?:fill-color|font-presentation)\.html |\Acss/css-typed-om/the-stylepropertymap/properties/white-space\.html .*(?:white-space-trim|\bdiscard\b)} =>
+    ['`fill-color` (fill-stroke-3), `font-presentation` and `white-space-trim`, and the `discard` of `white-space-collapse` (css-text-4)',
+     'both have `CSS.supports()` false for each', '2027-01-01', '2026-12-31'],
+  %r{\Acss/css-typed-om/the-stylepropertymap/properties/(?:stroke-linejoin\.html .*\b(?:crop|arcs)\b|text-overflow\.html .*\bfade\b|text-combine-upright\.html .*\bdigits\b)} =>
+    ['the `crop` and `arcs` joins of `stroke-linejoin` (fill-stroke-3), the `fade()` of `text-overflow` (css-overflow-4) and the `digits` of ' \
+     '`text-combine-upright` (css-writing-modes-4)', 'both have `CSS.supports()` false for each', '2027-01-01', '2026-12-31'],
+  %r{\Ahtml/rendering/widgets/button-layout/display-other\.html display: run-in} =>
+    ['`display: run-in` (css-display-4 #run-in-layout)', 'both have `CSS.supports("display", "run-in")` false', '2027-01-01', '2026-12-31'],
+  %r{\Acookies/origin-bound-cookies/} =>
+    ['cookies bound to the port and the scheme that set them (layered-cookies #origin-bound-cookies)',
+     'both show a cookie to another port, and to http, by default', '2027-01-01', '2026-12-31'],
+  %r{\Acss/css-animations/parsing/keyframe-selectors\.html 'calc\(} =>
+    ['a math function as a keyframe selector (css-animations-2 #keyframes)', 'both drop the keyframe', '2027-01-01', '2026-12-31'],
+  %r{\Acss/css-properties-values-api/custom-property-explicit-inherit-invalidation\.html } =>
+    ['the `inherit()` function (css-values-5 #inherit-notation)', 'both have `CSS.supports("color", "inherit(--a)")` false', '2027-01-01', '2026-12-31'],
+  %r{
+    \Ascroll-animations/css/timeline-names-ident-function\.html\  | \Acss/css-properties-values-api/registered-property-ident-function\.html\  |
+    \Acss/css-(?:anchor-position|conditional/container-queries)/(?:anchor|position-try|container)-ident-function\.html\ 
+  }x =>
+    ['the `ident()` function (css-values-5 #ident), here as the name of a timeline, an anchor, a container or the like',
+     'both have `CSS.supports("scroll-timeline-name", "ident(\"--a\" 1)")` and `CSS.supports("anchor-name", "ident(\"--a\" 1)")` false', '2026-12-31', '2026-12-31']
 }.transform_values {|what, answers, measured = '2026-12-30', ruled = '2026-12-30'|
   "No engine ships it: #{what} is in neither Chrome 159 nor Firefox 162 (#{answers}; measured #{measured}). Ruled out of scope " \
     "by the user #{ruled} (CLAUDE.md rule 1) until Chrome or Firefox ships it."

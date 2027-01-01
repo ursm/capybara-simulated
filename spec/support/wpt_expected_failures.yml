@@ -455,10 +455,6 @@ cookies/attributes/domain.sub.html:
 cookies/name/name-ctl.html:
 - Cookie with %xa in name is rejected or modified (HTTP).
 - Cookie with %xd in name is rejected or modified (HTTP).
-cookies/origin-bound-cookies/port-bound-cookies.html:
-- Cookies should be bound to their origin's port.
-cookies/origin-bound-cookies/scheme-bound-cookies.https.html:
-- Check scheme bounding behavior is working.
 cookies/partitioned-cookies/partitioned-cookies-samesite-attribute.https.html:
 - In top-level contexts, partitioned cookies can be set with all SameSite attributes.
 - In top-level contexts, partitioned cookies default to the same SameSite attribute
@@ -501,16 +497,6 @@ css/css-anchor-position/anchor-animation-dynamic-name.html:
 - Animation with anchor() responds to anchor-name change
 css/css-anchor-position/anchor-animation.html:
 - Animation with anchor()
-css/css-anchor-position/anchor-ident-function.html:
-- Property anchor-name value '--tl, ident("--myident" calc(42 * sign(1em - 1px)))'
-- Property anchor-name value 'ident("--myident" calc(42 * sign(1em - 1px)))'
-- Property anchor-name value 'ident("--myident" calc(42 * sign(1em - 1px))), ident("--myident"
-  calc(42 * sign(1em - 1px)))'
-- Property anchor-scope value '--tl, ident("--myident" calc(42 * sign(1em - 1px)))'
-- Property anchor-scope value 'ident("--myident" calc(42 * sign(1em - 1px)))'
-- Property anchor-scope value 'ident("--myident" calc(42 * sign(1em - 1px))), ident("--myident"
-  calc(42 * sign(1em - 1px)))'
-- Property position-anchor value 'ident("--myident" calc(42 * sign(1em - 1px)))'
 css/css-anchor-position/anchor-name-shadow-higher-tree-nested.html:
 - anchor() nested two shadow trees deep can reference an anchor-name defined in a
   higher tree
@@ -597,12 +583,6 @@ css/css-anchor-position/position-area-scrolling-008.html:
 - Scroll up to (0, 50) grows top back and shrinks bottom once stopped
 css/css-anchor-position/position-try-backdrop.html:
 - "::backdrop can use position-try-fallbacks"
-css/css-anchor-position/position-try-ident-function.html:
-- Property position-try value 'ident("--myident" calc(42 * sign(1em - 1px)))'
-- Property position-try value 'most-width ident("--myident" calc(42 * sign(1em - 1px)))'
-- Property position-try-fallbacks value 'flip-block, ident("--myident" calc(42 * sign(1em
-  - 1px)))'
-- Property position-try-fallbacks value 'ident("--myident" calc(42 * sign(1em - 1px)))'
 css/css-anchor-position/position-try-transition-basic.html:
 - Transition when @position-try is applied
 - Transition when @position-try is unapplied
@@ -697,9 +677,6 @@ css/css-animations/display-none-animation-finished.html:
 - On-demand style flush to display:none after CSS animation reaches end does not cancel
   it
 css/css-animations/parsing/keyframe-selectors.html:
-- "'calc(10% * sibling-index())' should be a valid keyframe selector"
-- "'calc(10% * sign(1em - 1px))' should be a valid keyframe selector"
-- "'calc(10%)' should be a valid keyframe selector"
 - "'entry calc(10%)' should be a valid keyframe selector"
 - "'exit calc(60%)' should be a valid keyframe selector"
 css/css-animations/parsing/keyframes-allowed-properties.html:
@@ -1038,22 +1015,6 @@ css/css-break/parallel-flow-trailing-margin-001.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-break/parallel-flow-trailing-margin-002.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
-css/css-break/parsing/break-after-computed.html:
-- Property break-after value 'avoid-region'
-- Property break-after value 'region'
-css/css-break/parsing/break-after-valid.html:
-- e.style['break-after'] = "avoid-region" should set the property value
-- e.style['break-after'] = "region" should set the property value
-css/css-break/parsing/break-before-computed.html:
-- Property break-before value 'avoid-region'
-- Property break-before value 'region'
-css/css-break/parsing/break-before-valid.html:
-- e.style['break-before'] = "avoid-region" should set the property value
-- e.style['break-before'] = "region" should set the property value
-css/css-break/parsing/break-inside-computed.html:
-- Property break-inside value 'avoid-region'
-css/css-break/parsing/break-inside-valid.html:
-- e.style['break-inside'] = "avoid-region" should set the property value
 css/css-break/relpos-inline-hit-testing.html:
 - Below line4
 css/css-break/relpos-inline.html:
@@ -1180,11 +1141,6 @@ css/css-conditional/container-queries/collapsed-text-minmax-abspos-relayout.html
 css/css-conditional/container-queries/container-for-cue.html:
 - "== css/css-conditional/container-queries/container-for-cue-ref.html (both renderings
   blank)"
-css/css-conditional/container-queries/container-ident-function.html:
-- Property container value '--c ident("--myident" calc(42 * sign(1em - 1px))) / size'
-- Property container value 'ident("--myident" calc(42 * sign(1em - 1px)))'
-- Property container-name value '--c ident("--myident" calc(42 * sign(1em - 1px)))'
-- Property container-name value 'ident("--myident" calc(42 * sign(1em - 1px)))'
 css/css-conditional/container-queries/container-units-svglength.html:
 - 'CSS Container Queries Test: container-relative units in SVGLength'
 - Can modify value with container-relative units
@@ -1205,13 +1161,6 @@ css/css-conditional/container-queries/percentage-padding-orthogonal.html:
 - "#container width 400px after padding is applied. #second is removed from the rendering"
 css/css-conditional/container-queries/pseudo-elements-009.html:
 - "== css/css-conditional/container-queries/pseudo-elements-009-ref.html"
-css/css-conditional/container-queries/query-style-color-powerless.html:
-- hsl() hues are powerless when the saturation is zero
-- hwb() hues are powerless when whiteness and blackness sum to 100
-- lch() hues are powerless when the chroma is exactly the epsilon of 0.0015
-- lch() hues are powerless when the chroma is within the epsilon of 0.0015
-- oklch() hues are powerless when the chroma is exactly the epsilon of 0.000004
-- oklch() hues are powerless when the chroma is zero
 css/css-conditional/container-queries/scroll-state/multiple-scroll-state-containers-comma-separated-queries.html:
 - 'Match the #combined outer container which is also a size container'
 - Should match the named outer container for scroll-state(scrollable)
@@ -1506,8 +1455,6 @@ css/css-masking/mask-image/mask-repeat-2-svg.html:
 css/css-masking/mask-image/mask-repeat-3-svg.html:
 - "== css/css-masking/mask-image/mask-repeat-3-ref.html"
 css/css-masking/parsing/clip-path-valid.html:
-- e.style['clip-path'] = "ellipse(3% at 100% 0%)" should set the property value
-- e.style['clip-path'] = "ellipse(3%)" should set the property value
 - e.style['clip-path'] = "ellipse(closest-side)" should set the property value
 - e.style['clip-path'] = "ellipse(farthest-side at 100% 0%)" should set the property
   value
@@ -2196,12 +2143,8 @@ css/css-properties-values-api/animation/custom-property-animation-transform-func
 # Re-check when the test or the text changes.
 css/css-properties-values-api/animation/custom-property-transition-transform-function-to-list.html:
 - A custom property cannot yield a CSS Transition from <transform-function> to <transform-list>
-css/css-properties-values-api/custom-property-explicit-inherit-invalidation.html:
-- inherit() on a non-inherited custom property tracks the parent
 css/css-properties-values-api/initial-value-unit-arithmetic.html:
 - syntax:'<length>', initialValue:'calc(5px * 3px / 6px)' is valid
-css/css-properties-values-api/registered-property-ident-function.html:
-- The ident() function is resolved in a registered custom property
 css/css-pseudo/first-letter-001.html:
 - "== css/css-pseudo/first-letter-001-ref.html"
 css/css-pseudo/first-letter-allowed-properties.html:
@@ -2276,14 +2219,6 @@ css/css-shapes/parsing/shape-outside-computed.html:
 - Property shape-outside value 'path('M10,10h80v80h-80z')'
 - Property shape-outside value 'path(evenodd, 'M10,10h80v80h-80zM25,25h50v50h-50z')'
 - Property shape-outside value 'path(nonzero, 'M10,10h80v80h-80z')'
-css/css-shapes/shape-functions/ellipse-function-computed.html:
-- Property shape-outside value 'ellipse(closest-corner 20%)'
-- Property shape-outside value 'ellipse(farthest-corner 20%)'
-css/css-shapes/shape-functions/ellipse-function-valid.html:
-- e.style['shape-outside'] = "ellipse(closest-corner 20%)" should set the property
-  value
-- e.style['shape-outside'] = "ellipse(farthest-corner 20%)" should set the property
-  value
 css/css-shapes/shape-outside/shape-box/shape-outside-border-box-oversized-float-direction.html:
 - The zero-width line is placed after an oversized right float in RTL
 css/css-shapes/shape-outside/shape-image/shape-image-024.html:
@@ -2454,126 +2389,11 @@ css/css-transitions/starting-style-size-container.html:
 - Triggered transition from first style update based on up-to-date container query
 css/css-transitions/unregistered-custom-property-transition.html:
 - first value -> unset transition with allow-discrete
-css/css-typed-om/historical.html:
-- colorSpace should not exist on CSSColorValue
-- to should not exist on CSSColorValue
-- toColor should not exist on CSSColorValue
-- toDeviceCMYK should not exist on CSSColorValue
-- toGray should not exist on CSSColorValue
-- toHSL should not exist on CSSColorValue
-- toHWB should not exist on CSSColorValue
-- toLCH should not exist on CSSColorValue
-- toLab should not exist on CSSColorValue
-- toRGB should not exist on CSSColorValue
 css/css-typed-om/idlharness.html:
-- CSSColor interface object length
-- CSSColor interface object name
-- 'CSSColor interface: attribute alpha'
-- 'CSSColor interface: attribute channels'
-- 'CSSColor interface: attribute colorSpace'
-- 'CSSColor interface: existence and properties of interface object'
-- 'CSSColor interface: existence and properties of interface prototype object'
-- 'CSSColor interface: existence and properties of interface prototype object''s "constructor"
-  property'
-- 'CSSColor interface: existence and properties of interface prototype object''s @@unscopables
-  property'
-- CSSColorValue interface object length
-- CSSColorValue interface object name
-- 'CSSColorValue interface: existence and properties of interface object'
-- 'CSSColorValue interface: existence and properties of interface prototype object'
-- 'CSSColorValue interface: existence and properties of interface prototype object''s
-  "constructor" property'
-- 'CSSColorValue interface: existence and properties of interface prototype object''s
-  @@unscopables property'
-- 'CSSColorValue interface: operation parse(USVString)'
-- CSSHSL interface object length
-- CSSHSL interface object name
-- 'CSSHSL interface: attribute alpha'
-- 'CSSHSL interface: attribute h'
-- 'CSSHSL interface: attribute l'
-- 'CSSHSL interface: attribute s'
-- 'CSSHSL interface: existence and properties of interface object'
-- 'CSSHSL interface: existence and properties of interface prototype object'
-- 'CSSHSL interface: existence and properties of interface prototype object''s "constructor"
-  property'
-- 'CSSHSL interface: existence and properties of interface prototype object''s @@unscopables
-  property'
-- CSSHWB interface object length
-- CSSHWB interface object name
-- 'CSSHWB interface: attribute alpha'
-- 'CSSHWB interface: attribute b'
-- 'CSSHWB interface: attribute h'
-- 'CSSHWB interface: attribute w'
-- 'CSSHWB interface: existence and properties of interface object'
-- 'CSSHWB interface: existence and properties of interface prototype object'
-- 'CSSHWB interface: existence and properties of interface prototype object''s "constructor"
-  property'
-- 'CSSHWB interface: existence and properties of interface prototype object''s @@unscopables
-  property'
-- CSSLCH interface object length
-- CSSLCH interface object name
-- 'CSSLCH interface: attribute alpha'
-- 'CSSLCH interface: attribute c'
-- 'CSSLCH interface: attribute h'
-- 'CSSLCH interface: attribute l'
-- 'CSSLCH interface: existence and properties of interface object'
-- 'CSSLCH interface: existence and properties of interface prototype object'
-- 'CSSLCH interface: existence and properties of interface prototype object''s "constructor"
-  property'
-- 'CSSLCH interface: existence and properties of interface prototype object''s @@unscopables
-  property'
-- CSSLab interface object length
-- CSSLab interface object name
-- 'CSSLab interface: attribute a'
-- 'CSSLab interface: attribute alpha'
-- 'CSSLab interface: attribute b'
-- 'CSSLab interface: attribute l'
-- 'CSSLab interface: existence and properties of interface object'
-- 'CSSLab interface: existence and properties of interface prototype object'
-- 'CSSLab interface: existence and properties of interface prototype object''s "constructor"
-  property'
-- 'CSSLab interface: existence and properties of interface prototype object''s @@unscopables
-  property'
 - 'CSSNumericValue interface: calling parse(USVString) on mathSum with too few arguments
   must throw TypeError'
 - 'CSSNumericValue interface: calling parse(USVString) on unitValue with too few arguments
   must throw TypeError'
-- CSSOKLCH interface object length
-- CSSOKLCH interface object name
-- 'CSSOKLCH interface: attribute alpha'
-- 'CSSOKLCH interface: attribute c'
-- 'CSSOKLCH interface: attribute h'
-- 'CSSOKLCH interface: attribute l'
-- 'CSSOKLCH interface: existence and properties of interface object'
-- 'CSSOKLCH interface: existence and properties of interface prototype object'
-- 'CSSOKLCH interface: existence and properties of interface prototype object''s "constructor"
-  property'
-- 'CSSOKLCH interface: existence and properties of interface prototype object''s @@unscopables
-  property'
-- CSSOKLab interface object length
-- CSSOKLab interface object name
-- 'CSSOKLab interface: attribute a'
-- 'CSSOKLab interface: attribute alpha'
-- 'CSSOKLab interface: attribute b'
-- 'CSSOKLab interface: attribute l'
-- 'CSSOKLab interface: existence and properties of interface object'
-- 'CSSOKLab interface: existence and properties of interface prototype object'
-- 'CSSOKLab interface: existence and properties of interface prototype object''s "constructor"
-  property'
-- 'CSSOKLab interface: existence and properties of interface prototype object''s @@unscopables
-  property'
-- CSSRGB interface object length
-- CSSRGB interface object name
-- 'CSSRGB interface: attribute alpha'
-- 'CSSRGB interface: attribute b'
-- 'CSSRGB interface: attribute g'
-- 'CSSRGB interface: attribute r'
-- 'CSSRGB interface: existence and properties of interface object'
-- 'CSSRGB interface: existence and properties of interface prototype object'
-- 'CSSRGB interface: existence and properties of interface prototype object''s "constructor"
-  property'
-- 'CSSRGB interface: existence and properties of interface prototype object''s @@unscopables
-  property'
 - 'CSSStyleValue interface: calling parse(USVString, USVString) on mathSum with too
   few arguments must throw TypeError'
 - 'CSSStyleValue interface: calling parse(USVString, USVString) on transformValue
@@ -2586,10 +2406,6 @@ css/css-typed-om/idlharness.html:
   with too few arguments must throw TypeError'
 - 'CSSStyleValue interface: calling parseAll(USVString, USVString) on unitValue with
   too few arguments must throw TypeError'
-css/css-typed-om/stylevalue-objects/parse-invalid.html:
-- CSSStyleValue.parse() with invalid value for custom property throws TypeError
-css/css-typed-om/stylevalue-objects/parseAll-invalid.html:
-- CSSStyleValue.parseAll() with invalid value for custom property throws TypeError
 css/css-typed-om/stylevalue-serialization/cssStyleValue-cssom.html:
 - Shorthand CSSStyleValue from computed CSSOM serializes correctly
 css/css-typed-om/stylevalue-serialization/cssUnparsedValue.html:
@@ -2598,178 +2414,6 @@ css/css-typed-om/stylevalue-serialization/cssUnparsedValue.html:
 css/css-typed-om/stylevalue-subclasses/cssColorValue.html:
 - "[harness] ERROR"
 - "[harness] no subtests"
-css/css-typed-om/stylevalue-subclasses/cssHSL.html:
-- CSSHSL can be constructed from four numbers.
-- CSSHSL can be constructed from three numbers and will get an alpha of 100%.
-- CSSHSL.alpha can be updated to a number.
-- CSSHSL.alpha can be updated with a CSS percent.
-- CSSHSL.h can be updated with a a number.
-- CSSHSL.h can be updated with a degrees.
-- CSSHSL.h can be updated with a gradians.
-- CSSHSL.h can be updated with a radians.
-- CSSHSL.h can be updated with a undefined.
-- CSSHSL.l can be updated to a number.
-- CSSHSL.l can be updated with a CSS percent.
-- CSSHSL.s can be updated to a number.
-- CSSHSL.s can be updated with a CSS percent.
-- Constructing a CSSHSL with CSS.number for s, l or alpha throws a TypeError
-- Constructing a CSSHSL with a number for the hue works as intended.
-- Constructing a CSSHSL with css em for hue throws a SyntaxError.
-- Constructing a CSSHSL with css pixels for hue throws a SyntaxError.
-- Constructing a CSSHSL with degrees for the hue works as intended.
-- Constructing a CSSHSL with gradians for the hue works as intended.
-- Constructing a CSSHSL with radians for the hue works as intended.
-- Constructing a CSSHSL with undefined for the hue works as intended.
-- Updating a CSSHSL with CSS.number for alpha throws a SyntaxError
-- Updating a CSSHSL with CSS.number for l throws a SyntaxError
-- Updating a CSSHSL with CSS.number for s throws a SyntaxError
-css/css-typed-om/stylevalue-subclasses/cssHWB.html:
-- CSSHWB can be constructed from four numbers.
-- CSSHWB can be constructed from three numbers and will get an alpha of 100%.
-- CSSHWB.alpha can be updated to a number.
-- CSSHWB.alpha can be updated with a CSS percent.
-- CSSHWB.b can be updated to a number.
-- CSSHWB.b can be updated with a CSS percent.
-- CSSHWB.h can be updated with a degrees.
-- CSSHWB.h can be updated with a gradians.
-- CSSHWB.h can be updated with a radians.
-- CSSHWB.w can be updated to a number.
-- CSSHWB.w can be updated with a CSS percent.
-- Constructing a CSSHWB with CSS.number for s, l or alpha throws a SyntaxError
-- Constructing a CSSHWB with a number for hue throws a TypeError.
-- Constructing a CSSHWB with css pixels for hue throws a SyntaxError.
-- Constructing a CSSHWB with degrees for the hue works as intended.
-- Constructing a CSSHWB with gradians for the hue works as intended.
-- Constructing a CSSHWB with radians for the hue works as intended.
-- Constructing a CSSHWB with undefined for hue throws a TypeError.
-- Updating a CSSHWB with CSS.number for alpha throws a SyntaxError
-- Updating a CSSHWB with CSS.number for b throws a SyntaxError
-- Updating a CSSHWB with CSS.number for w throws a SyntaxError
-css/css-typed-om/stylevalue-subclasses/cssLCH.html:
-- CSSLCH can be constructed from four numbers.
-- CSSLCH can be constructed from three numbers and will get an alpha of 100%.
-- CSSLCH.alpha can be updated to a number.
-- CSSLCH.alpha can be updated with a CSS percent.
-- CSSLCH.c can be updated to a number.
-- CSSLCH.c can be updated with a CSS percent.
-- CSSLCH.l can be updated to a number.
-- CSSLCH.l can be updated with a CSS percent.
-- CSSLCH.l can be updated with a number.
-- CSSLCH.l can be updated with a percent.
-- Constructing a CSSLCH with CSS.number for l, c, h or alpha throws a SyntaxError
-- Constructing a CSSLCH with css pixels for lightness throws a SyntaxError.
-- Constructing a CSSLCH with degrees for lightness throws a SyntaxError.
-- Constructing a CSSLCH with number for the lightness works as intended.
-- Constructing a CSSLCH with percent for the lightness works as intended.
-- Updating a CSSLCH with CSS.number for alpha throws a SyntaxError
-- Updating a CSSLCH with CSS.number for c throws a SyntaxError
-- Updating a CSSLCH with CSS.number for l throws a SyntaxError
-css/css-typed-om/stylevalue-subclasses/cssLab.html:
-- CSSLab can be constructed from four numbers.
-- CSSLab can be constructed from three numbers and will get an alpha of 100%.
-- CSSLab.alpha can be updated to a number.
-- CSSLab.alpha can be updated with a CSS percent.
-- CSSLab.l can be updated to a number.
-- CSSLab.l can be updated with a CSS percent.
-- CSSLab.l can be updated with a number.
-- CSSLab.l can be updated with a percent.
-- Constructing a CSSLab with CSS.number for l or alpha throws a SyntaxError
-- Constructing a CSSLab with css pixels for lightness throws a SyntaxError.
-- Constructing a CSSLab with degrees for lightness throws a SyntaxError.
-- Constructing a CSSLab with number for the lightness works as intended.
-- Constructing a CSSLab with percent for the lightness works as intended.
-- Updating a CSSLab with CSS.number for alpha throws a SyntaxError
-- Updating a CSSLab with CSS.number for l throws a SyntaxError
-css/css-typed-om/stylevalue-subclasses/cssOKLCH.html:
-- CSSOKLCH can be constructed from four numbers.
-- CSSOKLCH can be constructed from three numbers and will get an alpha of 100%.
-- CSSOKLCH.alpha can be updated to a number.
-- CSSOKLCH.alpha can be updated with a CSS percent.
-- CSSOKLCH.c can be updated to a number.
-- CSSOKLCH.c can be updated with a CSS percent.
-- CSSOKLCH.l can be updated to a number.
-- CSSOKLCH.l can be updated with a CSS percent.
-- CSSOKLCH.l can be updated with a number.
-- CSSOKLCH.l can be updated with a percent.
-- Constructing a CSSOKLCH with CSS.number for l, c, h or alpha throws a SyntaxError
-- Constructing a CSSOKLCH with css pixels for lightness throws a SyntaxError.
-- Constructing a CSSOKLCH with degrees for lightness throws a SyntaxError.
-- Constructing a CSSOKLCH with number for the lightness works as intended.
-- Constructing a CSSOKLCH with percent for the lightness works as intended.
-- Updating a CSSOKLCH with CSS.number for alpha throws a SyntaxError
-- Updating a CSSOKLCH with CSS.number for c throws a SyntaxError
-- Updating a CSSOKLCH with CSS.number for l throws a SyntaxError
-css/css-typed-om/stylevalue-subclasses/cssOKLab.html:
-- CSSOKLab can be constructed from four numbers.
-- CSSOKLab can be constructed from three numbers and will get an alpha of 100%.
-- CSSOKLab.alpha can be updated to a number.
-- CSSOKLab.alpha can be updated with a CSS percent.
-- CSSOKLab.l can be updated to a number.
-- CSSOKLab.l can be updated with a CSS percent.
-- CSSOKLab.l can be updated with a number.
-- CSSOKLab.l can be updated with a percent.
-- Constructing a CSSOKLab with CSS.number for l or alpha throws a SyntaxError
-- Constructing a CSSOKLab with css pixels for lightness throws a SyntaxError.
-- Constructing a CSSOKLab with degrees for lightness throws a SyntaxError.
-- Constructing a CSSOKLab with number for the lightness works as intended.
-- Constructing a CSSOKLab with percent for the lightness works as intended.
-- Updating a CSSOKLab with CSS.number for alpha throws a SyntaxError
-- Updating a CSSOKLab with CSS.number for l throws a SyntaxError
-css/css-typed-om/stylevalue-subclasses/cssRGB.html:
-- CSSRGB can be constructed from four numbers.
-- CSSRGB can be constructed from three numbers and will get an alpha of 100%.
-- CSSRGB.alpha can be updated with CSS math max.
-- CSSRGB.alpha can be updated with CSS math min.
-- CSSRGB.alpha can be updated with CSS math product.
-- CSSRGB.alpha can be updated with CSS math sum.
-- CSSRGB.alpha can be updated with CSS percent.
-- CSSRGB.alpha can be updated with a number with the resulting value being a percentage.
-- CSSRGB.b can be updated with CSS math max.
-- CSSRGB.b can be updated with CSS math min.
-- CSSRGB.b can be updated with CSS math product.
-- CSSRGB.b can be updated with CSS math sum.
-- CSSRGB.b can be updated with CSS percent.
-- CSSRGB.b can be updated with a CSS number.
-- CSSRGB.b can be updated with a number with the resulting value being a percentage.
-- CSSRGB.g can be updated with CSS math max.
-- CSSRGB.g can be updated with CSS math min.
-- CSSRGB.g can be updated with CSS math product.
-- CSSRGB.g can be updated with CSS math sum.
-- CSSRGB.g can be updated with CSS percent.
-- CSSRGB.g can be updated with a CSS number.
-- CSSRGB.g can be updated with a number with the resulting value being a percentage.
-- CSSRGB.r can be updated with CSS math max.
-- CSSRGB.r can be updated with CSS math min.
-- CSSRGB.r can be updated with CSS math product.
-- CSSRGB.r can be updated with CSS math sum.
-- CSSRGB.r can be updated with CSS percent.
-- CSSRGB.r can be updated with a CSS number.
-- CSSRGB.r can be updated with a number with the resulting value being a percentage.
-- Constructing a CSSRGB with a CSS math calculation for the color channels throws
-  a SyntaxError.
-- Constructing a CSSRGB with a CSS number for the alpha channels throws a SyntaxError.
-- Constructing a CSSRGB with a CSSMathValue that doesn"t match <number> for the color
-  channels throws a SyntaxError.
-- Constructing a CSSRGB with an angle CSSUnitValue for the color channels throws a
-  SyntaxError.
-- Constructing a CSSRGB with undefined for the color channels throws a SyntaxError.
-- Updating CSSRGB. alpha to a CSS math calculation throws a SyntaxError.
-- Updating CSSRGB. alpha to a CSSMathValue that doesn"t match <number> throws a SyntaxError.
-- Updating CSSRGB. alpha to an angle CSSUnitValue throws a SyntaxError.
-- Updating CSSRGB. alpha to undefined throws a SyntaxError.
-- Updating CSSRGB. b to a CSS math calculation throws a SyntaxError.
-- Updating CSSRGB. b to a CSSMathValue that doesn"t match <number> throws a SyntaxError.
-- Updating CSSRGB. b to an angle CSSUnitValue throws a SyntaxError.
-- Updating CSSRGB. b to undefined throws a SyntaxError.
-- Updating CSSRGB. g to a CSS math calculation throws a SyntaxError.
-- Updating CSSRGB. g to a CSSMathValue that doesn"t match <number> throws a SyntaxError.
-- Updating CSSRGB. g to an angle CSSUnitValue throws a SyntaxError.
-- Updating CSSRGB. g to undefined throws a SyntaxError.
-- Updating CSSRGB. r to a CSS math calculation throws a SyntaxError.
-- Updating CSSRGB. r to a CSSMathValue that doesn"t match <number> throws a SyntaxError.
-- Updating CSSRGB. r to an angle CSSUnitValue throws a SyntaxError.
-- Updating CSSRGB. r to undefined throws a SyntaxError.
-- Updating the alpha channel to a CSS number throws a SyntaxError.
 css/css-typed-om/the-stylepropertymap/properties/all.html:
 - 'Can set ''all'' to CSS-wide keywords: inherit'
 - 'Can set ''all'' to CSS-wide keywords: initial'
@@ -2783,15 +2427,6 @@ css/css-typed-om/the-stylepropertymap/properties/animation-timing-function.html:
 - 'Can set ''animation-timing-function'' to the ''step-start'' keyword: step-start'
 css/css-typed-om/the-stylepropertymap/properties/background-position.html:
 - "[harness] ERROR"
-css/css-typed-om/the-stylepropertymap/properties/background.html:
-- 'Setting ''background'' to a length: -3.14em throws TypeError'
-- 'Setting ''background'' to a length: 0px throws TypeError'
-- 'Setting ''background'' to a length: 3.14cm throws TypeError'
-- 'Setting ''background'' to a length: calc(0px + 0em) throws TypeError'
-- 'Setting ''background'' to a percent: -3.14% throws TypeError'
-- 'Setting ''background'' to a percent: 0% throws TypeError'
-- 'Setting ''background'' to a percent: 3.14% throws TypeError'
-- 'Setting ''background'' to a percent: calc(0% + 0%) throws TypeError'
 css/css-typed-om/the-stylepropertymap/properties/border-image-repeat.html:
 - 'Can set ''border-image-repeat'' to the ''repeat'' keyword: repeat'
 - 'Can set ''border-image-repeat'' to the ''round'' keyword: round'
@@ -2820,18 +2455,6 @@ css/css-typed-om/the-stylepropertymap/properties/display.html:
 - "'display' does not support 'math block'"
 - "'display' does not support setting 'inline math'"
 - "'display' does not support setting 'math inline'"
-css/css-typed-om/the-stylepropertymap/properties/fill-color.html:
-- "'fill-color' does not support '#bbff00'"
-- "'fill-color' does not support 'hsl(50, 33%, 25%)'"
-- "'fill-color' does not support 'red'"
-- "'fill-color' does not support 'rgb(255, 255, 128)'"
-- "'fill-color' does not support 'transparent'"
-- 'Can set ''fill-color'' to CSS-wide keywords: inherit'
-- 'Can set ''fill-color'' to CSS-wide keywords: initial'
-- 'Can set ''fill-color'' to CSS-wide keywords: revert'
-- 'Can set ''fill-color'' to CSS-wide keywords: unset'
-- 'Can set ''fill-color'' to the ''currentcolor'' keyword: currentcolor'
-- 'Can set ''fill-color'' to var() references:  var(--A)'
 css/css-typed-om/the-stylepropertymap/properties/fill-opacity.html:
 - 'Can set ''fill-opacity'' to a percent: -3.14%'
 - 'Can set ''fill-opacity'' to a percent: 0%'
@@ -2844,15 +2467,6 @@ css/css-typed-om/the-stylepropertymap/properties/flood-opacity.html:
 - 'Can set ''flood-opacity'' to a percent: 3.14%'
 css/css-typed-om/the-stylepropertymap/properties/font-palette.html:
 - "'font-palette' does not support 'Augusta'"
-css/css-typed-om/the-stylepropertymap/properties/font-presentation.html:
-- 'Can set ''font-presentation'' to CSS-wide keywords: inherit'
-- 'Can set ''font-presentation'' to CSS-wide keywords: initial'
-- 'Can set ''font-presentation'' to CSS-wide keywords: revert'
-- 'Can set ''font-presentation'' to CSS-wide keywords: unset'
-- 'Can set ''font-presentation'' to the ''auto'' keyword: auto'
-- 'Can set ''font-presentation'' to the ''emoji'' keyword: emoji'
-- 'Can set ''font-presentation'' to the ''text'' keyword: text'
-- 'Can set ''font-presentation'' to var() references:  var(--A)'
 css/css-typed-om/the-stylepropertymap/properties/font-variant-alternates.html:
 - 'Can set ''font-variant-alternates'' to the ''historical-forms'' keyword: historical-forms'
 css/css-typed-om/the-stylepropertymap/properties/grid-start-end.html:
@@ -2868,19 +2482,6 @@ css/css-typed-om/the-stylepropertymap/properties/list-style-type.html:
 - 'Can set ''list-style-type'' to the ''custom-ident'' keyword: custom-ident'
 - 'Can set ''list-style-type'' to the ''none'' keyword: none'
 css/css-typed-om/the-stylepropertymap/properties/logical.html:
-- 'Can set ''border-block'' to the ''none'' keyword: none'
-- 'Can set ''border-block-color'' to the ''currentcolor'' keyword: currentcolor'
-- 'Can set ''border-block-end'' to the ''none'' keyword: none'
-- 'Can set ''border-block-start'' to the ''none'' keyword: none'
-- 'Can set ''border-block-style'' to the ''none'' keyword: none'
-- 'Can set ''border-block-style'' to the ''solid'' keyword: solid'
-- 'Can set ''border-block-width'' to a length: -3.14em'
-- 'Can set ''border-block-width'' to a length: 0px'
-- 'Can set ''border-block-width'' to a length: 3.14cm'
-- 'Can set ''border-block-width'' to a length: calc(0px + 0em)'
-- 'Can set ''border-block-width'' to the ''medium'' keyword: medium'
-- 'Can set ''border-block-width'' to the ''thick'' keyword: thick'
-- 'Can set ''border-block-width'' to the ''thin'' keyword: thin'
 - 'Can set ''border-end-end-radius'' to a length: -3.14em'
 - 'Can set ''border-end-end-radius'' to a length: 0px'
 - 'Can set ''border-end-end-radius'' to a length: 3.14cm'
@@ -2897,19 +2498,6 @@ css/css-typed-om/the-stylepropertymap/properties/logical.html:
 - 'Can set ''border-end-start-radius'' to a percent: 0%'
 - 'Can set ''border-end-start-radius'' to a percent: 3.14%'
 - 'Can set ''border-end-start-radius'' to a percent: calc(0% + 0%)'
-- 'Can set ''border-inline'' to the ''none'' keyword: none'
-- 'Can set ''border-inline-color'' to the ''currentcolor'' keyword: currentcolor'
-- 'Can set ''border-inline-end'' to the ''none'' keyword: none'
-- 'Can set ''border-inline-start'' to the ''none'' keyword: none'
-- 'Can set ''border-inline-style'' to the ''none'' keyword: none'
-- 'Can set ''border-inline-style'' to the ''solid'' keyword: solid'
-- 'Can set ''border-inline-width'' to a length: -3.14em'
-- 'Can set ''border-inline-width'' to a length: 0px'
-- 'Can set ''border-inline-width'' to a length: 3.14cm'
-- 'Can set ''border-inline-width'' to a length: calc(0px + 0em)'
-- 'Can set ''border-inline-width'' to the ''medium'' keyword: medium'
-- 'Can set ''border-inline-width'' to the ''thick'' keyword: thick'
-- 'Can set ''border-inline-width'' to the ''thin'' keyword: thin'
 - 'Can set ''border-start-end-radius'' to a length: -3.14em'
 - 'Can set ''border-start-end-radius'' to a length: 0px'
 - 'Can set ''border-start-end-radius'' to a length: 3.14cm'
@@ -2926,54 +2514,6 @@ css/css-typed-om/the-stylepropertymap/properties/logical.html:
 - 'Can set ''border-start-start-radius'' to a percent: 0%'
 - 'Can set ''border-start-start-radius'' to a percent: 3.14%'
 - 'Can set ''border-start-start-radius'' to a percent: calc(0% + 0%)'
-- 'Can set ''inset-block'' to a length: -3.14em'
-- 'Can set ''inset-block'' to a length: 0px'
-- 'Can set ''inset-block'' to a length: 3.14cm'
-- 'Can set ''inset-block'' to a length: calc(0px + 0em)'
-- 'Can set ''inset-block'' to a percent: -3.14%'
-- 'Can set ''inset-block'' to a percent: 0%'
-- 'Can set ''inset-block'' to a percent: 3.14%'
-- 'Can set ''inset-block'' to a percent: calc(0% + 0%)'
-- 'Can set ''inset-inline'' to a length: -3.14em'
-- 'Can set ''inset-inline'' to a length: 0px'
-- 'Can set ''inset-inline'' to a length: 3.14cm'
-- 'Can set ''inset-inline'' to a length: calc(0px + 0em)'
-- 'Can set ''inset-inline'' to a percent: -3.14%'
-- 'Can set ''inset-inline'' to a percent: 0%'
-- 'Can set ''inset-inline'' to a percent: 3.14%'
-- 'Can set ''inset-inline'' to a percent: calc(0% + 0%)'
-- 'Can set ''margin-block'' to a length: -3.14em'
-- 'Can set ''margin-block'' to a length: 0px'
-- 'Can set ''margin-block'' to a length: 3.14cm'
-- 'Can set ''margin-block'' to a length: calc(0px + 0em)'
-- 'Can set ''margin-block'' to a percent: -3.14%'
-- 'Can set ''margin-block'' to a percent: 0%'
-- 'Can set ''margin-block'' to a percent: 3.14%'
-- 'Can set ''margin-block'' to a percent: calc(0% + 0%)'
-- 'Can set ''margin-inline'' to a length: -3.14em'
-- 'Can set ''margin-inline'' to a length: 0px'
-- 'Can set ''margin-inline'' to a length: 3.14cm'
-- 'Can set ''margin-inline'' to a length: calc(0px + 0em)'
-- 'Can set ''margin-inline'' to a percent: -3.14%'
-- 'Can set ''margin-inline'' to a percent: 0%'
-- 'Can set ''margin-inline'' to a percent: 3.14%'
-- 'Can set ''margin-inline'' to a percent: calc(0% + 0%)'
-- 'Can set ''padding-block'' to a length: -3.14em'
-- 'Can set ''padding-block'' to a length: 0px'
-- 'Can set ''padding-block'' to a length: 3.14cm'
-- 'Can set ''padding-block'' to a length: calc(0px + 0em)'
-- 'Can set ''padding-block'' to a percent: -3.14%'
-- 'Can set ''padding-block'' to a percent: 0%'
-- 'Can set ''padding-block'' to a percent: 3.14%'
-- 'Can set ''padding-block'' to a percent: calc(0% + 0%)'
-- 'Can set ''padding-inline'' to a length: -3.14em'
-- 'Can set ''padding-inline'' to a length: 0px'
-- 'Can set ''padding-inline'' to a length: 3.14cm'
-- 'Can set ''padding-inline'' to a length: calc(0px + 0em)'
-- 'Can set ''padding-inline'' to a percent: -3.14%'
-- 'Can set ''padding-inline'' to a percent: 0%'
-- 'Can set ''padding-inline'' to a percent: 3.14%'
-- 'Can set ''padding-inline'' to a percent: calc(0% + 0%)'
 - 'Setting ''border-block'' to a length: 0px throws TypeError'
 - 'Setting ''border-block'' to a length: 3.14cm throws TypeError'
 - 'Setting ''border-block'' to a length: calc(0px + 0em) throws TypeError'
@@ -2992,15 +2532,6 @@ css/css-typed-om/the-stylepropertymap/properties/logical.html:
 - 'Setting ''border-inline-start'' to a length: 0px throws TypeError'
 - 'Setting ''border-inline-start'' to a length: 3.14cm throws TypeError'
 - 'Setting ''border-inline-start'' to a length: calc(0px + 0em) throws TypeError'
-css/css-typed-om/the-stylepropertymap/properties/margin.html:
-- 'Setting ''margin'' to a length: -3.14em throws TypeError'
-- 'Setting ''margin'' to a length: 0px throws TypeError'
-- 'Setting ''margin'' to a length: 3.14cm throws TypeError'
-- 'Setting ''margin'' to a length: calc(0px + 0em) throws TypeError'
-- 'Setting ''margin'' to a percent: -3.14% throws TypeError'
-- 'Setting ''margin'' to a percent: 0% throws TypeError'
-- 'Setting ''margin'' to a percent: 3.14% throws TypeError'
-- 'Setting ''margin'' to a percent: calc(0% + 0%) throws TypeError'
 css/css-typed-om/the-stylepropertymap/properties/object-position.html:
 - "[harness] ERROR"
 css/css-typed-om/the-stylepropertymap/properties/offset-anchor.html:
@@ -3036,11 +2567,6 @@ css/css-typed-om/the-stylepropertymap/properties/scroll-snap-align.html:
 - 'Can set ''scroll-snap-align'' to the ''start'' keyword: start'
 css/css-typed-om/the-stylepropertymap/properties/scroll-snap-type.html:
 - "'scroll-snap-type' does not support 'inline proximity'"
-css/css-typed-om/the-stylepropertymap/properties/shape-image-threshold.html:
-- 'Setting ''shape-image-threshold'' to a percent: -3.14% throws TypeError'
-- 'Setting ''shape-image-threshold'' to a percent: 0% throws TypeError'
-- 'Setting ''shape-image-threshold'' to a percent: 3.14% throws TypeError'
-- 'Setting ''shape-image-threshold'' to a percent: calc(0% + 0%) throws TypeError'
 css/css-typed-om/the-stylepropertymap/properties/speak.html:
 - 'Can set ''speak'' to CSS-wide keywords: inherit'
 - 'Can set ''speak'' to CSS-wide keywords: initial'
@@ -3065,10 +2591,6 @@ css/css-typed-om/the-stylepropertymap/properties/stroke-dashoffset.html:
 - 'Can set ''stroke-dashoffset'' to a number: 3.14'
 - 'Can set ''stroke-dashoffset'' to a number: calc(2 + 3)'
 css/css-typed-om/the-stylepropertymap/properties/stroke-linejoin.html:
-- "'stroke-linejoin' does not support 'crop bevel'"
-- "'stroke-linejoin' does not support 'round arcs'"
-- 'Can set ''stroke-linejoin'' to the ''arcs'' keyword: arcs'
-- 'Can set ''stroke-linejoin'' to the ''crop'' keyword: crop'
 - 'Can set ''stroke-linejoin'' to the ''stupid'' keyword: stupid'
 css/css-typed-om/the-stylepropertymap/properties/stroke-opacity.html:
 - 'Can set ''stroke-opacity'' to a percent: -3.14%'
@@ -3081,8 +2603,6 @@ css/css-typed-om/the-stylepropertymap/properties/stroke-width.html:
 - 'Can set ''stroke-width'' to a number: calc(2 + 3)'
 css/css-typed-om/the-stylepropertymap/properties/stroke.html:
 - "'stroke' does not support 'red gray'"
-css/css-typed-om/the-stylepropertymap/properties/text-combine-upright.html:
-- "'text-combine-upright' does not support 'digits 3'"
 css/css-typed-om/the-stylepropertymap/properties/text-decoration-skip.html:
 - "'text-decoration-skip' does not support 'leading-spaces trailing-spaces'"
 - "'text-decoration-skip' does not support 'objects edges box-decoration'"
@@ -3091,9 +2611,6 @@ css/css-typed-om/the-stylepropertymap/properties/text-decoration-skip.html:
 - 'Can set ''text-decoration-skip'' to the ''edges'' keyword: edges'
 - 'Can set ''text-decoration-skip'' to the ''objects'' keyword: objects'
 - 'Can set ''text-decoration-skip'' to the ''spaces'' keyword: spaces'
-css/css-typed-om/the-stylepropertymap/properties/text-overflow.html:
-- "'text-overflow' does not support 'fade(1px, 50%)'"
-- 'Can set ''text-overflow'' to the ''fade'' keyword: fade'
 css/css-typed-om/the-stylepropertymap/properties/text-size-adjust.html:
 - 'Can set ''text-size-adjust'' to a percent: -3.14%'
 css/css-typed-om/the-stylepropertymap/properties/touch-action.html:
@@ -3113,21 +2630,7 @@ css/css-typed-om/the-stylepropertymap/properties/transition.html:
 css/css-typed-om/the-stylepropertymap/properties/user-select.html:
 - 'Can set ''user-select'' to the ''contain'' keyword: contain'
 css/css-typed-om/the-stylepropertymap/properties/white-space.html:
-- "'white-space-trim' does not support 'discard-after discard-inner'"
-- "'white-space-trim' does not support 'discard-before discard-after discard-inner'"
-- "'white-space-trim' does not support 'discard-before discard-after'"
-- "'white-space-trim' does not support 'discard-before discard-inner'"
 - 'Can set ''text-wrap-style'' to the ''pretty'' keyword: pretty'
-- 'Can set ''white-space-collapse'' to the ''discard'' keyword: discard'
-- 'Can set ''white-space-trim'' to CSS-wide keywords: inherit'
-- 'Can set ''white-space-trim'' to CSS-wide keywords: initial'
-- 'Can set ''white-space-trim'' to CSS-wide keywords: revert'
-- 'Can set ''white-space-trim'' to CSS-wide keywords: unset'
-- 'Can set ''white-space-trim'' to the ''discard-after'' keyword: discard-after'
-- 'Can set ''white-space-trim'' to the ''discard-before'' keyword: discard-before'
-- 'Can set ''white-space-trim'' to the ''discard-inner'' keyword: discard-inner'
-- 'Can set ''white-space-trim'' to the ''none'' keyword: none'
-- 'Can set ''white-space-trim'' to var() references:  var(--A)'
 css/css-typed-om/the-stylepropertymap/properties/widows.html:
 - 'Can set ''widows'' to a number: calc(2 + 3)'
 css/css-typed-om/the-stylepropertymap/properties/word-wrap.html:
@@ -7970,74 +7473,16 @@ editing/run/indent.html:
   dir=\"ltr\"><p>foo</blockquote><p>[bar]<blockquote style=\"margin-right: 0\" dir=\"ltr\"><p>baz</blockquote><p>extra"
   queryCommandState("stylewithcss") before'
 editing/run/insert-list-items-in-table-cell.html:
-- '[["insertOrderedList",""],["insertOrderedList","1"]] "<div contenteditable=\"true\"><table
-  data-start=0 data-end=1><tr><td>fsdf</td><td>fsdf</td></tr><tr><td>gghfg</td><td>fsfg</td></tr></table></div>"
-  queryCommandValue("insertOrderedList") after'
-- '[["insertOrderedList",""],["insertOrderedList","1"]] "<div contenteditable=\"true\"><table
-  data-start=0 data-end=1><tr><td>fsdf</td><td>fsdf</td></tr><tr><td>gghfg</td><td>fsfg</td></tr></table></div>"
-  queryCommandValue("insertOrderedList") before'
-- '[["insertOrderedList",""],["insertOrderedList","1"]] "<div contenteditable=\"true\"><table><tr
-  data-start=0 data-end=2><td>fsdf</td><td>fsdf</td></tr><tr><td>gghfg</td><td>fsfg</td></tr></table></div>"
-  queryCommandValue("insertOrderedList") after'
-- '[["insertOrderedList",""],["insertOrderedList","1"]] "<div contenteditable=\"true\"><table><tr
-  data-start=0 data-end=2><td>fsdf</td><td>fsdf</td></tr><tr><td>gghfg</td><td>fsfg</td></tr></table></div>"
-  queryCommandValue("insertOrderedList") before'
-- '[["insertOrderedList",""],["insertOrderedList","1"]] "<div contenteditable=\"true\"><table><tr
-  data-start=0><td>fsdf</td><td>fsdf</td></tr><tr data-end=2><td>gghfg</td><td>fsfg</td></tr></table></div>"
-  queryCommandValue("insertOrderedList") after'
-- '[["insertOrderedList",""],["insertOrderedList","1"]] "<div contenteditable=\"true\"><table><tr
-  data-start=0><td>fsdf</td><td>fsdf</td></tr><tr data-end=2><td>gghfg</td><td>fsfg</td></tr></table></div>"
-  queryCommandValue("insertOrderedList") before'
-- '[["insertOrderedList",""],["insertOrderedList","1"]] "<div contenteditable=\"true\"><table><tr><td>[fsdf]</td><td>fsdf</td></tr><tr><td>gghfg</td><td>fsfg</td></tr></table></div>"
-  queryCommandValue("insertOrderedList") after'
-- '[["insertOrderedList",""],["insertOrderedList","1"]] "<div contenteditable=\"true\"><table><tr><td>[fsdf]</td><td>fsdf</td></tr><tr><td>gghfg</td><td>fsfg</td></tr></table></div>"
-  queryCommandValue("insertOrderedList") before'
-- '[["insertOrderedList",""]] "<div contenteditable=\"true\"><table data-start=0 data-end=1><tr><td>fsdf</td><td>fsdf</td></tr><tr><td>gghfg</td><td>fsfg</td></tr></table></div>"
-  queryCommandValue("insertOrderedList") after'
-- '[["insertOrderedList",""]] "<div contenteditable=\"true\"><table data-start=0 data-end=1><tr><td>fsdf</td><td>fsdf</td></tr><tr><td>gghfg</td><td>fsfg</td></tr></table></div>"
-  queryCommandValue("insertOrderedList") before'
 - '[["insertOrderedList",""]] "<div contenteditable=\"true\"><table><tr data-start=0
   data-end=2><td>fsdf</td><td>fsdf</td></tr><tr><td>gghfg</td><td>fsfg</td></tr></table></div>"
   queryCommandState("insertOrderedList") after'
-- '[["insertOrderedList",""]] "<div contenteditable=\"true\"><table><tr data-start=0
-  data-end=2><td>fsdf</td><td>fsdf</td></tr><tr><td>gghfg</td><td>fsfg</td></tr></table></div>"
-  queryCommandValue("insertOrderedList") after'
-- '[["insertOrderedList",""]] "<div contenteditable=\"true\"><table><tr data-start=0
-  data-end=2><td>fsdf</td><td>fsdf</td></tr><tr><td>gghfg</td><td>fsfg</td></tr></table></div>"
-  queryCommandValue("insertOrderedList") before'
 - '[["insertOrderedList",""]] "<div contenteditable=\"true\"><table><tr data-start=0><td>fsdf</td><td>fsdf</td></tr><tr
   data-end=2><td>gghfg</td><td>fsfg</td></tr></table></div>" compare innerHTML'
 - '[["insertOrderedList",""]] "<div contenteditable=\"true\"><table><tr data-start=0><td>fsdf</td><td>fsdf</td></tr><tr
   data-end=2><td>gghfg</td><td>fsfg</td></tr></table></div>" queryCommandState("insertOrderedList")
   after'
-- '[["insertOrderedList",""]] "<div contenteditable=\"true\"><table><tr data-start=0><td>fsdf</td><td>fsdf</td></tr><tr
-  data-end=2><td>gghfg</td><td>fsfg</td></tr></table></div>" queryCommandValue("insertOrderedList")
-  after'
-- '[["insertOrderedList",""]] "<div contenteditable=\"true\"><table><tr data-start=0><td>fsdf</td><td>fsdf</td></tr><tr
-  data-end=2><td>gghfg</td><td>fsfg</td></tr></table></div>" queryCommandValue("insertOrderedList")
-  before'
 - '[["insertOrderedList",""]] "<div contenteditable=\"true\"><table><tr><td>[f<b>s<br>d</b>f]</td><td>fsdf</td></tr><tr><td>gghfg</td><td>fsfg</td></tr></table></div>"
   compare innerHTML'
-- '[["insertOrderedList",""]] "<div contenteditable=\"true\"><table><tr><td>[f<b>s<br>d</b>f]</td><td>fsdf</td></tr><tr><td>gghfg</td><td>fsfg</td></tr></table></div>"
-  queryCommandValue("insertOrderedList") after'
-- '[["insertOrderedList",""]] "<div contenteditable=\"true\"><table><tr><td>[f<b>s<br>d</b>f]</td><td>fsdf</td></tr><tr><td>gghfg</td><td>fsfg</td></tr></table></div>"
-  queryCommandValue("insertOrderedList") before'
-- '[["insertOrderedList",""]] "<div contenteditable=\"true\"><table><tr><td>[f<b>s]<br>d</b>f</td><td>fsdf</td></tr><tr><td>gghfg</td><td>fsfg</td></tr></table></div>"
-  queryCommandValue("insertOrderedList") after'
-- '[["insertOrderedList",""]] "<div contenteditable=\"true\"><table><tr><td>[f<b>s]<br>d</b>f</td><td>fsdf</td></tr><tr><td>gghfg</td><td>fsfg</td></tr></table></div>"
-  queryCommandValue("insertOrderedList") before'
-- '[["insertOrderedList",""]] "<div contenteditable=\"true\"><table><tr><td>[fs<br>df]</td><td>fsdf</td></tr><tr><td>gghfg</td><td>fsfg</td></tr></table></div>"
-  queryCommandValue("insertOrderedList") after'
-- '[["insertOrderedList",""]] "<div contenteditable=\"true\"><table><tr><td>[fs<br>df]</td><td>fsdf</td></tr><tr><td>gghfg</td><td>fsfg</td></tr></table></div>"
-  queryCommandValue("insertOrderedList") before'
-- '[["insertOrderedList",""]] "<div contenteditable=\"true\"><table><tr><td>[fs]<br>df</td><td>fsdf</td></tr><tr><td>gghfg</td><td>fsfg</td></tr></table></div>"
-  queryCommandValue("insertOrderedList") after'
-- '[["insertOrderedList",""]] "<div contenteditable=\"true\"><table><tr><td>[fs]<br>df</td><td>fsdf</td></tr><tr><td>gghfg</td><td>fsfg</td></tr></table></div>"
-  queryCommandValue("insertOrderedList") before'
-- '[["insertOrderedList",""]] "<div contenteditable=\"true\"><table><tr><td>[fsdf]</td><td>fsdf</td></tr><tr><td>gghfg</td><td>fsfg</td></tr></table></div>"
-  queryCommandValue("insertOrderedList") after'
-- '[["insertOrderedList",""]] "<div contenteditable=\"true\"><table><tr><td>[fsdf]</td><td>fsdf</td></tr><tr><td>gghfg</td><td>fsfg</td></tr></table></div>"
-  queryCommandValue("insertOrderedList") before'
 editing/run/inserthorizontalrule.html:
 - '[["stylewithcss","true"],["inserthorizontalrule",""]] "<div><b>foo</b>{<b>bar</b>}<b>baz</b></div>"
   queryCommandState("stylewithcss") before'
@@ -8105,8 +7550,6 @@ editing/run/insertorderedlist.html:
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["insertorderedlist",""]] "<ol><li>[foo<ol><li>bar]</ol>baz</ol>"
   compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertorderedlist",""]] "<ol><li>[foo]</li><ol><li>bar</ol><li>baz</ol>"
-  compare innerHTML'
 - '[["defaultparagraphseparator","div"],["insertorderedlist",""]] "<ol><li>[foo]<br>bar<li>baz</ol>"
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["insertorderedlist",""]] "<ol><li>[foo]<ol><li>bar</ol><li>baz</ol>"
@@ -8114,10 +7557,6 @@ editing/run/insertorderedlist.html:
 - '[["defaultparagraphseparator","div"],["insertorderedlist",""]] "<ol><li>[foo]<ol><li>bar</ol>baz</ol>"
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["insertorderedlist",""]] "<ol><li>foo<br>[bar]<li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertorderedlist",""]] "<ol><li>foo<li>[bar]</li><ol><li>baz</ol><li>quz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertorderedlist",""]] "<ol><li>foo<li>[bar]<li>baz</ol>"
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["insertorderedlist",""]] "<ol><li>foo<li>[bar]<ol><li>baz</ol><li>quz</ol>"
   compare innerHTML'
@@ -8133,8 +7572,6 @@ editing/run/insertorderedlist.html:
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["insertorderedlist",""]] "<ol><li>[foo<ol><li>bar]</ol>baz</ol>"
   compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertorderedlist",""]] "<ol><li>[foo]</li><ol><li>bar</ol><li>baz</ol>"
-  compare innerHTML'
 - '[["defaultparagraphseparator","p"],["insertorderedlist",""]] "<ol><li>[foo]<br>bar<li>baz</ol>"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["insertorderedlist",""]] "<ol><li>[foo]<ol><li>bar</ol><li>baz</ol>"
@@ -8143,56 +7580,16 @@ editing/run/insertorderedlist.html:
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["insertorderedlist",""]] "<ol><li>foo<br>[bar]<li>baz</ol>"
   compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertorderedlist",""]] "<ol><li>foo<li>[bar]</li><ol><li>baz</ol><li>quz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertorderedlist",""]] "<ol><li>foo<li>[bar]<li>baz</ol>"
-  compare innerHTML'
 - '[["defaultparagraphseparator","p"],["insertorderedlist",""]] "<ol><li>foo<li>[bar]<ol><li>baz</ol><li>quz</ol>"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["insertorderedlist",""]] "<ol><li>foo<ol><li>b[ar</ol><li>b]az</ol>"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["insertorderedlist",""]] "<ol><li>foo<ol><li>bar</ol>[baz]</ol>"
   compare innerHTML'
-- '[["insertorderedlist",""],["inserttext","abc"]] "<div>{}</div>" queryCommandValue("insertorderedlist")
-  after'
-- '[["insertorderedlist",""],["inserttext","abc"]] "<div>{}</div>" queryCommandValue("insertorderedlist")
-  before'
-- '[["insertorderedlist",""],["inserttext","abc"]] "<div>{}<br></div>" queryCommandValue("insertorderedlist")
-  after'
-- '[["insertorderedlist",""],["inserttext","abc"]] "<div>{}<br></div>" queryCommandValue("insertorderedlist")
-  before'
-- '[["insertorderedlist",""],["inserttext","abc"]] "<p>{}</p>" queryCommandValue("insertorderedlist")
-  after'
-- '[["insertorderedlist",""],["inserttext","abc"]] "<p>{}</p>" queryCommandValue("insertorderedlist")
-  before'
-- '[["insertorderedlist",""],["inserttext","abc"]] "<p>{}<br></p>" queryCommandValue("insertorderedlist")
-  after'
-- '[["insertorderedlist",""],["inserttext","abc"]] "<p>{}<br></p>" queryCommandValue("insertorderedlist")
-  before'
-- '[["insertorderedlist",""],["inserttext","abc"]] "{}" queryCommandValue("insertorderedlist")
-  after'
-- '[["insertorderedlist",""],["inserttext","abc"]] "{}" queryCommandValue("insertorderedlist")
-  before'
 - '[["insertorderedlist",""]] "<div><ol style=''font-family: times; color: blue''><li>bar</li></ol><span
   style=''font-family: italic; color: green''>[baz]</span></div>" compare innerHTML'
-- '[["insertorderedlist",""]] "<div><ol style=''font-family: times; color: blue''><li>bar</li></ol><span
-  style=''font-family: italic; color: green''>[baz]</span></div>" queryCommandValue("insertorderedlist")
-  after'
-- '[["insertorderedlist",""]] "<div><ol style=''font-family: times; color: blue''><li>bar</li></ol><span
-  style=''font-family: italic; color: green''>[baz]</span></div>" queryCommandValue("insertorderedlist")
-  before'
 - '[["insertorderedlist",""]] "<div><span style=''font-family: times; color: blue''>[bar]</span></div>"
   compare innerHTML'
-- '[["insertorderedlist",""]] "<div><span style=''font-family: times; color: blue''>[bar]</span></div>"
-  queryCommandValue("insertorderedlist") after'
-- '[["insertorderedlist",""]] "<div><span style=''font-family: times; color: blue''>[bar]</span></div>"
-  queryCommandValue("insertorderedlist") before'
-- '[["insertorderedlist",""]] "<div><span style=''font-family: times; color: blue''>bar</span></div><span
-  style=''font-family: italic; color: green''>[baz]</span>" queryCommandValue("insertorderedlist")
-  after'
-- '[["insertorderedlist",""]] "<div><span style=''font-family: times; color: blue''>bar</span></div><span
-  style=''font-family: italic; color: green''>[baz]</span>" queryCommandValue("insertorderedlist")
-  before'
 - '[["insertorderedlist",""]] "<ul><li>[foo<ul><li>bar]</ul><li>baz</ul>" compare
   innerHTML'
 - '[["insertorderedlist",""]] "<ul><li>[foo<ul><li>bar]</ul><li>baz</ul>" queryCommandState("insertorderedlist")
@@ -8325,8 +7722,6 @@ editing/run/inserttext.html:
 - '[["stylewithcss","true"],["inserttext","a"]] "<p>[foo<span style=color:#aBcDeF>bar]</span>baz"
   queryCommandState("stylewithcss") before'
 editing/run/insertunorderedlist.html:
-- '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul id=abc><li>[foo]<li>bar<li>baz</ul>"
-  compare innerHTML'
 - '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul id=abc><li>foo<li>[bar]<li>baz</ul>"
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul style=color:blue><li>[foo]<li>bar<li>baz</ul>"
@@ -8345,8 +7740,6 @@ editing/run/insertunorderedlist.html:
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul><li>[foo<ul><li>bar]</ul>baz</ul>"
   compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul><li>[foo]</li><ul><li>bar</ul><li>baz</ul>"
-  compare innerHTML'
 - '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul><li>[foo]<br>bar<li>baz</ul>"
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul><li>[foo]<ul><li>bar</ul><li>baz</ul>"
@@ -8355,19 +7748,11 @@ editing/run/insertunorderedlist.html:
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul><li>foo<br>[bar]<li>baz</ul>"
   compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul><li>foo<li>[bar]</li><ul><li>baz</ul><li>quz</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul><li>foo<li>[bar]<li>baz</ul>"
-  compare innerHTML'
 - '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul><li>foo<li>[bar]<ul><li>baz</ul><li>quz</ul>"
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul><li>foo<ul><li>b[ar</ul><li>b]az</ul>"
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul><li>foo<ul><li>bar</ul>[baz]</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "foo<ul><li>[bar]</ul><ol><li>baz</ol>quz"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertunorderedlist",""]] "<ul id=abc><li>[foo]<li>bar<li>baz</ul>"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["insertunorderedlist",""]] "<ul id=abc><li>foo<li>[bar]<li>baz</ul>"
   compare innerHTML'
@@ -8387,8 +7772,6 @@ editing/run/insertunorderedlist.html:
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["insertunorderedlist",""]] "<ul><li>[foo<ul><li>bar]</ul>baz</ul>"
   compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertunorderedlist",""]] "<ul><li>[foo]</li><ul><li>bar</ul><li>baz</ul>"
-  compare innerHTML'
 - '[["defaultparagraphseparator","p"],["insertunorderedlist",""]] "<ul><li>[foo]<br>bar<li>baz</ul>"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["insertunorderedlist",""]] "<ul><li>[foo]<ul><li>bar</ul><li>baz</ul>"
@@ -8397,38 +7780,12 @@ editing/run/insertunorderedlist.html:
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["insertunorderedlist",""]] "<ul><li>foo<br>[bar]<li>baz</ul>"
   compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertunorderedlist",""]] "<ul><li>foo<li>[bar]</li><ul><li>baz</ul><li>quz</ul>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertunorderedlist",""]] "<ul><li>foo<li>[bar]<li>baz</ul>"
-  compare innerHTML'
 - '[["defaultparagraphseparator","p"],["insertunorderedlist",""]] "<ul><li>foo<li>[bar]<ul><li>baz</ul><li>quz</ul>"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["insertunorderedlist",""]] "<ul><li>foo<ul><li>b[ar</ul><li>b]az</ul>"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["insertunorderedlist",""]] "<ul><li>foo<ul><li>bar</ul>[baz]</ul>"
   compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertunorderedlist",""]] "foo<ul><li>[bar]</ul><ol><li>baz</ol>quz"
-  compare innerHTML'
-- '[["insertunorderedlist",""],["inserttext","abc"]] "<div>{}</div>" queryCommandValue("insertunorderedlist")
-  after'
-- '[["insertunorderedlist",""],["inserttext","abc"]] "<div>{}</div>" queryCommandValue("insertunorderedlist")
-  before'
-- '[["insertunorderedlist",""],["inserttext","abc"]] "<div>{}<br></div>" queryCommandValue("insertunorderedlist")
-  after'
-- '[["insertunorderedlist",""],["inserttext","abc"]] "<div>{}<br></div>" queryCommandValue("insertunorderedlist")
-  before'
-- '[["insertunorderedlist",""],["inserttext","abc"]] "<p>{}</p>" queryCommandValue("insertunorderedlist")
-  after'
-- '[["insertunorderedlist",""],["inserttext","abc"]] "<p>{}</p>" queryCommandValue("insertunorderedlist")
-  before'
-- '[["insertunorderedlist",""],["inserttext","abc"]] "<p>{}<br></p>" queryCommandValue("insertunorderedlist")
-  after'
-- '[["insertunorderedlist",""],["inserttext","abc"]] "<p>{}<br></p>" queryCommandValue("insertunorderedlist")
-  before'
-- '[["insertunorderedlist",""],["inserttext","abc"]] "{}" queryCommandValue("insertunorderedlist")
-  after'
-- '[["insertunorderedlist",""],["inserttext","abc"]] "{}" queryCommandValue("insertunorderedlist")
-  before'
 - '[["insertunorderedlist",""]] "<ol><li>[foo<ol><li>bar]</ol><li>baz</ol>" compare
   innerHTML'
 - '[["insertunorderedlist",""]] "<ol><li>[foo<ol><li>bar]</ol><li>baz</ol>" queryCommandState("insertunorderedlist")
@@ -8494,22 +7851,10 @@ editing/run/justifycenter.html:
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["justifycenter",""]] "<span style=text-align:center>f[o]o</span><p>extra"
   compare innerHTML'
-- '[["defaultparagraphseparator","p"],["justifycenter",""]] "<div align=center>foo</div>[bar]<div
-  align=center>baz</div><p>extra" compare innerHTML'
 - '[["defaultparagraphseparator","p"],["justifycenter",""]] "<span style=text-align:center>[foo]</span><p>extra"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["justifycenter",""]] "<span style=text-align:center>f[o]o</span><p>extra"
   compare innerHTML'
-- '[["justifycenter",""]] "<div align=center>foo</div>[bar]<p>extra" compare innerHTML'
-- '[["justifycenter",""]] "<div style=text-align:center>[foo</div>bar]<p>extra" compare
-  innerHTML'
-- '[["justifycenter",""]] "<div style=text-align:center>fo[o</div>b]ar<p>extra" compare
-  innerHTML'
-- '[["justifycenter",""]] "<div style=text-align:center>foo</div>[bar]<p>extra" compare
-  innerHTML'
-- '[["justifycenter",""]] "[foo]<div align=center>bar</div><p>extra" compare innerHTML'
-- '[["justifycenter",""]] "[foo]<div style=text-align:center>bar</div><p>extra" compare
-  innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
   "<center><p>[foo<p>bar]</center><p>extra" compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
@@ -8536,9 +7881,6 @@ editing/run/justifycenter.html:
 - '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
   "<quasit align=right><p>[foo]</p></quasit><p>extra" compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<table align=center data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
   "<table align=center><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
   compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
@@ -8546,18 +7888,6 @@ editing/run/justifycenter.html:
   compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
   "<table align=center><tbody><tr data-start=1 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<table data-start=0 data-end=1><tbody align=center><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<table data-start=0 data-end=1><tbody><tr align=center><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<table><tbody align=center data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
-  "<table><tbody data-start=0 data-end=1><tr align=center><td>foo<td>bar<td>baz</table><p>extra"
   compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifycenter",""]]
   "<table><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
@@ -8601,13 +7931,7 @@ editing/run/justifycenter.html:
   "<div style=text-align:center>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
   compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<div style=text-align:center>foo</div>[bar]<div style=text-align:center>baz</div><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
   "<quasit align=right><p>[foo]</p></quasit><p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<table align=center data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
   "<table align=center><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
   compare innerHTML'
@@ -8616,18 +7940,6 @@ editing/run/justifycenter.html:
   compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
   "<table align=center><tbody><tr data-start=1 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<table data-start=0 data-end=1><tbody align=center><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<table data-start=0 data-end=1><tbody><tr align=center><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<table><tbody align=center data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<table><tbody data-start=0 data-end=1><tr align=center><td>foo<td>bar<td>baz</table><p>extra"
   compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
   "<table><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
@@ -8647,10 +7959,6 @@ editing/run/justifycenter.html:
   "{<table><tr align=center><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifycenter",""]]
   "{<table><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["justifycenter",""]] "<div align=center>[foo</div>bar]<p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["justifycenter",""]] "<div align=center>fo[o</div>b]ar<p>extra"
-  compare innerHTML'
 - '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
   "<center><p>[foo<p>bar]</center><p>extra" compare innerHTML'
 - '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
@@ -8747,9 +8055,6 @@ editing/run/justifycenter.html:
   "<div style=text-align:center>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
   compare innerHTML'
 - '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
-  "<div style=text-align:center>foo</div>[bar]<div style=text-align:center>baz</div><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
   "<quasit align=right><p>[foo]</p></quasit><p>extra" compare innerHTML'
 - '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
   "<table align=center data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table><p>extra"
@@ -8796,31 +8101,15 @@ editing/run/justifycenter.html:
   "{<table><tr align=center><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
 - '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifycenter",""]]
   "{<table><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["justifycenter",""]] "<div align=center>[foo</div>bar]<p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["justifycenter",""]] "<div align=center>fo[o</div>b]ar<p>extra"
-  compare innerHTML'
 editing/run/justifyfull.html:
 - '[["defaultparagraphseparator","div"],["justifyfull",""]] "<span style=text-align:justify>[foo]</span><p>extra"
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["justifyfull",""]] "<span style=text-align:justify>f[o]o</span><p>extra"
   compare innerHTML'
-- '[["defaultparagraphseparator","p"],["justifyfull",""]] "<div align=justify>foo</div>[bar]<div
-  align=justify>baz</div><p>extra" compare innerHTML'
 - '[["defaultparagraphseparator","p"],["justifyfull",""]] "<span style=text-align:justify>[foo]</span><p>extra"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["justifyfull",""]] "<span style=text-align:justify>f[o]o</span><p>extra"
   compare innerHTML'
-- '[["justifyfull",""]] "<div align=justify>foo</div>[bar]<p>extra" compare innerHTML'
-- '[["justifyfull",""]] "<div style=text-align:justify>[foo</div>bar]<p>extra" compare
-  innerHTML'
-- '[["justifyfull",""]] "<div style=text-align:justify>fo[o</div>b]ar<p>extra" compare
-  innerHTML'
-- '[["justifyfull",""]] "<div style=text-align:justify>foo</div>[bar]<p>extra" compare
-  innerHTML'
-- '[["justifyfull",""]] "[foo]<div align=justify>bar</div><p>extra" compare innerHTML'
-- '[["justifyfull",""]] "[foo]<div style=text-align:justify>bar</div><p>extra" compare
-  innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
   "<center><p>[foo<p>bar]</center><p>extra" compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
@@ -8829,9 +8118,6 @@ editing/run/justifyfull.html:
 - '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
   "<quasit align=center><p>[foo]</p></quasit><p>extra" compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<table align=justify data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
   "<table align=justify><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
   compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
@@ -8839,18 +8125,6 @@ editing/run/justifyfull.html:
   compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
   "<table align=justify><tbody><tr data-start=1 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<table data-start=0 data-end=1><tbody align=justify><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<table data-start=0 data-end=1><tbody><tr align=justify><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<table><tbody align=justify data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
-  "<table><tbody data-start=0 data-end=1><tr align=justify><td>foo<td>bar<td>baz</table><p>extra"
   compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyfull",""]]
   "<table><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
@@ -8876,13 +8150,7 @@ editing/run/justifyfull.html:
   "<div style=text-align:justify>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
   compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<div style=text-align:justify>foo</div>[bar]<div style=text-align:justify>baz</div><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
   "<quasit align=center><p>[foo]</p></quasit><p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<table align=justify data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
   "<table align=justify><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
   compare innerHTML'
@@ -8891,18 +8159,6 @@ editing/run/justifyfull.html:
   compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
   "<table align=justify><tbody><tr data-start=1 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<table data-start=0 data-end=1><tbody align=justify><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<table data-start=0 data-end=1><tbody><tr align=justify><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<table><tbody align=justify data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<table><tbody data-start=0 data-end=1><tr align=justify><td>foo<td>bar<td>baz</table><p>extra"
   compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
   "<table><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
@@ -8922,10 +8178,6 @@ editing/run/justifyfull.html:
   "{<table><tr align=justify><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyfull",""]]
   "{<table><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["justifyfull",""]] "<div align=justify>[foo</div>bar]<p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["justifyfull",""]] "<div align=justify>fo[o</div>b]ar<p>extra"
-  compare innerHTML'
 - '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyfull",""]]
   "<center><p>[foo<p>bar]</center><p>extra" compare innerHTML'
 - '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyfull",""]]
@@ -8986,9 +8238,6 @@ editing/run/justifyfull.html:
   "<div style=text-align:justify>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
   compare innerHTML'
 - '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
-  "<div style=text-align:justify>foo</div>[bar]<div style=text-align:justify>baz</div><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
   "<quasit align=center><p>[foo]</p></quasit><p>extra" compare innerHTML'
 - '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
   "<table align=justify data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table><p>extra"
@@ -9035,10 +8284,6 @@ editing/run/justifyfull.html:
   "{<table><tr align=justify><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
 - '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyfull",""]]
   "{<table><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["justifyfull",""]] "<div align=justify>[foo</div>bar]<p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["justifyfull",""]] "<div align=justify>fo[o</div>b]ar<p>extra"
-  compare innerHTML'
 editing/run/justifyleft.html:
 - '[["defaultparagraphseparator","div"],["justifyleft",""]] "<div align=center><p>[foo<p>bar}</div><p>extra"
   compare innerHTML'
@@ -9159,22 +8404,10 @@ editing/run/justifyright.html:
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["justifyright",""]] "<span style=text-align:right>f[o]o</span><p>extra"
   compare innerHTML'
-- '[["defaultparagraphseparator","p"],["justifyright",""]] "<div align=right>foo</div>[bar]<div
-  align=right>baz</div><p>extra" compare innerHTML'
 - '[["defaultparagraphseparator","p"],["justifyright",""]] "<span style=text-align:right>[foo]</span><p>extra"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["justifyright",""]] "<span style=text-align:right>f[o]o</span><p>extra"
   compare innerHTML'
-- '[["justifyright",""]] "<div align=right>foo</div>[bar]<p>extra" compare innerHTML'
-- '[["justifyright",""]] "<div style=text-align:right>[foo</div>bar]<p>extra" compare
-  innerHTML'
-- '[["justifyright",""]] "<div style=text-align:right>fo[o</div>b]ar<p>extra" compare
-  innerHTML'
-- '[["justifyright",""]] "<div style=text-align:right>foo</div>[bar]<p>extra" compare
-  innerHTML'
-- '[["justifyright",""]] "[foo]<div align=right>bar</div><p>extra" compare innerHTML'
-- '[["justifyright",""]] "[foo]<div style=text-align:right>bar</div><p>extra" compare
-  innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
   "<center><p>[foo<p>bar]</center><p>extra" compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
@@ -9183,9 +8416,6 @@ editing/run/justifyright.html:
 - '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
   "<quasit align=center><p>[foo]</p></quasit><p>extra" compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<table align=right data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
   "<table align=right><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
   compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
@@ -9193,18 +8423,6 @@ editing/run/justifyright.html:
   compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
   "<table align=right><tbody><tr data-start=1 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<table data-start=0 data-end=1><tbody align=right><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<table data-start=0 data-end=1><tbody><tr align=right><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<table><tbody align=right data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
-  "<table><tbody data-start=0 data-end=1><tr align=right><td>foo<td>bar<td>baz</table><p>extra"
   compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","div"],["justifyright",""]]
   "<table><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
@@ -9230,13 +8448,7 @@ editing/run/justifyright.html:
   "<div style=text-align:right>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
   compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<div style=text-align:right>foo</div>[bar]<div style=text-align:right>baz</div><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
   "<quasit align=center><p>[foo]</p></quasit><p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<table align=right data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
   "<table align=right><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
   compare innerHTML'
@@ -9245,18 +8457,6 @@ editing/run/justifyright.html:
   compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
   "<table align=right><tbody><tr data-start=1 data-end=2><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<table data-start=0 data-end=1><tbody align=right><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<table data-start=0 data-end=1><tbody><tr align=right><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<table><tbody align=right data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<table><tbody data-start=0 data-end=1><tr align=right><td>foo<td>bar<td>baz</table><p>extra"
   compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
   "<table><tbody data-start=0 data-end=1><tr><td>foo<td>bar<td>baz</table><p>extra"
@@ -9276,10 +8476,6 @@ editing/run/justifyright.html:
   "{<table><tr align=right><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
 - '[["stylewithcss","false"],["defaultparagraphseparator","p"],["justifyright",""]]
   "{<table><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","false"],["justifyright",""]] "<div align=right>[foo</div>bar]<p>extra"
-  compare innerHTML'
-- '[["stylewithcss","false"],["justifyright",""]] "<div align=right>fo[o</div>b]ar<p>extra"
-  compare innerHTML'
 - '[["stylewithcss","false"],["justifyright",""]] "<div dir=rtl style=text-align:start>[foo]</div><p>extra"
   compare innerHTML'
 - '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyright",""]]
@@ -9342,9 +8538,6 @@ editing/run/justifyright.html:
   "<div style=text-align:right>[foo<div style=text-align:left contenteditable=false>bar</div>baz]</div><p>extra"
   compare innerHTML'
 - '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
-  "<div style=text-align:right>foo</div>[bar]<div style=text-align:right>baz</div><p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
   "<quasit align=center><p>[foo]</p></quasit><p>extra" compare innerHTML'
 - '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
   "<table align=right data-start=0 data-end=1><tbody><tr><td>foo<td>bar<td>baz</table><p>extra"
@@ -9391,10 +8584,6 @@ editing/run/justifyright.html:
   "{<table><tr align=right><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
 - '[["stylewithcss","true"],["defaultparagraphseparator","p"],["justifyright",""]]
   "{<table><tr><td>foo<td>bar<td>baz</table>}<p>extra" compare innerHTML'
-- '[["stylewithcss","true"],["justifyright",""]] "<div align=right>[foo</div>bar]<p>extra"
-  compare innerHTML'
-- '[["stylewithcss","true"],["justifyright",""]] "<div align=right>fo[o</div>b]ar<p>extra"
-  compare innerHTML'
 - '[["stylewithcss","true"],["justifyright",""]] "<div dir=rtl style=text-align:start>[foo]</div><p>extra"
   compare innerHTML'
 editing/run/misc.html:
@@ -9738,23 +8927,15 @@ editing/run/outdent.html:
   blue\"><p>foo[bar]<p>baz</blockquote>" compare innerHTML'
 - '[["defaultparagraphseparator","div"],["outdent",""]] "<blockquote><ol><li>foo<div><ol><li>[bar]</ol></div><li>baz</ol></blockquote>"
   compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<ol data-start=1 data-end=2><li>foo<li>bar<li>baz</ol>"
-  compare innerHTML'
 - '[["defaultparagraphseparator","div"],["outdent",""]] "<ol> <li>[foo]</li> </ol>"
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["outdent",""]] "<ol> <li>[foo]</li> <li>bar</li>
   <li>baz</li></ol>" compare innerHTML'
 - '[["defaultparagraphseparator","div"],["outdent",""]] "<ol> <li>[foo]</li></ol>"
   compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<ol> <li>foo</li> <li>[bar]</li>
-  <li>baz</li></ol>" compare innerHTML'
 - '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li><div>[foo]</div>bar<li>baz</ol>"
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>[]a<table><tr><td><br></table></ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>[foo</li><ol><li>bar</ol><li>baz]</ol><p>extra"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>[foo</li><ol><li>bar]</ol><li>baz</ol>"
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>[foo<ol><li>bar</ol><li>baz]</ol><p>extra"
   compare innerHTML'
@@ -9764,8 +8945,6 @@ editing/run/outdent.html:
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>[foo]</li> </ol>"
   compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>[foo]</li><ol><li>bar</ol><li>baz</ol>"
-  compare innerHTML'
 - '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>[foo]<br>bar<li>baz</ol>"
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>[foo]<ol><li>bar</ol><li>baz</ol>"
@@ -9773,10 +8952,6 @@ editing/run/outdent.html:
 - '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>[foo]<ol><li>bar</ol>baz</ol>"
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>foo<br>[bar]<li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>foo<li>[bar]</li><ol><li>baz</ol><li>quz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>foo<li>[bar]<li>baz</ol>"
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["outdent",""]] "<ol><li>foo<li>[bar]<ol><li>baz</ol><li>quz</ol>"
   compare innerHTML'
@@ -9790,8 +8965,6 @@ editing/run/outdent.html:
   <li>baz</li></ul>" compare innerHTML'
 - '[["defaultparagraphseparator","div"],["outdent",""]] "<ul> <li>[foo]</li></ul>"
   compare innerHTML'
-- '[["defaultparagraphseparator","div"],["outdent",""]] "<ul> <li>foo</li> <li>[bar]</li>
-  <li>baz</li></ul>" compare innerHTML'
 - '[["defaultparagraphseparator","div"],["outdent",""]] "<ul><li>[foo]</li> </ul>"
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["outdent",""]] "foo<ol style=color:blue><li>[bar]</ol>baz"
@@ -9802,23 +8975,15 @@ editing/run/outdent.html:
   blue\"><p>foo[bar]<p>baz</blockquote>" compare innerHTML'
 - '[["defaultparagraphseparator","p"],["outdent",""]] "<blockquote><ol><li>foo<div><ol><li>[bar]</ol></div><li>baz</ol></blockquote>"
   compare innerHTML'
-- '[["defaultparagraphseparator","p"],["outdent",""]] "<ol data-start=1 data-end=2><li>foo<li>bar<li>baz</ol>"
-  compare innerHTML'
 - '[["defaultparagraphseparator","p"],["outdent",""]] "<ol> <li>[foo]</li> </ol>"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["outdent",""]] "<ol> <li>[foo]</li> <li>bar</li>
   <li>baz</li></ol>" compare innerHTML'
 - '[["defaultparagraphseparator","p"],["outdent",""]] "<ol> <li>[foo]</li></ol>" compare
   innerHTML'
-- '[["defaultparagraphseparator","p"],["outdent",""]] "<ol> <li>foo</li> <li>[bar]</li>
-  <li>baz</li></ol>" compare innerHTML'
 - '[["defaultparagraphseparator","p"],["outdent",""]] "<ol><li><div>[foo]</div>bar<li>baz</ol>"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["outdent",""]] "<ol><li>[]a<table><tr><td><br></table></ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["outdent",""]] "<ol><li>[foo</li><ol><li>bar</ol><li>baz]</ol><p>extra"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["outdent",""]] "<ol><li>[foo</li><ol><li>bar]</ol><li>baz</ol>"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["outdent",""]] "<ol><li>[foo<ol><li>bar</ol><li>baz]</ol><p>extra"
   compare innerHTML'
@@ -9828,8 +8993,6 @@ editing/run/outdent.html:
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["outdent",""]] "<ol><li>[foo]</li> </ol>" compare
   innerHTML'
-- '[["defaultparagraphseparator","p"],["outdent",""]] "<ol><li>[foo]</li><ol><li>bar</ol><li>baz</ol>"
-  compare innerHTML'
 - '[["defaultparagraphseparator","p"],["outdent",""]] "<ol><li>[foo]<br>bar<li>baz</ol>"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["outdent",""]] "<ol><li>[foo]<ol><li>bar</ol><li>baz</ol>"
@@ -9837,10 +9000,6 @@ editing/run/outdent.html:
 - '[["defaultparagraphseparator","p"],["outdent",""]] "<ol><li>[foo]<ol><li>bar</ol>baz</ol>"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["outdent",""]] "<ol><li>foo<br>[bar]<li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["outdent",""]] "<ol><li>foo<li>[bar]</li><ol><li>baz</ol><li>quz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["outdent",""]] "<ol><li>foo<li>[bar]<li>baz</ol>"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["outdent",""]] "<ol><li>foo<li>[bar]<ol><li>baz</ol><li>quz</ol>"
   compare innerHTML'
@@ -9854,8 +9013,6 @@ editing/run/outdent.html:
   <li>baz</li></ul>" compare innerHTML'
 - '[["defaultparagraphseparator","p"],["outdent",""]] "<ul> <li>[foo]</li></ul>" compare
   innerHTML'
-- '[["defaultparagraphseparator","p"],["outdent",""]] "<ul> <li>foo</li> <li>[bar]</li>
-  <li>baz</li></ul>" compare innerHTML'
 - '[["defaultparagraphseparator","p"],["outdent",""]] "<ul><li>[foo]</li> </ul>" compare
   innerHTML'
 - '[["defaultparagraphseparator","p"],["outdent",""]] "foo<ol style=color:blue><li>[bar]</ol>baz"
@@ -10085,19 +9242,7 @@ fetch/api/redirect/redirect-origin.any.js:
 - "[POST] Redirect 308 Same origin to same origin"
 fetch/api/request/destination/fetch-destination.https.html:
 - AudioWorklet module fetches with a "audioworklet" Request.destination
-- HTMLLinkElement with rel=preload and as=audio fetches with a "audio" Request.destination
-- HTMLLinkElement with rel=preload and as=document fetches with a "document" Request.destination
-- HTMLLinkElement with rel=preload and as=font fetches with a "font" Request.destination
-- HTMLLinkElement with rel=preload and as=image fetches with a "image" Request.destination
-- HTMLLinkElement with rel=preload and as=json fetches with a "json" Request.destination
-- HTMLLinkElement with rel=preload and as=manifest fetches with a "manifest" Request.destination
-- HTMLLinkElement with rel=preload and as=script fetches with a "script" Request.destination
-- HTMLLinkElement with rel=preload and as=sharedworker fetches with a "sharedworker"
-  Request.destination
 - HTMLLinkElement with rel=preload and as=track fetches with a "track" Request.destination
-- HTMLLinkElement with rel=preload and as=video fetches with a "video" Request.destination
-- HTMLLinkElement with rel=preload and as=worker fetches with a "worker" Request.destination
-- HTMLLinkElement with rel=preload and as=xslt fetches with a "xslt" Request.destination
 - "[harness] TIMEOUT"
 fetch/api/request/request-disturbed.any.js:
 - Input request used for creating new request with a new body is not disturbed
@@ -10109,22 +9254,6 @@ fetch/api/request/request-keepalive-quota.html:
 - A Keep-Alive fetch() should return only its allocated Quota upon promise resolution.
 fetch/http-cache/basic-auth-cache-test.html:
 - "== fetch/http-cache/basic-auth-cache-test-ref.html (never ready to capture)"
-fetch/http-cache/partial.any.js:
-- HTTP cache stores complete response and serves smaller ranges from it (absent last-byte-pos)
-- HTTP cache stores complete response and serves smaller ranges from it (byte-range-spec)
-- HTTP cache stores complete response and serves smaller ranges from it (suffix-byte-range-spec)
-- "[dedicatedworker] HTTP cache stores complete response and serves smaller ranges
-  from it (absent last-byte-pos)"
-- "[dedicatedworker] HTTP cache stores complete response and serves smaller ranges
-  from it (byte-range-spec)"
-- "[dedicatedworker] HTTP cache stores complete response and serves smaller ranges
-  from it (suffix-byte-range-spec)"
-- "[serviceworker] HTTP cache stores complete response and serves smaller ranges from
-  it (absent last-byte-pos)"
-- "[serviceworker] HTTP cache stores complete response and serves smaller ranges from
-  it (byte-range-spec)"
-- "[serviceworker] HTTP cache stores complete response and serves smaller ranges from
-  it (suffix-byte-range-spec)"
 fetch/http-cache/split-cache.html:
 - HTTP cache is not shared between same-site frames with cross-site top-level frames
 fetch/metadata/audio-worklet.https.html:
@@ -10181,47 +9310,6 @@ fetch/metadata/generated/fetch-via-serviceworker.https.sub.html:
   - respondWith'
 fetch/metadata/generated/fetch.https.sub.html:
 - 'sec-fetch-storage-access - Cross-site, init: mode=no-cors, credentials=include'
-fetch/metadata/generated/header-link.https.sub.html:
-- sec-fetch-mode rel=stylesheet
-- sec-fetch-site rel=stylesheet - Cross-Site -> Cross-Site
-- sec-fetch-site rel=stylesheet - Cross-Site -> Same Origin
-- sec-fetch-site rel=stylesheet - Cross-Site -> Same-Site
-- sec-fetch-site rel=stylesheet - Cross-site
-- sec-fetch-site rel=stylesheet - Same origin
-- sec-fetch-site rel=stylesheet - Same site
-- sec-fetch-site rel=stylesheet - Same-Origin -> Cross-Site
-- sec-fetch-site rel=stylesheet - Same-Origin -> Cross-Site -> Same-Origin redirect
-- sec-fetch-site rel=stylesheet - Same-Origin -> Same Origin
-- sec-fetch-site rel=stylesheet - Same-Origin -> Same-Site
-- sec-fetch-site rel=stylesheet - Same-Origin -> Same-Site -> Same-Origin redirect
-- sec-fetch-site rel=stylesheet - Same-Site -> Cross-Site
-- sec-fetch-site rel=stylesheet - Same-Site -> Same Origin
-- sec-fetch-site rel=stylesheet - Same-Site -> Same-Site
-- sec-fetch-storage-access rel=stylesheet - Cross-site
-- sec-fetch-storage-access rel=stylesheet - Same site
-- sec-fetch-user rel=stylesheet
-fetch/metadata/generated/header-link.sub.html:
-- sec-fetch-dest rel=stylesheet - Not sent to non-trustworthy cross-site destination
-- sec-fetch-dest rel=stylesheet - Not sent to non-trustworthy same-origin destination
-- sec-fetch-dest rel=stylesheet - Not sent to non-trustworthy same-site destination
-- sec-fetch-mode rel=stylesheet - Not sent to non-trustworthy cross-site destination
-- sec-fetch-mode rel=stylesheet - Not sent to non-trustworthy same-origin destination
-- sec-fetch-mode rel=stylesheet - Not sent to non-trustworthy same-site destination
-- sec-fetch-site rel=stylesheet - HTTPS downgrade (header not sent)
-- sec-fetch-site rel=stylesheet - HTTPS downgrade-upgrade
-- sec-fetch-site rel=stylesheet - HTTPS upgrade
-- sec-fetch-site rel=stylesheet - Not sent to non-trustworthy cross-site destination
-- sec-fetch-site rel=stylesheet - Not sent to non-trustworthy same-origin destination
-- sec-fetch-site rel=stylesheet - Not sent to non-trustworthy same-site destination
-- sec-fetch-storage-access rel=stylesheet - Not sent to non-trustworthy cross-site
-  destination
-- sec-fetch-storage-access rel=stylesheet - Not sent to non-trustworthy same-origin
-  destination
-- sec-fetch-storage-access rel=stylesheet - Not sent to non-trustworthy same-site
-  destination
-- sec-fetch-user rel=stylesheet - Not sent to non-trustworthy cross-site destination
-- sec-fetch-user rel=stylesheet - Not sent to non-trustworthy same-origin destination
-- sec-fetch-user rel=stylesheet - Not sent to non-trustworthy same-site destination
 fetch/metadata/generated/svg-image.https.sub.html:
 - sec-fetch-storage-access - Cross-site no attributes
 fetch/metadata/generated/window-location.https.sub.html:
@@ -11094,113 +10182,10 @@ html/dom/idlharness.https.html:
   or TrustedHTMLParserOptions))'
 - 'HTMLElement interface: attribute headingOffset'
 - 'HTMLElement interface: attribute headingReset'
-- 'HTMLElement interface: attribute htmlCustomElementRegistry'
 - 'HTMLElement interface: document.createElement("noscript") must inherit property
   "headingOffset" with the proper type'
 - 'HTMLElement interface: document.createElement("noscript") must inherit property
   "headingReset" with the proper type'
-- 'HTMLElement interface: document.createElement("noscript") must inherit property
-  "htmlCustomElementRegistry" with the proper type'
-- 'HTMLEmbedElement interface: attribute hspace'
-- 'HTMLEmbedElement interface: attribute vspace'
-- 'HTMLEmbedElement interface: document.createElement("embed") must inherit property
-  "hspace" with the proper type'
-- 'HTMLEmbedElement interface: document.createElement("embed") must inherit property
-  "vspace" with the proper type'
-- 'HTMLInputElement interface: attribute hspace'
-- 'HTMLInputElement interface: attribute vspace'
-- 'HTMLInputElement interface: createInput("button") must inherit property "hspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("button") must inherit property "vspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("checkbox") must inherit property "hspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("checkbox") must inherit property "vspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("color") must inherit property "hspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("color") must inherit property "vspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("date") must inherit property "hspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("date") must inherit property "vspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("datetime-local") must inherit property
-  "hspace" with the proper type'
-- 'HTMLInputElement interface: createInput("datetime-local") must inherit property
-  "vspace" with the proper type'
-- 'HTMLInputElement interface: createInput("email") must inherit property "hspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("email") must inherit property "vspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("file") must inherit property "hspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("file") must inherit property "vspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("hidden") must inherit property "hspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("hidden") must inherit property "vspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("image") must inherit property "hspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("image") must inherit property "vspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("month") must inherit property "hspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("month") must inherit property "vspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("number") must inherit property "hspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("number") must inherit property "vspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("password") must inherit property "hspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("password") must inherit property "vspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("radio") must inherit property "hspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("radio") must inherit property "vspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("range") must inherit property "hspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("range") must inherit property "vspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("reset") must inherit property "hspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("reset") must inherit property "vspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("search") must inherit property "hspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("search") must inherit property "vspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("submit") must inherit property "hspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("submit") must inherit property "vspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("tel") must inherit property "hspace" with
-  the proper type'
-- 'HTMLInputElement interface: createInput("tel") must inherit property "vspace" with
-  the proper type'
-- 'HTMLInputElement interface: createInput("text") must inherit property "hspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("text") must inherit property "vspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("time") must inherit property "hspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("time") must inherit property "vspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("url") must inherit property "hspace" with
-  the proper type'
-- 'HTMLInputElement interface: createInput("url") must inherit property "vspace" with
-  the proper type'
-- 'HTMLInputElement interface: createInput("week") must inherit property "hspace"
-  with the proper type'
-- 'HTMLInputElement interface: createInput("week") must inherit property "vspace"
-  with the proper type'
-- 'HTMLInputElement interface: document.createElement("input") must inherit property
-  "hspace" with the proper type'
-- 'HTMLInputElement interface: document.createElement("input") must inherit property
-  "vspace" with the proper type'
 - 'HTMLMediaElement interface: attribute srcObject'
 - 'HTMLMediaElement interface: document.createElement("audio") must inherit property
   "srcObject" with the proper type'
@@ -11209,18 +10194,6 @@ html/dom/idlharness.https.html:
 - 'HTMLMediaElement interface: new Audio() must inherit property "srcObject" with
   the proper type'
 - 'Location interface: stringifier'
-- 'MathMLAnchorElement interface: attribute hash'
-- 'MathMLAnchorElement interface: attribute host'
-- 'MathMLAnchorElement interface: attribute hostname'
-- 'MathMLAnchorElement interface: attribute hreflang'
-- 'MathMLAnchorElement interface: attribute origin'
-- 'MathMLAnchorElement interface: attribute password'
-- 'MathMLAnchorElement interface: attribute pathname'
-- 'MathMLAnchorElement interface: attribute port'
-- 'MathMLAnchorElement interface: attribute protocol'
-- 'MathMLAnchorElement interface: attribute search'
-- 'MathMLAnchorElement interface: attribute type'
-- 'MathMLAnchorElement interface: attribute username'
 - 'Navigator interface: attribute oscpu'
 - 'Navigator interface: operation taintEnabled()'
 - 'Navigator interface: window.navigator must inherit property "oscpu" with the proper
@@ -11435,13 +10408,6 @@ html/rendering/non-replaced-elements/form-controls/input-line-height-computed.ht
   no smaller than 'normal' (but should not literally be 'normal')
 html/rendering/non-replaced-elements/form-controls/resets.html:
 - "<textarea> - overflow"
-html/rendering/non-replaced-elements/tables/hidden-attr.html:
-- Computed display and visibility of col
-- Computed display and visibility of colgroup
-- Computed display and visibility of tbody
-- Computed display and visibility of tfoot
-- Computed display and visibility of thead
-- Computed display and visibility of tr
 html/rendering/non-replaced-elements/the-br-element/br-and-wbr-with-non-inline-display.html:
 - "== html/rendering/non-replaced-elements/the-br-element/br-and-wbr-with-non-inline-display-ref.html"
 html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-display-ruby.html:
@@ -11507,8 +10473,6 @@ html/rendering/widgets/appearance/appearance-animation-002.html:
 - "== html/rendering/widgets/appearance/appearance-animation-002-ref.html"
 html/rendering/widgets/appearance/appearance-transition-003.html:
 - "== html/rendering/widgets/appearance/appearance-animation-002-ref.html"
-html/rendering/widgets/button-layout/display-other.html:
-- 'display: run-in'
 html/rendering/widgets/button-layout/inline-level.html:
 - "== html/rendering/widgets/button-layout/inline-level-ref.html"
 html/rendering/widgets/button-layout/propagate-text-decoration.html:
@@ -12022,15 +10986,6 @@ input-events/input-events-spin-button-click-on-number-input-delete-document.html
 # the test or the text changes.
 intersection-observer/clip-path-animation.html:
 - clip-path-animation
-intersection-observer/root-margin-scroll-margin-units.html:
-- observer.rootMargin using 'cm'
-- observer.rootMargin using 'mm'
-- observer.rootMargin using 'pt'
-- observer.rootMargin using 'q'
-- observer.scrollMargin using 'cm'
-- observer.scrollMargin using 'mm'
-- observer.scrollMargin using 'pt'
-- observer.scrollMargin using 'q'
 intersection-observer/root-margin.html:
 - First rAF.
 - document.scrollingElement.scrollLeft = 100
@@ -13955,11 +12910,6 @@ service-workers/service-worker/update-after-oneday.https.html:
 - Update should be triggered after a functional event when last update time is over
   24 hours
 - "[harness] TIMEOUT"
-service-workers/service-worker/windowclient-ancestorOrigins.sub.https.html:
-- iframe referrerpolicy="", origin A
-- iframe referrerpolicy="no-referrer", origin A
-- iframe referrerpolicy="same-origin", origin A
-- iframe referrerpolicy="same-origin", origin B
 service-workers/service-worker/windowclient-navigate.https.html:
 - navigate on a top-level window client worker side
 service-workers/service-worker/xsl-base-url.https.html:
@@ -14000,24 +12950,6 @@ shadow-dom/focus-navigation/reading-flow/grid-columns-fragmentation.html:
 - grid-columns follows complete grid columns across three multicol fragments
 shadow-dom/focus-navigation/reading-flow/grid-columns.html:
 - Grid items in grid template columns should follow grid-columns reading flow
-shadow-dom/focus-navigation/reading-flow/grid-lanes-column-reading-flow-001.html:
-- "`source-order` groups by `reading-order` and breaks ties by `source-order`"
-shadow-dom/focus-navigation/reading-flow/grid-lanes-column-reading-flow-003.html:
-- "`grid-lanes-track` follows CSS order right-to-left within columns in `vertical-rl`"
-shadow-dom/focus-navigation/reading-flow/grid-lanes-column-reading-flow-004.html:
-- 'CSS Grid Lanes: reading-flow reads down each stacking axis with auto-placement'
-shadow-dom/focus-navigation/reading-flow/grid-lanes-column-reading-flow-006.html:
-- Grid-lanes-order uses CSS order and source order for ties
-shadow-dom/focus-navigation/reading-flow/grid-lanes-column-reading-flow-008.html:
-- Grid-lanes-track follows visual column order after dense backfill
-- Grid-lanes-track reads spanning items once in visual column order
-shadow-dom/focus-navigation/reading-flow/grid-lanes-column-reading-flow-013.html:
-- 'CSS Grid Lanes: stacking axis reading flow with densely-packed items'
-shadow-dom/focus-navigation/reading-flow/grid-lanes-row-reading-flow-002.html:
-- Grid-lanes-track follows visual row order after dense backfill
-- Grid-lanes-track reads spanning items once in visual row order
-shadow-dom/focus-navigation/reading-flow/grid-lanes-row-reading-flow-003.html:
-- Grid-lanes-track reads each row completely before the next
 shadow-dom/focus-navigation/reading-flow/grid-order-across-scopes.html:
 - Grid items in shadow host that is a display contents grid item
 shadow-dom/focus-navigation/reading-flow/grid-order-on-shadow-host.html:
@@ -14360,77 +13292,6 @@ web-animations/animation-model/side-effects-of-animations-fixedpos-cb-backdrop-f
 - "== web-animations/animation-model/side-effects-of-animations-fixedpos-cb-backdrop-filter-ref.html"
 web-animations/animation-model/side-effects-of-animations-fixedpos-cb-filter.html:
 - "== web-animations/animation-model/side-effects-of-animations-fixedpos-cb-ref.html"
-web-animations/idlharness.window.js:
-- 'Animation interface: attribute trigger'
-- 'Animation interface: new Animation() must inherit property "trigger" with the proper
-  type'
-- 'AnimationEffect interface: attribute nextSibling'
-- 'AnimationEffect interface: attribute parent'
-- 'AnimationEffect interface: attribute previousSibling'
-- 'AnimationEffect interface: calling after(AnimationEffect...) on new KeyframeEffect(null,
-  null) with too few arguments must throw TypeError'
-- 'AnimationEffect interface: calling before(AnimationEffect...) on new KeyframeEffect(null,
-  null) with too few arguments must throw TypeError'
-- 'AnimationEffect interface: calling replace(AnimationEffect...) on new KeyframeEffect(null,
-  null) with too few arguments must throw TypeError'
-- 'AnimationEffect interface: new KeyframeEffect(null, null) must inherit property
-  "after(AnimationEffect...)" with the proper type'
-- 'AnimationEffect interface: new KeyframeEffect(null, null) must inherit property
-  "before(AnimationEffect...)" with the proper type'
-- 'AnimationEffect interface: new KeyframeEffect(null, null) must inherit property
-  "nextSibling" with the proper type'
-- 'AnimationEffect interface: new KeyframeEffect(null, null) must inherit property
-  "parent" with the proper type'
-- 'AnimationEffect interface: new KeyframeEffect(null, null) must inherit property
-  "previousSibling" with the proper type'
-- 'AnimationEffect interface: new KeyframeEffect(null, null) must inherit property
-  "remove()" with the proper type'
-- 'AnimationEffect interface: new KeyframeEffect(null, null) must inherit property
-  "replace(AnimationEffect...)" with the proper type'
-- 'AnimationEffect interface: operation after(AnimationEffect...)'
-- 'AnimationEffect interface: operation before(AnimationEffect...)'
-- 'AnimationEffect interface: operation remove()'
-- 'AnimationEffect interface: operation replace(AnimationEffect...)'
-- AnimationNodeList interface object length
-- AnimationNodeList interface object name
-- 'AnimationNodeList interface: attribute length'
-- 'AnimationNodeList interface: existence and properties of interface object'
-- 'AnimationNodeList interface: existence and properties of interface prototype object'
-- 'AnimationNodeList interface: existence and properties of interface prototype object''s
-  "constructor" property'
-- 'AnimationNodeList interface: existence and properties of interface prototype object''s
-  @@unscopables property'
-- 'AnimationNodeList interface: operation item(unsigned long)'
-- 'AnimationTimeline interface: calling play(optional AnimationEffect?) on document.timeline
-  with too few arguments must throw TypeError'
-- 'AnimationTimeline interface: document.timeline must inherit property "currentTime"
-  with the proper type'
-- 'AnimationTimeline interface: document.timeline must inherit property "play(optional
-  AnimationEffect?)" with the proper type'
-- 'AnimationTimeline interface: operation play(optional AnimationEffect?)'
-- GroupEffect interface object length
-- GroupEffect interface object name
-- 'GroupEffect interface: attribute children'
-- 'GroupEffect interface: attribute firstChild'
-- 'GroupEffect interface: attribute lastChild'
-- 'GroupEffect interface: existence and properties of interface object'
-- 'GroupEffect interface: existence and properties of interface prototype object'
-- 'GroupEffect interface: existence and properties of interface prototype object''s
-  "constructor" property'
-- 'GroupEffect interface: existence and properties of interface prototype object''s
-  @@unscopables property'
-- 'GroupEffect interface: operation append(AnimationEffect...)'
-- 'GroupEffect interface: operation clone()'
-- 'GroupEffect interface: operation prepend(AnimationEffect...)'
-- SequenceEffect interface object length
-- SequenceEffect interface object name
-- 'SequenceEffect interface: existence and properties of interface object'
-- 'SequenceEffect interface: existence and properties of interface prototype object'
-- 'SequenceEffect interface: existence and properties of interface prototype object''s
-  "constructor" property'
-- 'SequenceEffect interface: existence and properties of interface prototype object''s
-  @@unscopables property'
-- 'SequenceEffect interface: operation clone()'
 web-animations/interfaces/Animatable/animate-no-browsing-context.html:
 - Element.animate() creates an animation with the correct timeline when called on
   an element in a document without a browsing context
