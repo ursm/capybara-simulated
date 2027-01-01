@@ -184,6 +184,26 @@ impl Draft<'_, '_> {
                 self.enable_list(scope, &mut nodes, tag, other)?;
             }
         }
+        self.leave_comments_out(scope)
+    }
+    // The comments the lists took in with their items that are at the start or the end of one, beside it again (Chrome,
+    // Firefox).
+    fn leave_comments_out(&mut self, scope: &mut Scope<'_, '_>) -> Option<()> {
+        let mut comments = std::mem::take(&mut self.taken_in);
+        for last in [false, true] {
+            while let Some((at, list)) = self.ask(scope, |t| {
+                comments.iter().enumerate().find_map(|(at, &comment)| {
+                    let list = t.arena.parent_of(comment).filter(|&p| t.is_html(p, &LISTS))?;
+                    let held = t.children(list);
+                    let end = if last { held.last() } else { held.first() };
+                    (end == Some(&comment)).then_some((at, list))
+                })
+            }) {
+                let (parent, index) = (self.parent(scope, list)?, self.index(scope, list));
+                let comment = comments.swap_remove(at);
+                self.move_to(scope, comment, parent, if last { index + 1 } else { index })?;
+            }
+        }
         Some(())
     }
     // The nodes of the block-extended range (the last two of `points`) a list of the kind `tag` is made or undone of, those

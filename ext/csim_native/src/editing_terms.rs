@@ -322,14 +322,13 @@ impl Terms<'_> {
     pub(crate) fn in_same_host(&self, a: NodeId, b: NodeId) -> bool {
         self.host_of(a).is_some_and(|host| self.host_of(b) == Some(host))
     }
-    // The siblings of `id` on the side `step`, up to the first that is no blank text and no comment.
-    pub(crate) fn past_hidden(&self, id: NodeId, step: isize) -> Vec<NodeId> {
-        std::iter::successors(self.arena.sibling(id, step), |&n| self.arena.sibling(n, step).filter(|_| self.is_between_items(n))).collect()
+    // The siblings of `id` on the side `step`, up to the first that is no blank text.
+    pub(crate) fn past_blanks(&self, id: NodeId, step: isize) -> Vec<NodeId> {
+        std::iter::successors(self.arena.sibling(id, step), |&n| self.arena.sibling(n, step).filter(|_| self.is_text(n) && self.is_blank(n))).collect()
     }
-    // Whether `id` is white space with a block or nothing at all past it on the side `step`, but for comments: between blocks,
-    // in no line.
+    // Whether `id` is white space with a block or nothing at all past it on the side `step`: between blocks, in no line.
     pub(crate) fn is_space_by_block(&mut self, id: NodeId, step: isize) -> bool {
-        let past = std::iter::successors(Some(id), |&n| self.arena.sibling(n, step)).find(|&n| !self.is_between_items(n));
+        let past = std::iter::successors(Some(id), |&n| self.arena.sibling(n, step)).find(|&n| !(self.is_text(n) && self.is_blank(n)));
         past != Some(id) && past.is_none_or(|n| self.is_block(n)) && self.is_whitespace(id)
     }
     // Whether `id` shows nothing of a text of white space put in it beside a block, a line feed of it either.

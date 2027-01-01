@@ -608,19 +608,14 @@ RSpec.describe "execCommand's draft algorithms" do
     ['<ul><!--a--><!--b--><li>[x]</li><!--c--><li>y</li></ul>', [%w[insertUnorderedList]], 'x<ul><!--a--><!--b--><!--c--><li>y</li></ul>', 'F']
   )
   shapes(
-    'leaves a comment beside what it puts in a block where it is',
+    'leaves a comment beside what it makes a list of outside that, and one amid the lines in it',
     ['<!--a--><p>[x]</p><!--b-->', [%w[insertUnorderedList]], '<!--a--><ul><li>x</li></ul><!--b-->', 'F'],
     ['<!--a--><p>[x]</p><!--b--><p>y</p>', [%w[insertUnorderedList], %w[insertUnorderedList]], '<!--a-->x<!--b--><p>y</p>', 'F'],
     ['<ol><li>y</li><li>[x]</li></ol><!--a-->', [%w[insertUnorderedList]], '<ol><li>y</li></ol><ul><li>x</li></ul><!--a-->', 'CF'],
-    ['<ol><li>p</li></ol><!--a-->[x]', [%w[insertUnorderedList]], '<ol><li>p</li></ol><!--a--><ul><li>x</li></ul>', 'CF'],
-    ['<p>[x]</p><!--a--><p>y</p>', [%w[formatBlock blockquote]], '<blockquote>x</blockquote><!--a--><p>y</p>', 'CF'],
-    ['<blockquote><!--a-->[x]<!--b--></blockquote>', [%w[formatBlock blockquote]], '<blockquote><!--a-->x<!--b--></blockquote>', 'CF']
-  )
-  shapes(
-    'puts what a comment is amid in one element, but for one there was before',
-    ['[x<!--a-->y]', [%w[bold]], '<b>x<!--a-->y</b>', 'C'],
-    ['<p>[x</p><!--a--><p>y]</p>', [%w[insertOrderedList]], '<ol><li>x</li><!--a--><li>y</li></ol>'],
-    ['<ol><li>p</li></ol><!--a--><p>[x]</p>', [%w[insertOrderedList]], '<ol><li>p</li></ol><!--a--><ol><li>x</li></ol>', 'F']
+    ['<p>[x</p><!--a--><p>y]</p><!--b-->', [%w[insertOrderedList]], '<ol><li>x</li><!--a--><li>y</li></ol><!--b-->'],
+    ['<ol><li>p</li></ol><p>[x</p><!--a--><p>y]</p>', [%w[insertOrderedList]], '<ol><li>p</li><li>x</li><!--a--><li>y</li></ol>'],
+    ['<p>a<br>[b<br><!--a-->c]</p>', [%w[insertOrderedList], %w[insertOrderedList]], '<p>a</p>b<!--a--><br>c'],
+    ['<b>a</b>[b<!--a-->c]', [%w[bold]], '<b>ab<!--a-->c</b>', 'C']
   )
   shapes(
     'leaves the comments round the items it takes in the list that stands, and a list none of whose items it is given as it is',
