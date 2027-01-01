@@ -434,7 +434,7 @@ impl FetchPlan {
     }
 
     // #select(cache, now) -> how the hop's request is answered, the stored response it matches being `cache` ([status,
-    // fresh, age, location fields] or nil; the host keeps the store), `now` the monotonic clock the preflight cache
+    // fresh, age, location fields] or nil; the host keeps the store), `now` the window's clock, in seconds, which the preflight cache
     // runs on:
     // - ['error', message] — a network error (`message` one the host raises with, nil for none);
     // - ['serve_cache', tainted] — the stored response is the answer;

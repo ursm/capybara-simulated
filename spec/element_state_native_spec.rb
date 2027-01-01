@@ -405,10 +405,10 @@ RSpec.describe 'element state in the native arena', engine_global: true do
     # A node no ancestor of which says a language has its document's default language: the pragma-set one a
     # `<meta http-equiv="content-language">` inserted into it sets — its `content` up to the first whitespace after any
     # leading one, none where it holds a comma; the last such meta inserted wins, and neither its removal nor an
-    # attribute changed afterwards undoes it — else its response's Content-Language, where that names one language
+    # attribute changed afterwards undoes it — else its response's Content-Language, the first it names
     # (HTML "the language of a node", §4.2.5.3). A meta in a shadow tree is inserted into no document; a tree in no
     # document takes no default (Chrome). Firefox: all of it but the comma (it takes `es,it` as two) and the detached
-    # element (its node document's); Chrome takes a header's first of two, the `content` raw, and runs the pragma again
+    # element (its node document's); Chrome takes the `content` raw, and runs the pragma again
     # on either attribute changing.
     it "answers :lang() from the document's default language" do
       page = <<~HTML
@@ -460,7 +460,8 @@ RSpec.describe 'element state in the native arena', engine_global: true do
       end
       expect(header.call('de')).to eq(%w[de de])
       expect(header.call(' ja, ')).to eq(%w[ja ja])
-      expect(header.call('de, fr')).to eq(['', ''])
+      # (Chrome's; Firefox matches each of them. HTML has the language unknown.)
+      expect(header.call('de, fr')).to eq(%w[de de])
     end
 
     # Nothing but the next scroll to a fragment moves the document's target element: removed, in a fragment, in a shadow

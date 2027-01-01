@@ -38,8 +38,8 @@ pub(crate) struct ResponseFields {
     // Its Last-Modified time, in milliseconds since the epoch (`last_modified`): none for no header, or one that is no
     // HTTP-date.
     pub(crate) last_modified: Option<f64>,
-    // The one language its Content-Language header names (language.rs `language_of_header`): none for no header, or
-    // one naming none or more than one.
+    // The first language its Content-Language header names (language.rs `language_of_header`): none for no header, or
+    // one naming none.
     pub(crate) language: Option<String>,
     // The Reporting-Endpoints header's fields, combined (reporting.rs).
     pub(crate) reporting_endpoints: Option<String>,

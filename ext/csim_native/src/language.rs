@@ -76,13 +76,10 @@ pub(crate) fn sets_content_language(n: &crate::dom::NodeData) -> bool {
 }
 
 // The language a Content-Language header gives a document (HTML "language of a node": "language information from a
-// higher-level protocol"): its one language tag — none where it names none, or more than one, "in cases where the
-// higher-level protocol reports multiple languages, the language of node is unknown" (Chrome takes the first of them,
-// Firefox each).
+// higher-level protocol"): the first language tag of it. (…the text has one that names more leave the language unknown,
+// but Chrome 159 takes the first of them and Firefox 162 each, so `:lang()` of the first matches in both.)
 pub(crate) fn language_of_header(value: &str) -> Option<String> {
-    let mut tags = value.split(',').map(|t| t.trim_matches([' ', '\t'])).filter(|t| !t.is_empty());
-    let tag = tags.next()?;
-    tags.next().is_none().then(|| tag.to_owned())
+    value.split(',').map(|t| t.trim_matches([' ', '\t'])).find(|t| !t.is_empty()).map(str::to_owned)
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
@@ -111,7 +108,7 @@ mod tests {
         assert_eq!(language_of_header("de"), Some("de".to_owned()));
         assert_eq!(language_of_header(" en-US \t"), Some("en-US".to_owned()));
         assert_eq!(language_of_header("de, "), Some("de".to_owned()));
-        assert_eq!(language_of_header("de, en"), None);
+        assert_eq!(language_of_header("de, en"), Some("de".to_owned()));
         assert_eq!(language_of_header(""), None);
         assert_eq!(language_of_header(" , "), None);
     }

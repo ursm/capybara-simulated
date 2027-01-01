@@ -451,6 +451,9 @@
   time as the entry's `firstInterimResponseStart` and `responseStart`.
 - `<link rel=modulepreload as=text>` fires `error`, as in Chrome and Firefox.
 - `moveBefore()` of a `<link>` keeps its style sheet, with no request.
+- A CORS preflight's answer is kept for its `Access-Control-Max-Age` by the page's clock: a page that waits past it asks again.
+- A page whose `Content-Language` names several languages is in the first of them, as in Chrome and Firefox.
+- An `import` with an attribute other than `type` is a `SyntaxError`.
 
 ### Images
 
