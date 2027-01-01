@@ -75,6 +75,9 @@ fn sized(longhand: LonghandId) -> bool {
 // the layout is up to date; where it is not and the property is one layout answers, the answer is to lay it out first.
 pub(crate) fn resolved_value(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, pseudo: Option<&str>, name: &str, laid_out: bool, now: f64) -> Resolved {
     let Ok(property) = PropertyId::parse_enabled_for_all_content(name) else { return Resolved::None };
+    if !laid_out && arena.smil.awaits_look(id) {
+        return Resolved::NeedsLayout;
+    }
     let any = |of: &dyn Fn(LonghandId) -> bool| match property.as_shorthand() {
         Ok(shorthand) => shorthand.longhands().any(of),
         Err(PropertyDeclarationId::Longhand(longhand)) => of(longhand),

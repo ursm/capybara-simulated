@@ -27,7 +27,7 @@ fn units(s: &str) -> Vec<u16> {
 }
 
 // "Locate a namespace" for `prefix` (None for none) from `id`: the namespace (None for none).
-fn locate_namespace(arena: &RealmArena, id: NodeId, prefix: Option<&[u16]>) -> Option<Vec<u16>> {
+pub(crate) fn locate_namespace(arena: &RealmArena, id: NodeId, prefix: Option<&[u16]>) -> Option<Vec<u16>> {
     let mut el = start(arena, id)?;
     // (…the legacy `xml` and `xmlns` bindings hold for every element)
     if prefix == Some(&units("xml")[..]) {

@@ -213,6 +213,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "docContentLoadedEnd", content_loaded_end);
     crate::dom::register(scope, ns, "docLoadDue", load_due);
     crate::dom::register(scope, ns, "docLoadNext", load_next);
+    crate::dom::register(scope, ns, "svgsHearingLoad", svgs_hearing_load);
     crate::dom::register(scope, ns, "docReleaseWrittenLoad", release_written_load_op);
     crate::dom::register(scope, ns, "docFinishLoading", finish_loading);
     crate::dom::register(scope, ns, "docCompletelyLoaded", completely_loaded);
@@ -626,6 +627,24 @@ fn load_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         },
         phase => load_phase(scope, cid, doc, phase),
     });
+}
+// __dom.svgsHearingLoad() -> the `<svg>`s of the calling realm's document, in its shadow trees too, that may have a listener of
+// `load` (one with no handle has none), the inner ones first: each hears its own ahead of the window's (Chrome).
+fn svgs_hearing_load(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
+    let arena = crate::dom::realm(scope, cid);
+    let heard = arena.listener_types.heard("load");
+    let (mut svgs, mut stack) = (Vec::new(), Vec::from_iter(arena.realm_document(cid).filter(|_| heard)));
+    while let Some(id) = stack.pop() {
+        let Some(n) = arena.get(id) else { continue };
+        if crate::svg_geometry::is_svg(n) && &*n.local_name == "svg" && n.link.handle().is_some() {
+            svgs.push(id);
+        }
+        stack.extend(n.shadow_root);
+        stack.extend(&n.children);
+    }
+    svgs.reverse();
+    rv.set(crate::dom::nodes_value(scope, cid, &svgs));
 }
 // …the steps past its load due, from `phase` on.
 fn load_phase(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, phase: u32) -> u32 {

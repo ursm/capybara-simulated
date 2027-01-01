@@ -207002,6 +207002,43 @@ streams/readable-streams/owning-type.tentative.any.js:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+svg/animations/animate-path-additive-sum-both-empty-over-base.tentative.html:
+- name: SVG path 'd' additive animation with both-empty over non-empty base
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+svg/animations/animate-path-animation-Cc-Ss.tentative.html:
+- name: Path animation where coordinate modes of start and end differ (C-c and S-s)
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+svg/animations/animate-pathLength.tentative.html:
+- name: SMIL from-to animation of the 'pathLength' attribute
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+svg/animations/seek-repeat-event-condition.html:
+- name: "[harness] TIMEOUT"
+  reason: 'The test wants an element timed by `source.repeat(3)` to begin as the time is set past
+    that iteration, and one `repeatEvent` to be told. SMIL 3.0 "Hyperlinks and timing"
+    says otherwise of a seek: "If the element repeats within the seek interval, any
+    associated repeatEvents are not raised", and "Dependent times defined relative to
+    these events will not be resolved as a result of the seek". Chrome 159 and Firefox
+    162 both begin nothing and tell of nothing (measured 2027-01-01), as the driver does.
+    CLAUDE.md rule 1, cases 3 and 4.'
+- name: repeat(3) begins after seeking into the third repeat iteration
+  reason: 'The test wants an element timed by `source.repeat(3)` to begin as the time is set past
+    that iteration, and one `repeatEvent` to be told. SMIL 3.0 "Hyperlinks and timing"
+    says otherwise of a seek: "If the element repeats within the seek interval, any
+    associated repeatEvents are not raised", and "Dependent times defined relative to
+    these events will not be resolved as a result of the seek". Chrome 159 and Firefox
+    162 both begin nothing and tell of nothing (measured 2027-01-01), as the driver does.
+    CLAUDE.md rule 1, cases 3 and 4.'
+svg/animations/svgpath-animation-2.tentative.html:
+- name: "'inherit' path animation"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 svg/idlharness.window.js:
 - name: ShadowAnimation interface object length
   reason: 'No engine ships it: `ShadowAnimation` (SVG 2 #InterfaceShadowAnimation)

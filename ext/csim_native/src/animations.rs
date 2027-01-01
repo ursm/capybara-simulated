@@ -709,6 +709,14 @@ impl Animations {
             }
         }
     }
+    // …whose `d` is written, which the style under its animations may be of: a neutral keyframe stands on that.
+    pub(crate) fn target_rewritten(&mut self, node: NodeId) {
+        for effect in self.by_target.of_node(node) {
+            if let Some(e) = self.effects.get_mut(&effect) {
+                (e.restyled, e.computed_from) = (true, None);
+            }
+        }
+    }
 
     // Something other than their targets' styles that keyframes are computed from moved: those that were are computed again.
     pub(crate) fn context_moved(&mut self) {

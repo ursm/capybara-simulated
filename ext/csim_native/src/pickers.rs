@@ -123,6 +123,7 @@ pub(crate) fn settle(engine: &mut StyleEngine, arena: &mut RealmArena) -> bool {
 }
 // The document styled, every picker its styles ask for in its place (`StyleEngine::flush`).
 pub(crate) fn flush(engine: &mut StyleEngine, arena: &mut RealmArena, now: f64) {
+    crate::smil::sync(arena, Some(engine));
     engine.flush(arena, now);
     while settle(engine, arena) {
         engine.flush(arena, now);

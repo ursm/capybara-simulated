@@ -420,27 +420,39 @@ fn mathml_presentation_attributes(node: &NodeData, out: &mut Vec<Hint>) {
         }
     }
 }
-fn svg_presentation_attributes(node: &NodeData, out: &mut Vec<Hint>) {
-    const PROPERTIES: &[&str] = &[
-        "alignment-baseline", "baseline-shift", "clip-path", "clip-rule", "color", "color-interpolation",
-        "color-interpolation-filters", "cursor", "direction", "display", "dominant-baseline", "fill", "fill-opacity",
-        "fill-rule", "filter", "flood-color", "flood-opacity", "font-family", "font-size", "font-size-adjust",
-        "font-stretch", "font-style", "font-variant", "font-weight", "image-rendering", "letter-spacing",
-        "lighting-color", "marker-end", "marker-mid", "marker-start", "mask", "mask-type", "opacity", "overflow",
-        "paint-order", "pointer-events", "shape-rendering", "stop-color", "stop-opacity", "stroke", "stroke-dasharray",
-        "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-opacity",
-        "stroke-width", "text-anchor", "text-decoration", "text-overflow", "text-rendering", "transform-origin",
-        "unicode-bidi", "vector-effect", "visibility", "white-space", "word-spacing", "writing-mode",
-    ];
-    let tag: &str = &node.local_name;
-    let geometry: &[&'static str] = match tag {
+const SVG_PROPERTIES: &[&str] = &[
+    "alignment-baseline", "baseline-shift", "clip-path", "clip-rule", "color", "color-interpolation",
+    "color-interpolation-filters", "cursor", "direction", "display", "dominant-baseline", "fill", "fill-opacity",
+    "fill-rule", "filter", "flood-color", "flood-opacity", "font-family", "font-size", "font-size-adjust",
+    "font-stretch", "font-style", "font-variant", "font-weight", "image-rendering", "letter-spacing",
+    "lighting-color", "marker-end", "marker-mid", "marker-start", "mask", "mask-type", "opacity", "overflow",
+    "paint-order", "pointer-events", "shape-rendering", "stop-color", "stop-opacity", "stroke", "stroke-dasharray",
+    "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-opacity",
+    "stroke-width", "text-anchor", "text-decoration", "text-overflow", "text-rendering", "transform-origin",
+    "unicode-bidi", "vector-effect", "visibility", "white-space", "word-spacing", "writing-mode",
+];
+fn geometry_attributes(tag: &str) -> &'static [&'static str] {
+    match tag {
         "circle" => &["cx", "cy", "r"],
         "ellipse" => &["cx", "cy", "rx", "ry"],
         "rect" => &["x", "y", "width", "height", "rx", "ry"],
         "image" | "foreignObject" | "svg" | "symbol" | "use" => &["x", "y", "width", "height"],
         "path" => &["d"],
         _ => &[],
-    };
+    }
+}
+// The property the geometry attribute `name` of an element `tag` is.
+pub(crate) fn geometry_property(tag: &str, name: &str) -> Option<&'static str> {
+    geometry_attributes(tag).iter().find(|p| **p == name).copied()
+}
+// The property a presentation attribute is, where an animation element may animate it (SVG Animations §4.2; SVG 2's property index,
+// where the first three are "Animatable: no" — and the others Chrome and Firefox animate none of, whatever their own specs say).
+pub(crate) fn animated_property(tag: &str, name: &str) -> Option<&'static str> {
+    const STILL: [&str; 6] = ["direction", "unicode-bidi", "writing-mode", "text-overflow", "transform-origin", "white-space"];
+    SVG_PROPERTIES.iter().find(|p| **p == name && !STILL.contains(p)).copied().or_else(|| geometry_property(tag, name))
+}
+fn svg_presentation_attributes(node: &NodeData, out: &mut Vec<Hint>) {
+    let tag: &str = &node.local_name;
     // (…`transform`, by the name the element has it under, its grammar the attribute's own and not the property's)
     if let Some(functions) = crate::svg_geometry::transform_attribute(tag).and_then(|name| node.plain_attr(name)).and_then(crate::svg_geometry::transform_functions) {
         if !functions.is_empty() {
@@ -451,8 +463,11 @@ fn svg_presentation_attributes(node: &NodeData, out: &mut Vec<Hint>) {
         if node.attr_ns.iter().any(|(k, _, _)| k == key) {
             continue;
         }
-        let name = PROPERTIES.iter().chain(geometry).find(|p| **p == key.as_str());
-        if let Some(name) = name {
+        let name = SVG_PROPERTIES.iter().chain(geometry_attributes(tag)).find(|p| **p == key.as_str());
+        if name == Some(&"d") {
+            // (…which is for what the attribute has, read where it is drawn and not once more as a style: `svg_geometry::own_data`)
+            out.push(("d", String::new()));
+        } else if let Some(name) = name {
             out.push((name, value.clone()));
         }
     }

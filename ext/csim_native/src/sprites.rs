@@ -210,7 +210,7 @@ impl RealmArena {
     }
     // The URL the `href` of `id` is, None where it is empty or a fragment alone.
     fn reference_url(&self, id: NodeId, n: &NodeData) -> Option<ada_url::Url> {
-        let href = n.svg_href().map(str::trim).filter(|href| !href.is_empty() && !href.starts_with('#'))?;
+        let href = n.shown_href().map(str::trim).filter(|href| !href.is_empty() && !href.starts_with('#'))?;
         let doc = self.shadow_including_root(id);
         let fallback = self.document_url(doc, true);
         let base = crate::url_ops::base_element_url(self, doc, &fallback, None).and_then(|(_, base)| base);

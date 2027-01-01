@@ -22,6 +22,7 @@ use style::properties::ComputedValues;
 use style::servo_arc::Arc;
 use style::values::computed::url::ComputedUrl;
 use style::values::computed::Length;
+use style::values::specified::{svg::DProperty, svg_path::{PathCommand, SVGPathData}};
 use web_atoms::ns;
 
 use crate::canvas::Region;
@@ -81,7 +82,9 @@ pub(crate) fn is_viewport(n: &NodeData) -> bool {
 pub(crate) fn has_css_box(arena: &RealmArena, n: &NodeData) -> bool {
     is_viewport(n) && n.parent.and_then(|p| arena.get(p)).is_none_or(|p| !is_svg(p) || is_foreign_object(p))
 }
-// The elements whose content is never rendered: their subtrees are templates, resources, metadata.
+// The elements that describe the one they are in; and those whose content is never rendered: their subtrees are templates,
+// resources, metadata.
+const DESCRIBES: [&str; 3] = ["title", "desc", "metadata"];
 pub(crate) const NOT_RENDERED: [&str; 12] =
     ["defs", "symbol", "clipPath", "mask", "marker", "pattern", "linearGradient", "radialGradient", "filter", "title", "desc", "metadata"];
 // …whether the element `n` is one, or is where Chrome and Firefox give it no box: an SVG one that is `misplaced`, and any
@@ -165,7 +168,6 @@ fn has_box(arena: &RealmArena, id: NodeId) -> bool {
 // has only "an associated box"): a resource, or an element drawn where one draws — not what describes, nor one
 // `misplaced` — each shown by its style: the `<svg>` with a CSS box it has it in, where that one is rendered.
 pub(crate) fn unseen_box_in(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
-    const DESCRIBES: [&str; 3] = ["title", "desc", "metadata"];
     let mut at = Some(id);
     while let Some((cur, n)) = at.and_then(|at| Some((at, arena.get(at)?))).filter(|(_, n)| is_svg(n) && !has_css_box(arena, n)) {
         if DESCRIBES.contains(&&*n.local_name) || misplaced(arena, n) || style(arena, cur).is_none_or(|s| undisplayed(arena, cur, n, Some(&s))) {
@@ -201,7 +203,7 @@ pub(crate) fn undisplayed(arena: &RealmArena, id: NodeId, n: &NodeData, s: Optio
 // …and whether `requiredExtensions` and `systemLanguage` both test true, where they are given (§5.6.4, §5.6.5): every
 // extension named one of the two vocabularies a `<foreignObject>` may hold (Chrome and Firefox), and a language that is one
 // of the user's (`navigator.languages`: en-US, en), or that one of them is a prefix of; an empty value false.
-fn tests_true(n: &NodeData) -> bool {
+pub(crate) fn tests_true(n: &NodeData) -> bool {
     const EXTENSIONS: [&str; 2] = ["http://www.w3.org/1999/xhtml", "http://www.w3.org/1998/Math/MathML"];
     let extensions = |v: &str| !v.trim_ascii().is_empty() && v.split_ascii_whitespace().all(|name| EXTENSIONS.contains(&name));
     let language = |v: &str| v.split(',').any(|tag| tag.trim_ascii().split('-').next().is_some_and(|primary| primary.eq_ignore_ascii_case("en")));
@@ -214,6 +216,21 @@ fn undisplayed_in(arena: &RealmArena, id: NodeId, outer: NodeId) -> bool {
         let styles = crate::style::element_styles(arena, at);
         arena.get(at).is_some_and(|n| undisplayed(arena, at, n, borrowed(&styles)))
     })
+}
+// …and whether all that is round an animation element, which is drawn no more than a `<defs>`, is processed: "the first" child of
+// a `<switch>` "for which these attributes evaluate to true", but for what describes it (the text's, and Firefox's).
+pub(crate) fn processed_around(arena: &RealmArena, id: NodeId) -> bool {
+    let svg = |id: NodeId| arena.get(id).filter(|n| is_svg(n));
+    let parent = |&at: &NodeId| svg(at).and_then(|n| n.parent).filter(|&p| svg(p).is_some());
+    let mut up = std::iter::successors(Some(id), parent).peekable();
+    while let Some(at) = up.next() {
+        let Some(round) = up.peek().and_then(|&p| svg(p)) else { break };
+        let first = |c: &NodeId| svg(*c).is_some_and(|n| !DESCRIBES.contains(&&*n.local_name) && tests_true(n));
+        if !tests_true(round) || &*round.local_name == "switch" && round.children.iter().copied().find(first) != Some(at) {
+            return false;
+        }
+    }
+    true
 }
 
 // A `<foreignObject>`: a box of the page's inside an `<svg>`, its content laid out as any block's.
@@ -329,7 +346,7 @@ pub(crate) fn numbers(s: &str) -> Vec<f64> {
 
 // Whether an element's `viewBox` is of no width or no height, which "disables rendering of the element" (SVG 2 §8.6).
 pub(crate) fn viewbox_empty(n: &NodeData) -> bool {
-    n.plain_attr("viewBox").is_some_and(view_box_empty)
+    n.shown_attr("viewBox").is_some_and(view_box_empty)
 }
 // Whether a `viewBox` is one: four numbers, neither side negative (SVG 2 §8.6: an error, "which must be ignored").
 pub(crate) fn view_box_valid(value: &str) -> bool {
@@ -352,10 +369,10 @@ pub(crate) fn fit_valid(value: &str) -> bool {
 // The map a viewport — its size `w` x `h` — makes of the user space its `viewBox` gives (`preserveAspectRatio`'s align
 // and meet or slice), the identity where it has none; and the size of that user space.
 pub(crate) fn viewbox_map(n: &NodeData, w: f64, h: f64) -> (Affine, [f64; 2]) {
-    let vb = n.plain_attr("viewBox").map(numbers).filter(|v| v.len() == 4 && v[2] > 0.0 && v[3] > 0.0);
+    let vb = n.shown_attr("viewBox").map(numbers).filter(|v| v.len() == 4 && v[2] > 0.0 && v[3] > 0.0);
     let Some(vb) = vb else { return (IDENTITY, [w, h]) };
     let (sx, sy) = (w / vb[2], h / vb[3]);
-    let par = n.plain_attr("preserveAspectRatio").unwrap_or("xMidYMid meet");
+    let par = n.shown_attr("preserveAspectRatio").unwrap_or("xMidYMid meet");
     let mut words = par.split_ascii_whitespace();
     let align = words.next().unwrap_or("xMidYMid");
     if align == "none" {
@@ -455,6 +472,17 @@ impl TransformFunction {
             Self::SkewY(angle) => [1.0, angle.to_radians().tan(), 0.0, 1.0, 0.0, 0.0],
         }
     }
+    // …as the attribute has it.
+    pub(crate) fn text(&self) -> String {
+        match *self {
+            Self::Matrix([a, b, c, d, e, f]) => format!("matrix({a} {b} {c} {d} {e} {f})"),
+            Self::Translate(x, y) => format!("translate({x} {y})"),
+            Self::Scale(x, y) => format!("scale({x} {y})"),
+            Self::Rotate(angle, cx, cy) => format!("rotate({angle} {cx} {cy})"),
+            Self::SkewX(angle) => format!("skewX({angle})"),
+            Self::SkewY(angle) => format!("skewY({angle})"),
+        }
+    }
     // …as the `transform` property's functions write it.
     pub(crate) fn css(&self) -> String {
         match *self {
@@ -479,10 +507,12 @@ pub(crate) fn element_transform(arena: &RealmArena, id: NodeId, n: &NodeData, s:
 }
 // …whatever box it has: a paint server's too.
 pub(crate) fn declared_transform(arena: &RealmArena, id: NodeId, n: &NodeData, s: &ComputedValues, vp: [f64; 2]) -> Affine {
+    let own = if crate::geometry::has_transform(s.get_box()) { styled_transform(arena, id, n, s, vp) } else { IDENTITY };
+    // (…what an `<animateMotion>` moves it by about that: SVG Animations §4.4 "the supplemental transformation matrix")
+    n.shown().and_then(|shown| shown.motion).map_or(own, |motion| then(&motion, &own))
+}
+fn styled_transform(arena: &RealmArena, id: NodeId, n: &NodeData, s: &ComputedValues, vp: [f64; 2]) -> Affine {
     let b = s.get_box();
-    if !crate::geometry::has_transform(b) {
-        return IDENTITY;
-    }
     use style::values::computed::TransformBox;
     let zoom = zoom_of(Some(s));
     let bounds = reference_bounds(arena, id, s, vp);
@@ -764,7 +794,7 @@ pub(crate) fn foreign_lengths(arena: &RealmArena, id: NodeId, outer: NodeId, s: 
     let up = |&at: &NodeId| arena.get(at).and_then(|n| n.parent);
     let mut containers = std::iter::successors(up(&id), up).take_while(|&p| p != outer);
     let own = containers.all(|p| arena.get(p).is_some_and(|n| &*n.local_name != "svg"));
-    let plain = arena.get(outer).is_some_and(|n| n.get_attr("viewBox").is_none()) && zoom_of(style(arena, outer).as_deref()) == zoom_of(Some(s));
+    let plain = arena.get(outer).is_some_and(|n| n.shown_attr("viewBox").is_none()) && zoom_of(style(arena, outer).as_deref()) == zoom_of(Some(s));
     let (svg, pos) = (s.get_svg(), s.get_position());
     match (&pos.width, &pos.height) {
         (Declared(w), Declared(h)) if own && plain => Some([svg.x.clone(), svg.y.clone(), w.0.clone(), h.0.clone()]),
@@ -788,7 +818,7 @@ pub(crate) enum Outline<'a> {
     Ellipse([f64; 4]),
     Polygon(Vec<[f64; 2]>),
     Path(String),
-    Data(&'a style::values::specified::svg_path::SVGPathData),
+    Data(&'a SVGPathData),
 }
 impl Outline<'_> {
     // …as an area.
@@ -909,7 +939,7 @@ impl Shape {
 // — the one the style engine shares between restyles of the same declaration, held here so its address stays its own
 // — or on the attribute's text where the style has none. Emptied whole past `PATH_MEMO_LIMIT` entries.
 const PATH_MEMO_LIMIT: usize = 20_000;
-type PathCommands = style::ArcSlice<style::values::specified::svg_path::PathCommand>;
+type PathCommands = style::ArcSlice<PathCommand>;
 #[derive(Default)]
 struct PathMemo {
     by_commands: rustc_hash::FxHashMap<usize, (PathCommands, Rc<PathGeometry>)>,
@@ -933,7 +963,7 @@ fn remembered(found: impl Fn(&PathMemo) -> Option<Rc<PathGeometry>>, data: impl 
     geometry
 }
 // …by the computed value's data.
-fn data_geometry(data: &style::values::specified::svg_path::SVGPathData) -> Rc<PathGeometry> {
+fn data_geometry(data: &SVGPathData) -> Rc<PathGeometry> {
     let at = data.0.as_ptr() as usize;
     remembered(
         |memo| memo.by_commands.get(&at).map(|(_, g)| g.clone()),
@@ -943,12 +973,49 @@ fn data_geometry(data: &style::values::specified::svg_path::SVGPathData) -> Rc<P
         },
     )
 }
-// …and a `<path>`'s: its `d` property's (a presentation attribute or CSS), else its attribute's.
-fn path_geometry(n: &NodeData, s: Option<&ComputedValues>) -> Rc<PathGeometry> {
-    if let Some(style::values::specified::svg::DProperty::Path(data)) = s.map(|s| &s.get_svg().d) {
-        return data_geometry(data);
+// The data a `<path>` of style `s` has: the style's, or what its attribute says.
+enum PathData<'a> {
+    Style(&'a SVGPathData),
+    Attribute(&'a str),
+}
+fn path_data<'a>(n: &'a NodeData, s: Option<&'a ComputedValues>) -> PathData<'a> {
+    match s.map(|s| &s.get_svg().d) {
+        Some(DProperty::None) => PathData::Attribute(""),
+        Some(DProperty::Path(data)) if !is_own_data(data) => PathData::Style(data),
+        _ => PathData::Attribute(attribute_data(n)),
     }
-    let text = n.plain_attr("d").unwrap_or("");
+}
+// The `d` of the style of a `<path>` whose attribute says it: a path that begins with no moveto, as no parse makes one.
+pub(crate) fn own_data() -> DProperty {
+    DProperty::Path(SVGPathData(style::ArcSlice::from_iter(std::iter::once(PathCommand::Close))))
+}
+fn is_own_data(data: &SVGPathData) -> bool {
+    matches!(data.0.first(), Some(PathCommand::Close))
+}
+fn attribute_data(n: &NodeData) -> &str {
+    n.plain_attr("d").unwrap_or("")
+}
+// …that attribute's data, where the style `s` is of it.
+pub(crate) fn styled_data<'a>(n: &'a NodeData, s: &ComputedValues) -> Option<&'a str> {
+    matches!(&s.get_svg().d, DProperty::Path(data) if is_own_data(data)).then(|| attribute_data(n))
+}
+// The computed `d` of the element `n`, of style `s`.
+pub(crate) fn computed_path(n: &NodeData, s: &ComputedValues) -> DProperty {
+    styled_data(n, s).map_or_else(|| s.get_svg().d.clone(), written_path)
+}
+// The path an attribute's data `text` says, up to where that is in error: no path none.
+pub(crate) fn written_path(text: &str) -> DProperty {
+    match SVGPathData::parse_bytes(text.as_bytes()).0 {
+        data if data.0.is_empty() => DProperty::None,
+        data => DProperty::Path(data),
+    }
+}
+// …and its geometry.
+fn path_geometry(n: &NodeData, s: Option<&ComputedValues>) -> Rc<PathGeometry> {
+    let text = match path_data(n, s) {
+        PathData::Style(data) => return data_geometry(data),
+        PathData::Attribute(text) => text,
+    };
     remembered(
         |memo| memo.by_text.get(text).cloned(),
         || text.to_string(),
@@ -1015,7 +1082,7 @@ pub(crate) fn shape(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>
             Shape::of(line_segments(&[[attr("x1", vp[0]), attr("y1", vp[1])], [attr("x2", vp[0]), attr("y2", vp[1])]], false))
         }
         "polyline" | "polygon" => {
-            let pts: Vec<[f64; 2]> = numbers(n.plain_attr("points").unwrap_or("")).chunks_exact(2).map(|p| [p[0], p[1]]).collect();
+            let pts: Vec<[f64; 2]> = numbers(n.shown_attr("points").unwrap_or("")).chunks_exact(2).map(|p| [p[0], p[1]]).collect();
             Shape::of(line_segments(&pts, &*n.local_name == "polygon"))
         }
         "path" => Shape::Path(path_geometry(n, s)),
@@ -1061,14 +1128,7 @@ fn ellipse_segments([cx, cy, rx, ry]: [f64; 4]) -> Vec<Seg> {
     let start = [cx + rx, cy];
     vec![Seg::Move(start), Seg::Arc([cx, cy], [rx, ry], [0.0, 1.0], 0.0, std::f64::consts::TAU, start), Seg::Close]
 }
-// A path's data: its `d` property's (a presentation attribute or CSS), else its attribute's.
-fn path_data(n: &NodeData, s: Option<&ComputedValues>) -> String {
-    match s.map(|s| &s.get_svg().d) {
-        Some(style::values::specified::svg::DProperty::Path(data)) => data_text(data),
-        _ => n.plain_attr("d").unwrap_or("").to_string(),
-    }
-}
-fn data_text(data: &style::values::specified::svg_path::SVGPathData) -> String {
+fn data_text(data: &SVGPathData) -> String {
     let mut out = String::new();
     let _ = data.to_css(&mut style_traits::CssWriter::new(&mut out), false);
     out
@@ -1081,7 +1141,10 @@ fn line_segments(points: &[[f64; 2]], closed: bool) -> Vec<Seg> {
 // A shape's equivalent path as its data, a path's as written; None for an element of no geometry.
 pub(crate) fn equivalent_path(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> Option<String> {
     if &*n.local_name == "path" {
-        return Some(path_data(n, s));
+        return Some(match path_data(n, s) {
+            PathData::Style(data) => data_text(data),
+            PathData::Attribute(text) => text.to_owned(),
+        });
     }
     Some(segments_text(&shape(arena, n, s, vp)?.segments(), &IDENTITY))
 }
@@ -1266,6 +1329,10 @@ struct Expansion {
 }
 pub(crate) fn in_use_instance() -> bool {
     EXPANDING.with_borrow(|stack| !stack.is_empty())
+}
+// The element a copy of which, a `<use>`'s, is being taken: none while a resource's content, which is in place, is.
+pub(crate) fn copied_from() -> Option<NodeId> {
+    EXPANDING.with_borrow(|stack| stack.last().filter(|e| e.by.is_some() || e.inherits.is_some()).map(|e| e.root))
 }
 pub(crate) fn expanding(root: NodeId) -> bool {
     EXPANDING.with_borrow(|stack| stack.iter().any(|e| e.root == root))
@@ -1859,7 +1926,7 @@ fn clip_content_holds(arena: &RealmArena, clip: NodeId, p: [f64; 2], bbox: &dyn 
     }
     let Some(inverse) = invert(&element_transform(arena, clip, n, s.as_deref(), vp)) else { return false };
     let p = apply(&inverse, p[0], p[1]);
-    let p = if n.plain_attr("clipPathUnits") == Some("objectBoundingBox") {
+    let p = if n.shown_attr("clipPathUnits") == Some("objectBoundingBox") {
         let [x, y, w, h] = bbox();
         if w <= 0.0 || h <= 0.0 {
             return false;
@@ -1971,7 +2038,7 @@ fn clip_content_region(arena: &RealmArena, clip: NodeId, bbox: &dyn Fn() -> [f64
     let Some(n) = arena.get(clip) else { return Region::All(Vec::new()) };
     let vp = content_viewport(arena, clip, || bbox_size(bbox));
     let s = style(arena, clip);
-    let units = if n.plain_attr("clipPathUnits") == Some("objectBoundingBox") {
+    let units = if n.shown_attr("clipPathUnits") == Some("objectBoundingBox") {
         let [x, y, w, h] = bbox();
         if w <= 0.0 || h <= 0.0 {
             return nothing();
@@ -2847,7 +2914,7 @@ pub(crate) fn viewport_of(arena: &RealmArena, id: NodeId) -> Option<[f64; 2]> {
     placed(arena, id, Zoom::Sizes).map(|(_, _, vp)| vp)
 }
 // What a length's percentages are of: its viewport's width, its height, or its diagonal (a circle's `r`).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Axis {
     Horizontal,
     Vertical,
@@ -3019,21 +3086,55 @@ pub(crate) struct TextPath {
 impl TextPath {
     pub(crate) fn of(arena: &RealmArena, id: NodeId, vp: [f64; 2]) -> Option<Self> {
         let n = arena.get(id)?;
-        let (track, units) = match n.plain_attr("path").and_then(|d| Track::of(&segments(d))) {
+        let (track, units) = match n.shown_attr("path").and_then(|d| Track::of(&segments(d))) {
             Some(own) => (own, None),
             None => {
                 let target = use_target(arena, id, n).filter(|&target| !crate::content_visibility::skipped_apart(arena, target, id))?;
                 let tn = arena.get(target)?;
                 let own = style(arena, target).map_or(IDENTITY, |s| declared_transform(arena, target, tn, &s, vp));
                 let track = Track::of_shape(arena, target, vp)?;
-                (if own == IDENTITY { track } else { Rc::new(track.mapped(&own)?) }, tn.plain_attr("pathLength").and_then(crate::svg_lengths::number).filter(|&units| units > 0.0))
+                (if own == IDENTITY { track } else { Rc::new(track.mapped(&own)?) }, tn.shown_attr("pathLength").and_then(crate::svg_lengths::number).filter(|&units| units > 0.0))
             }
         };
-        let track = if n.plain_attr("side") == Some("right") { Rc::new(track.reversed()?) } else { track };
+        let track = if n.shown_attr("side") == Some("right") { Rc::new(track.reversed()?) } else { track };
         let unit = units.map_or(1.0, |units| track.length / units);
         let s = style(arena, id);
         let start = Lengths::new(arena, s.as_deref()).attr(n, "startOffset", track.length / unit).map_or(0.0, |start| start * unit);
         Some(Self { track, start })
+    }
+}
+
+// The path an `<animateMotion>` moves along: its data's, or that of the shape an `<mpath>` names — in the shape's own user
+// space, no transform of its in it (Chrome and Firefox).
+pub(crate) struct MotionPath {
+    pub(crate) track: Rc<Track>,
+    // Where each segment ends — the first, a move, where it starts — and how far along that is; and whether it is a move.
+    pub(crate) stops: Vec<([f64; 2], f64, bool)>,
+}
+impl MotionPath {
+    pub(crate) fn of_data(data: &str) -> Option<Self> {
+        Self::of(&segments(data))
+    }
+    pub(crate) fn of_shape(arena: &RealmArena, id: NodeId) -> Option<Self> {
+        let n = arena.get(id).filter(|n| is_svg(n))?;
+        Self::of(&shape(arena, n, style(arena, id).as_deref(), viewport_of(arena, id).unwrap_or_default())?.segments())
+    }
+    fn of(segs: &[Seg]) -> Option<Self> {
+        let track = Track::of(segs)?;
+        let (mut stops, mut start, mut length) = (Vec::<([f64; 2], f64, bool)>::new(), [0.0; 2], 0.0);
+        for (i, seg) in segs.iter().enumerate() {
+            let moves = matches!(seg, Seg::Move(_));
+            let cur = stops.last().map_or([0.0; 2], |&(point, ..)| point);
+            let point = end_of(seg).unwrap_or(start);
+            if moves {
+                start = point;
+            } else {
+                let alone = [Seg::Move(cur), if matches!(seg, Seg::Close) { Seg::Line(start) } else { segs[i].clone() }];
+                length += Track::of(&alone).map_or(0.0, |track| track.length);
+            }
+            stops.push((point, length, moves));
+        }
+        Some(Self { track, stops })
     }
 }
 
