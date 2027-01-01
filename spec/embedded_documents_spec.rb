@@ -341,8 +341,8 @@ RSpec.describe 'embedded documents' do
     end
   end
 
-  # HTML §4.8.6 "potentially active": it "has either a src attribute set or a type attribute set". (…an `<embed>` of neither
-  # has no box in Chrome; Firefox lays it out all the same)
+  # HTML §4.8.6 "potentially active": it "has either a src attribute set or a type attribute set". (…Chrome's; Firefox
+  # lays out neither this one nor one of neither)
   it 'is laid out where it names a type alone, and not where it names nothing' do
     session.execute_script "document.body.innerHTML = '<embed style=\"width: 30px; height: 20px\">';"
     size = -> { session.evaluate_script('(() => { const r = document.querySelector("embed").getBoundingClientRect(); return [r.width, r.height]; })()') }
