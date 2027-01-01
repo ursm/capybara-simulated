@@ -591,6 +591,12 @@ RSpec.describe "execCommand's draft algorithms" do
     ['<blockquote>[b]<br>c</blockquote>', [['outdent']], 'b<br><blockquote>c</blockquote>', 'CF']
   )
   shapes(
+    'keeps an element whose lines it outdents together one',
+    ['<blockquote><div id="k">[a<br>b]</div></blockquote>', [['outdent']], '<div id="k">a<br>b</div>', 'F'],
+    ['<blockquote><div><p>[a</p><p>b]</p></div></blockquote>', [['outdent']], '<div><p>a</p><p>b</p></div>', 'F'],
+    ['<blockquote><div>x<br>[a<br>b]<br>y</div></blockquote>', [['outdent']], '<blockquote><div>x<br></div></blockquote><div>a<br>b<br></div><blockquote><div>y</div></blockquote>', 'F']
+  )
+  shapes(
     'aligns what is in a <center>, which stays',
     ['<center><p>[a</p><p>b]</p></center>', [['justifyCenter']], '<center><p>a</p><p>b</p></center>', 'C'],
     ['<center><p>[a</p><p>b]</p></center>', [['justifyRight']], '<center style="text-align: right;"><p>a</p><p>b</p></center>', ''],

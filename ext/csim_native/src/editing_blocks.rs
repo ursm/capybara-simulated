@@ -368,7 +368,7 @@ impl Draft<'_, '_> {
         Some(())
     }
     // "To outdent a node node, …": it, or the nodes of a line, together (Chrome, Firefox, where the draft has each on its
-    // own).
+    // own), or of the lines of one element in the quotation, which stays one (Firefox).
     fn outdent_nodes(&mut self, scope: &mut Scope<'_, '_>, nodes: &[NodeId]) -> Option<()> {
         let (&node, &last) = (nodes.first()?, nodes.last()?);
         let (editable, indentation) = self.ask(scope, |t| (t.is_editable(node), t.is_indentation(node)));
@@ -384,13 +384,26 @@ impl Draft<'_, '_> {
         }
         // (…out of the one it is in, and of each element between, split round it: what stays is as the page wrote it — Chrome,
         // Firefox)
-        let (mut first, mut last) = self.with_blank_edges(scope, node, last)?;
+        let (ends, _) = self.ask(scope, |t| t.indentation_of(last));
+        let (mut first, _) = self.with_blank_edges(scope, node, node)?;
         for element in between {
-            last = self.with_line_end(scope, last);
-            let part = self.isolate(scope, element, first, last)?;
-            (first, last) = self.with_blank_edges(scope, part, part)?;
+            if self.sibling(scope, first, -1).is_some() {
+                self.part(scope, element, first)?;
+            }
+            (first, _) = self.with_blank_edges(scope, element, element)?;
         }
+        let (_, mut last) = self.with_blank_edges(scope, last, last)?;
         last = self.with_line_end(scope, last);
+        for element in ends {
+            let mut part = element;
+            if let Some(next) = self.sibling(scope, last, 1) {
+                self.part(scope, element, next)?;
+                part = self.sibling(scope, element, -1)?;
+                first = if first == element { part } else { first };
+            }
+            (_, last) = self.with_blank_edges(scope, part, part)?;
+            last = self.with_line_end(scope, last);
+        }
         let holder = self.parent(scope, first)?;
         let children = self.children(scope, holder);
         let at = |node: NodeId| children.iter().position(|&c| c == node);
@@ -461,16 +474,33 @@ impl Draft<'_, '_> {
         });
         let mut nodes = VecDeque::from(nodes);
         while let Some(&first) = nodes.front() {
-            let item = !self.is_html(scope, first, &LISTS) && self.parent(scope, first).is_some_and(|p| self.is_html(scope, p, &LISTS));
-            if !item {
-                let line = self.line(scope, &mut nodes);
-                self.outdent_nodes(scope, &line)?;
+            if !self.is_item(scope, first) {
+                let mut lines = self.line(scope, &mut nodes);
+                let shared = self.outermost_in_indentation(scope, first);
+                while let Some(&next) = nodes.front().filter(|_| shared.is_some()) {
+                    if self.is_item(scope, next) || self.outermost_in_indentation(scope, next) != shared {
+                        break;
+                    }
+                    lines.extend(self.line(scope, &mut nodes));
+                }
+                self.outdent_nodes(scope, &lines)?;
                 continue;
             }
             let items = self.run(scope, &mut nodes, |d, scope, _, next| !d.is_html(scope, next, &LISTS));
             self.take_out(scope, &items)?;
         }
         Some(())
+    }
+    // Whether `node` is what a list holds, but another list.
+    fn is_item(&mut self, scope: &mut Scope<'_, '_>, node: NodeId) -> bool {
+        !self.is_html(scope, node, &LISTS) && self.parent(scope, node).is_some_and(|p| self.is_html(scope, p, &LISTS))
+    }
+    // The outermost element round `node` in the quotation it is outdented from.
+    fn outermost_in_indentation(&mut self, scope: &mut Scope<'_, '_>, node: NodeId) -> Option<NodeId> {
+        self.ask(scope, |t| {
+            let (between, holder) = t.indentation_of(node);
+            between.last().copied().filter(|_| holder.is_some() && t.is_editable(node) && !t.is_indentation(node))
+        })
     }
 
     // ── alignment ────────────────────────────────────────────────────────────────────────────────────────────────────
