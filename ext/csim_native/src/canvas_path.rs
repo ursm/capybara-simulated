@@ -826,6 +826,9 @@ impl Pen {
 // How far from the outline a corner of a glyph's stroke reaches, in half widths.
 pub(crate) const LETTERING_MITER: f64 = 4.0;
 
+// How many sides the circle of a round pen is drawn with.
+const DISC_SIDES: usize = 24;
+
 // A point of a line to stroke, and whether it is inside a curve rather than a corner.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Vertex {
@@ -869,12 +872,11 @@ impl Stroker<'_> {
     fn tx(&self, x: f64, y: f64) -> (f64, f64) {
         apply(&self.m, x, y)
     }
-    // A user-space circle of the pen's radius, as a 24-gon in device space.
+    // A user-space circle of the pen's radius, in device space.
     fn disc(&self, cx: f64, cy: f64) -> Ring {
-        const N: usize = 24;
-        (0..N)
+        (0..DISC_SIDES)
             .map(|k| {
-                let a = k as f64 / N as f64 * 2.0 * PI;
+                let a = k as f64 / DISC_SIDES as f64 * 2.0 * PI;
                 self.tx(cx + a.cos() * self.half, cy + a.sin() * self.half)
             })
             .collect()
@@ -959,16 +961,26 @@ impl Stroker<'_> {
     // The wedge at the vertex between `a` and `b`, on the outer side of the turn — one on a curve no join of the pen's.
     fn join(&self, rings: &mut Vec<Ring>, a: &Seg, b: &Seg, on_curve: bool) {
         let v = a.p2;
+        let cross = a.ux * b.uy - a.uy * b.ux;
+        // (…half a circle one way or the other, where the line turns back)
+        let turn = cross.atan2(a.ux * b.ux + a.uy * b.uy);
+        let s = if turn < 0.0 { 1.0 } else { -1.0 };
         if self.pen.join == Join::Round && !on_curve {
-            rings.push(self.disc(v.0, v.1));
+            // (…a sector of the pen's circle)
+            let steps = (turn.abs() / (2.0 * PI / DISC_SIDES as f64)).ceil() as usize;
+            if steps > 0 {
+                let arc = (0..=steps).map(|k| {
+                    let (sin, cos) = (turn * k as f64 / steps as f64).sin_cos();
+                    self.tx(v.0 + s * (a.nx * cos - a.ny * sin), v.1 + s * (a.nx * sin + a.ny * cos))
+                });
+                rings.push(arc.chain([self.tx(v.0, v.1)]).collect());
+            }
             return;
         }
-        let cross = a.ux * b.uy - a.uy * b.ux;
         // (…collinear segments leave no gap)
         if cross.abs() < 1e-9 {
             return;
         }
-        let s = if cross < 0.0 { 1.0 } else { -1.0 };
         let o1 = (v.0 + s * a.nx, v.1 + s * a.ny);
         let o2 = (v.0 + s * b.nx, v.1 + s * b.ny);
         rings.push(vec![self.tx(o1.0, o1.1), self.tx(o2.0, o2.1), self.tx(v.0, v.1)]);

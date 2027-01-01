@@ -280,6 +280,26 @@ RSpec.describe 'canvas rasterizer' do
     expect(got).to match([0, a_value_within(20).of(140), a_value_within(20).of(210), 255, 0])
   end
 
+  # (…as Chrome and Firefox)
+  it 'rounds a join on the outer side of its turn alone' do
+    s = simulated_session(app)
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const g = Object.assign(document.createElement('canvas'), {width: 100, height: 100}).getContext('2d');
+        g.lineWidth = 60;
+        g.lineJoin = 'round';
+        for (let i = 0; i <= 8; i++) g.lineTo(50 + 6 * Math.cos(Math.PI * i / 16), 50 + 6 * Math.sin(Math.PI * i / 16));
+        g.stroke();
+        const turned = [[35, 35], [50, 30], [30, 60], [66, 66], [72, 58]].map(([x, y]) => g.getImageData(x, y, 1, 1).data[3]);
+        g.clearRect(0, 0, 100, 100);
+        g.strokeRect(50, 50, 20, 0);
+        return [turned, [[30, 50], [90, 50]].map(([x, y]) => g.getImageData(x, y, 1, 1).data[3])];
+      })()
+    JS
+    expect(got).to eq([[0, 0, 0, 255, 255], [255, 255]])
+  end
+
   it 'strokes nothing of a line scaled past any number' do
     s = simulated_session(app)
     s.visit '/'
