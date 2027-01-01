@@ -883,6 +883,18 @@ Firefox 162, but for those that give a date:
   container of an `auto` height, to the initial containing block; and a table with no row or row group has no height of its own whatever
   it declares, with a caption or a column too, and keeps its borders, where §3.10 has "border-style property of none", and leaves a table
   with one of those two as it is.
+- In quirks mode a list item's lines keep their strut, where Quirks §3.4 has "the element's line-height must be ignored" for any block
+  container (`quirks_mode_layout_spec.rb`; 2027-01-01).
+- Setting a `style` attribute to the text it has does nothing: a `var()` in it keeps the base URL it was parsed at, and a policy the page
+  has taken since does not judge it, where HTML parses and judges it again as it "has its value changed", which DOM's "change an
+  attribute" has any set do (`base_url_moves_spec.rb`, `content_security_policy_spec.rb`; 2027-01-01).
+- `:lang()` goes by the first language of a `Content-Language` that names several, where HTML has "the language of node is unknown"
+  (`element_state_native_spec.rb`; 2027-01-01).
+- A form's sandbox is asked about again once `formdata` has been heard, where HTML repeats only "If form cannot navigate, then return"
+  (`sandbox_spec.rb`; 2027-01-01).
+- An IntersectionObserver in a frame of another site clips its target to what the page shows of the frame, in the frame's own coordinates,
+  where IntersectionObserver §3.2.7 has "Map intersectionRect to the coordinate space of container" for any frame
+  (`intersection_observer_spec.rb`; 2027-01-01).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.
