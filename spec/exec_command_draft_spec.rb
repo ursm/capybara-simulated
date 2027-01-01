@@ -596,6 +596,14 @@ RSpec.describe "execCommand's draft algorithms" do
     ["<ul>\n<li>x</li>\n<li>[a]</li>\n<li>b</li>\n</ul>", [%w[insertOrderedList]], "<ul>\n<li>x</li>\n</ul><ol><li>a</li></ol><ul>\n<li>b</li>\n</ul>", 'CF'],
     ['<ul><!--c--><li>[x</li><!--d--><li>a]</li><!--e--></ul>', [%w[insertOrderedList]], '<ol><!--c--><li>x</li><!--d--><li>a</li><!--e--></ol>', 'F']
   )
+  # (…where Chrome and Firefox drop the comment)
+  shapes(
+    'leaves no list of a comment alone beside the items it takes out of one',
+    ['<ul><!--a--><li>[x]</li></ul>', [%w[insertUnorderedList]], '<!--a-->x'],
+    ['<ul><li>[x]</li><!--b--></ul>', [%w[outdent]], 'x<!--b-->'],
+    ["<ul>\n<li>[x]</li>\n</ul>", [%w[insertUnorderedList]], "<ul>\n</ul>x<ul>\n</ul>", 'F'],
+    ['<ul><li>a</li><!--c--><li>[x]</li><!--d--><li>b</li></ul>', [%w[insertUnorderedList]], '<ul><li>a</li><!--c--></ul>x<ul><!--d--><li>b</li></ul>']
+  )
   shapes(
     'makes a list with no item in it one of the other kind, and leaves what it holds as it is',
     ['<ul><p>[p]</p></ul>', [%w[insertOrderedList]], '<ol><p>p</p></ol>', 'CF'],

@@ -227,8 +227,21 @@ impl Draft<'_, '_> {
         self.take_out(scope, &list)
     }
     // The nodes of a list, items and what is between them, out of it.
+    // (…and the comments beside them that would be all a list there holds: Chrome, Firefox)
     fn take_out(&mut self, scope: &mut Scope<'_, '_>, nodes: &[NodeId]) -> Option<()> {
-        let items = self.without_space(scope, nodes);
+        let mut all = VecDeque::from(nodes.to_vec());
+        self.ask(scope, |t| {
+            for step in [-1, 1] {
+                let Some(&end) = (if step < 0 { all.front() } else { all.back() }) else { return };
+                let beside: Vec<NodeId> = std::iter::successors(t.arena.sibling(end, step), |&n| t.arena.sibling(n, step).filter(|_| t.is_between_items(n))).collect();
+                if beside.iter().all(|&n| t.is_between_items(n)) {
+                    for node in beside {
+                        if step < 0 { all.push_front(node) } else { all.push_back(node) }
+                    }
+                }
+            }
+        });
+        let items = self.trimmed(scope, all.make_contiguous(), |t, n| t.is_blank(n));
         if items.is_empty() {
             return Some(());
         }
@@ -264,7 +277,7 @@ impl Draft<'_, '_> {
                 }
             }
         }
-        let items = self.without_space(scope, &items);
+        let items = self.trimmed(scope, &items, |t, n| t.is_between_items(n));
         let Some(&first) = items.first() else { return Some(()) };
         let parent = self.parent(scope, first)?;
         if self.is_html(scope, parent, &[tag]) || items.iter().all(|&n| self.is_html(scope, n, &LISTS)) {
@@ -317,11 +330,11 @@ impl Draft<'_, '_> {
     }
     // ── indentation ──────────────────────────────────────────────────────────────────────────────────────────────────
 
-    // The nodes of a list a command takes, but for the white space and the comments before the first item and after the
-    // last, which stay where they are (Chrome, Firefox).
-    fn without_space<'n>(&mut self, scope: &mut Scope<'_, '_>, nodes: &'n [NodeId]) -> &'n [NodeId] {
+    // The nodes of a list a command takes, but for those before the first item and after the last that are `left` where
+    // they are, as white space is (Chrome, Firefox).
+    fn trimmed<'n>(&mut self, scope: &mut Scope<'_, '_>, nodes: &'n [NodeId], left: impl Fn(&Terms<'_>, NodeId) -> bool) -> &'n [NodeId] {
         self.ask(scope, |t| {
-            let item = |&n: &NodeId| !t.is_between_items(n);
+            let item = |&n: &NodeId| !left(t, n);
             match (nodes.iter().position(item), nodes.iter().rposition(item)) {
                 (Some(first), Some(last)) => &nodes[first..=last],
                 _ => &[],
@@ -333,7 +346,7 @@ impl Draft<'_, '_> {
         let Some(&first) = nodes.first() else { return Some(()) };
         let parent = self.parent(scope, first)?;
         if let Some(tag) = LISTS.into_iter().find(|&tag| self.is_html(scope, parent, &[tag])) {
-            let items = self.without_space(scope, nodes);
+            let items = self.trimmed(scope, nodes, |t, n| t.is_between_items(n));
             return self.wrap(scope, items, |t, n| t.is_html(n, &[tag]), |d, scope| Some(Some(d.element(scope, tag)))).map(|_| ());
         }
         // (…in one of its own, beside another too: Chrome, Firefox)
