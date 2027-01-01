@@ -587,6 +587,7 @@ impl Draft<'_, '_> {
         // that were in such a block to any but its own, as Chrome and Firefox have it, where the draft joins those too)
         let joins = !matches!(name, "div" | "p");
         let mut made: Vec<(NodeId, Option<NodeId>)> = Vec::new();
+        let mut blank: Vec<NodeId> = Vec::new();
         while let Some(&first) = nodes.front() {
             // (…a container renamed where it has attributes to keep, `<div style>` made a `p` being `<p style>`, Chrome,
             // Firefox and the draft's tests, where it makes the block anew — or a `<br>` after it, an empty line that would
@@ -601,7 +602,7 @@ impl Draft<'_, '_> {
                 self.fix_disallowed_ancestors(scope, block)?;
                 continue;
             }
-            let lines = if self.ask(scope, |t| t.is_single_line_container(first)) {
+            let mut lines = if self.ask(scope, |t| t.is_single_line_container(first)) {
                 nodes.pop_front();
                 let children = self.children(scope, first);
                 let values = self.record_values(scope, &children);
@@ -611,12 +612,18 @@ impl Draft<'_, '_> {
             } else {
                 self.run(scope, &mut nodes, |d, scope, last, next| !d.is_html(scope, last, &["br"]) && !d.ask(scope, |t| t.is_single_line_container(next)))
             };
+            // (…the white space of a container before them that had nothing else, on their line with that gone)
+            if blank.last().is_some_and(|&n| self.sibling(scope, n, 1) == lines.first().copied()) {
+                lines.splice(0..0, blank.drain(..));
+            }
             let was = held.get(&first).copied();
             let same = |t: &mut Terms<'_>, n: NodeId| made.contains(&(n, was)) && t.is_html(n, &[name]);
             let block = self.wrap(scope, &lines, same, |d, scope| Some(Some(d.element(scope, name))))?;
             if let Some(block) = block {
                 let block = self.fix_disallowed_ancestors(scope, block)?;
                 made.extend(joins.then_some((block, was)));
+            } else {
+                blank = lines;
             }
         }
         Some(())

@@ -323,6 +323,8 @@
 - `execCommand('outdent')` leaves the part of a `<blockquote>` that stays its attributes and the elements its lines are in, and takes
   the `<br>` that ends a line out with it; an alignment leaves a `<center>` in place.
 - A click on an image with a `usemap` is the click of the `<area>` under it: the link of a shape is followed, and hears the events.
+- `execCommand` leaves the white space between the blocks it wraps, renames or indents, and round the items of a list, where it is
+  written, and `outdent` keeps a `<br>` that ends the last line, as in Chrome and Firefox.
 
 ### Navigation
 

@@ -319,11 +319,11 @@ impl<'s, 'a> Draft<'s, 'a> {
     ) -> Option<Option<NodeId>> {
         // (…without those a step before it took away, a line break it made one of no effect)
         let nodes: Vec<NodeId> = nodes.iter().copied().filter(|&n| self.parent(scope, n).is_some()).collect();
-        let (nodes, beside) = self.ask(scope, |t| {
+        let (nodes, beside, spaced) = self.ask(scope, |t| {
             // "If every member of node list is invisible, and none is a br, return null and abort these steps."
             let mut nodes = std::collections::VecDeque::from(nodes.clone());
             if nodes.iter().all(|&n| !t.is_visible(n) && !t.is_html(n, &["br"])) {
-                return (Vec::new(), None);
+                return (Vec::new(), None, false);
             }
             let last = nodes[nodes.len() - 1];
             if let Some(br) = t.arena.sibling(last, 1).filter(|&n| t.is_html(n, &["br"])) {
@@ -331,19 +331,29 @@ impl<'s, 'a> Draft<'s, 'a> {
                     nodes.push_back(br);
                 }
             }
-            // (…the white space round the items of a list left where it is: Chrome, Firefox)
+            // (…the white space round the items of a list left where it is, and that between blocks: Chrome, Firefox)
             let listed = t.parent_is_html(last, &crate::editing_blocks::LISTS);
             let left = listed || taken == Taken::LineEnd;
-            while let Some(before) = t.arena.sibling(nodes[0], -1).filter(|&n| !left && !t.is_visible(n) && !t.is_html(n, &["br"])) {
+            while let Some(before) = t.arena.sibling(nodes[0], -1).filter(|&n| !left && !t.is_visible(n) && !t.is_html(n, &["br"]) && !t.is_space_by_block(n, -1)) {
                 nodes.push_front(before);
             }
-            while let Some(after) = t.arena.sibling(nodes[nodes.len() - 1], 1).filter(|&n| !left && !t.is_visible(n) && (taken == Taken::Around || !t.is_html(n, &["br"]))) {
+            while let Some(after) = t.arena.sibling(nodes[nodes.len() - 1], 1).filter(|&n| !left && !t.is_visible(n) && (taken == Taken::Around || !t.is_html(n, &["br"])) && !t.is_space_by_block(n, 1)) {
                 nodes.push_back(after);
             }
             let ends = [(nodes[0], -1), (nodes[nodes.len() - 1], 1)];
-            let sides = ends.map(|(end, step)| std::iter::successors(t.arena.sibling(end, step), |&n| t.arena.sibling(n, step).filter(|_| listed && t.is_text(n) && t.is_blank(n))).last());
-            let beside = sides.into_iter().flatten().find(|&s| t.is_editable(s) && criteria(t, s));
-            (nodes.into(), beside)
+            let mut beside = None;
+            for (end, step) in ends {
+                let past = if listed || !left { t.past_blanks(end, step) } else { t.arena.sibling(end, step).into_iter().collect() };
+                beside = past.last().copied().filter(|&s| t.is_editable(s) && criteria(t, s));
+                if beside.is_some() {
+                    // (…what is between goes with them, but in a list)
+                    for &space in past[..past.len() - 1].iter().filter(|_| !listed) {
+                        if step < 0 { nodes.push_front(space) } else { nodes.push_back(space) }
+                    }
+                    break;
+                }
+            }
+            (nodes.into(), beside, !left)
         });
         if nodes.is_empty() {
             return Some(None);
@@ -396,9 +406,12 @@ impl<'s, 'a> Draft<'s, 'a> {
         if self.ask(scope, |t| t.is_editable(original) && t.children(original).is_empty()) {
             self.remove(scope, original)?;
         }
-        // (…and the sibling after it that `criteria` takes too joined to it)
-        let next = self.ask(scope, |t| t.arena.sibling(holder, 1).filter(|&n| t.is_editable(n) && criteria(t, n)));
-        if let Some(next) = next {
+        // (…and the sibling after it that `criteria` takes too joined to it, with the white space between)
+        let after = self.ask(scope, |t| {
+            let past = if spaced { t.past_blanks(holder, 1) } else { t.arena.sibling(holder, 1).into_iter().collect() };
+            past.last().copied().filter(|&n| t.is_editable(n) && criteria(t, n)).map(|n| (n, past[..past.len() - 1].to_vec()))
+        });
+        if let Some((next, between)) = after {
             let apart = self.ask(scope, |t| {
                 let (last, first) = (t.children(holder).last().copied(), t.children(next).first().copied());
                 t.is_block(holder)
@@ -409,7 +422,7 @@ impl<'s, 'a> Draft<'s, 'a> {
                 let br = self.element(scope, "br");
                 self.append(scope, holder, br)?;
             }
-            for child in self.children(scope, next) {
+            for child in between.into_iter().chain(self.children(scope, next)) {
                 self.move_to_end(scope, child, holder)?;
             }
             self.remove(scope, next)?;
@@ -432,7 +445,8 @@ impl<'s, 'a> Draft<'s, 'a> {
     pub(crate) fn split_parent(&mut self, scope: &mut Scope<'_, '_>, nodes: &[NodeId]) -> Option<()> {
         self.split_out(scope, nodes, false)
     }
-    // …the `<br>` that ends the last of their lines staying, before a block though it is (Chrome, Firefox as they outdent).
+    // …the `<br>` that ends the last of their lines staying, before a block though it is, or last of all (Chrome, Firefox as
+    // they outdent).
     pub(crate) fn split_lines_out(&mut self, scope: &mut Scope<'_, '_>, nodes: &[NodeId]) -> Option<()> {
         self.split_out(scope, nodes, true)
     }
@@ -479,7 +493,7 @@ impl<'s, 'a> Draft<'s, 'a> {
         } else if !keeps_break {
             self.remove_extraneous_before(scope, original)?;
         }
-        if self.sibling(scope, last, 1).is_none() {
+        if !keeps_break && self.sibling(scope, last, 1).is_none() {
             if let Some(parent) = self.parent(scope, last) {
                 self.remove_extraneous_at_end(scope, parent)?;
             }
