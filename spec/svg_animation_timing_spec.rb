@@ -183,6 +183,17 @@ RSpec.describe 'the timing of SVG animation elements' do
   # associated with past Event-values, Repeat-values, Accesskey-values or added via DOM method calls are removed"), but for the begin of an
   # interval the new time is in. (Chrome 159 and Firefox 162 keep them; both have mended that since, crbug.com/40957718 and
   # bugzil.la/2098601.)
+  # (…Firefox's: Chrome plays it anew, 42.75 for the 2s)
+  it 'stays frozen where it ended, whatever its dur is made' do
+    expect(js('<svg id=s><rect id=r><animate id=a attributeName=x from=0 to=90 dur=.4s fill=freeze /></rect></svg>', <<~JS)).to eq([90, 90, 90, 50, 25])
+      s.pauseAnimations(); s.setCurrentTime(1);
+      const shown = [x(), ...['.9s', '2s'].map((dur) => (a.setAttribute('dur', dur), x()))];
+      a.setAttribute('to', '50'); shown.push(x());
+      s.setCurrentTime(0); s.setCurrentTime(1);
+      return [...shown, x()];
+    JS
+  end
+
   it 'forgets what a script began as the time is set back before it' do
     expect(js('<svg id=s><rect id=r><animate id=a attributeName=x to=5 begin=indefinite dur=4s fill=freeze /></rect></svg>', <<~JS)).to eq([2, 5, 5, 'InvalidStateError', 0, 'InvalidStateError'])
       const start = () => { try { return a.getStartTime(); } catch (e) { return e.name; } }, answers = [];

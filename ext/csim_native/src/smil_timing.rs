@@ -227,6 +227,18 @@ impl Spec {
         let active = if end.is_definite() { self.repeat_duration().min(end.since(begin)) } else { self.repeat_duration() };
         begin.plus(active.max(self.min).min(self.max))
     }
+    // The iteration `active` into an interval, and how far through it that is, 1 at the end of one; `runs`, with time to go on.
+    fn place(&self, active: Time, runs: bool) -> (u64, f64) {
+        if !self.dur.is_definite() {
+            return (0, 0.0);
+        }
+        let active = active.min(self.repeat_duration()).max(Time::ZERO);
+        let (iteration, simple) = ((active.0 / self.dur.0) as u64, active.0 % self.dur.0);
+        match simple == 0 && iteration > 0 && !runs {
+            true => (iteration - 1, 1.0),
+            false => (iteration, simple as f64 / self.dur.0 as f64),
+        }
+    }
     fn has_events_to_end(&self) -> bool {
         self.end.iter().any(|c| matches!(c, Condition::Event { .. } | Condition::Repeat { .. }))
     }
@@ -292,6 +304,8 @@ pub(crate) struct Timed {
     begins: Vec<Time>,
     ends: Vec<Time>,
     past: Vec<Interval>,
+    // …and the place the last of them ended at, where it stays frozen whatever `dur` has come to be (Firefox; Chrome plays it anew).
+    ended_at: (u64, f64),
     current: Option<Interval>,
     state: State,
     // The iterations of the current interval that have been told of.
@@ -299,7 +313,7 @@ pub(crate) struct Timed {
 }
 impl Timed {
     pub(crate) fn new(spec: Spec, bases: Vec<(String, NodeId)>, timeline: NodeId) -> Timed {
-        Timed { spec, bases, timeline, begins: Vec::new(), ends: Vec::new(), past: Vec::new(), current: None, state: State::Fresh, iteration: 0 }
+        Timed { spec, bases, timeline, begins: Vec::new(), ends: Vec::new(), past: Vec::new(), ended_at: (0, 0.0), current: None, state: State::Fresh, iteration: 0 }
     }
     pub(crate) fn base(&self, name: &str) -> Option<NodeId> {
         self.bases.iter().find(|(n, _)| n == name).map(|&(_, id)| id)
@@ -655,6 +669,7 @@ impl Timing {
                     timed.past.remove(0);
                 }
                 timed.past.push(current);
+                timed.ended_at = timed.spec.place(current.end.since(current.begin), false);
                 timed.current = None;
                 timed.state = State::Over;
                 told.push((id, Happening::End));
@@ -803,23 +818,15 @@ impl Timing {
     // What `id` shows at `now`, if anything.
     pub(crate) fn sample(&self, id: NodeId, now: Time) -> Option<Sample> {
         let timed = self.get(id)?;
-        let Interval { begin, end, .. } = timed.played()?;
-        let (dur, repeats) = (timed.spec.dur, timed.spec.repeat_duration());
-        let active = if timed.state == State::Active { now.since(begin) } else { end.since(begin) };
+        let begin = timed.played()?.begin;
+        let active = now.since(begin);
         // (One that `min` keeps active past its last iteration is frozen, or not, for that time.)
-        let runs = timed.state == State::Active && active < repeats;
+        let runs = timed.state == State::Active && active < timed.spec.repeat_duration();
         if !runs && !timed.spec.freeze {
             return None;
         }
-        let active = active.min(repeats).max(Time::ZERO);
-        if !dur.is_definite() {
-            return Some(Sample { begin, iteration: 0, progress: 0.0, runs: false });
-        }
-        let (iteration, simple) = ((active.0 / dur.0) as u64, active.0 % dur.0);
-        Some(match simple == 0 && iteration > 0 && !runs {
-            true => Sample { begin, iteration: iteration - 1, progress: 1.0, runs },
-            false => Sample { begin, iteration, progress: simple as f64 / dur.0 as f64, runs },
-        })
+        let (iteration, progress) = if timed.state == State::Active { timed.spec.place(active, runs) } else { timed.ended_at };
+        Some(Sample { begin, iteration, progress, runs: runs && timed.spec.dur.is_definite() })
     }
 }
 
