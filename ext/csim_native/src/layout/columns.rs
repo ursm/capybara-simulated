@@ -1125,6 +1125,8 @@ impl<'a> Strip<'a> {
         }
         let mut before: Before = None;
         let mut spanned: Option<u8> = None;
+        // (…where the first float since the last box in flow starts)
+        let mut floated: Option<f64> = None;
         let mut glue = glue;
         for (k, &c) in children[i].iter().enumerate() {
             let cn = inputs[c].get();
@@ -1147,6 +1149,7 @@ impl<'a> Strip<'a> {
                 }
                 let rule = first_break(c, inputs, children) | before.map_or(0, |b| b.1) | spanned.unwrap_or(0);
                 let follows = i != self.of && before.is_some();
+                floated = None;
                 if let Some((ended, _)) = before.take().filter(|b| b.0 < start) {
                     self.flow.margins.push([ended, start]);
                 }
@@ -1162,6 +1165,7 @@ impl<'a> Strip<'a> {
                 continue;
             }
             if cn.float_kind != 0 {
+                floated.get_or_insert(at - Input::m(cn.mt).max(0.0));
                 self.float(c, at);
                 continue;
             }
@@ -1172,8 +1176,13 @@ impl<'a> Strip<'a> {
                 self.stop(before.map_or(at, |b| b.0), at);
             }
             let above = Input::m(cn.mt).max(0.0);
-            // (…its own margin alone goes with a break where it is below a float it clears)
-            before = before.map(|(ended, after)| (if cn.clear != 0 { ended.max(at - above) } else { ended }, after));
+            // (…its own margin alone goes with a break where it is below a float it clears — but for the one the box before it has
+            // after itself, which comes before the floats after that box too: Chrome and Firefox)
+            let parted = floated.take().filter(|_| cn.clear != 0 && before.is_some_and(|(_, after)| after & (BREAK_BEFORE | BREAK_AFTER) != 0));
+            if let (Some(float), Some((ended, _))) = (parted, before) {
+                self.flow.forced.push([ended, float.max(ended)]);
+            }
+            before = before.map(|(ended, after)| (if cn.clear != 0 { ended.max(at - above) } else { ended }, if parted.is_some() { 0 } else { after }));
             if let Some((ended, _)) = before {
                 let rule = first_break(c, inputs, children);
                 if stacked {

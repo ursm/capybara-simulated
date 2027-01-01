@@ -115,7 +115,8 @@
   }
   function mouseAction(phase, target, x, y, button) {
     if (phase === 2) clicksOfPress(x, y, button);
-    W.RustyRacer.steps.pointerAction(phase, target, x || 0, y || 0, button || 0, keysHeld(), lastPress ? lastPress.clicks : 1);
+    var clicks = lastPress ? lastPress.clicks : 1;
+    return new Promise(function (resolve) { W.RustyRacer.steps.pointerTask(resolve, phase, target, x || 0, y || 0, button || 0, keysHeld(), clicks); });
   }
 
   // ---- action replay -------------------------------------------------------
@@ -140,7 +141,7 @@
         }
         // (…a touch's moves and its end at the element it started on: Touch Events)
         if (p.type === 'touch') { if (p.down) fireTouch(p.downTarget, 'touchmove'); }
-        else mouseAction(1, p.target, p.x, p.y, 0);
+        else return mouseAction(1, p.target, p.x, p.y, 0);
         break;
       case 'pointerDown':
         p = state[a.pointer];
@@ -148,14 +149,14 @@
         if (!p.target) p.target = scroller();
         p.downTarget = p.target;
         if (p.type === 'touch') fireTouch(p.target, 'touchstart');
-        else mouseAction(2, p.target, p.x, p.y, a.button);
+        else return mouseAction(2, p.target, p.x, p.y, a.button);
         break;
       case 'pointerUp':
         p = state[a.pointer];
         if (!p.target) p.target = scroller();
-        if (p.type === 'touch') fireTouch(p.downTarget || p.target, 'touchend');
-        else mouseAction(4, p.target, p.x, p.y, a.button);
         p.down = false;
+        if (p.type === 'touch') fireTouch(p.downTarget || p.target, 'touchend');
+        else return mouseAction(4, p.target, p.x, p.y, a.button);
         break;
       case 'scroll':
         wheelAction(a);
@@ -172,9 +173,17 @@
     }
   }
 
+  // (…one sent while another is under way once that is over: a WebDriver does one command at a time)
+  var underWay = null;
+  function action_sequence(actions) {
+    var sent = underWay ? underWay.then(function () { return perform_sequence(actions); }) : perform_sequence(actions);
+    var over = sent.catch(function () {}).then(function () { if (underWay === over) underWay = null; });
+    underWay = over;
+    return sent;
+  }
   // (…once the page has loaded, as a WebDriver waits for the navigation before a command: an image still loading has no
   // box to point at)
-  async function action_sequence(actions) {
+  async function perform_sequence(actions) {
     if (D().readyState !== 'complete') await new Promise(function (resolve) { W.addEventListener('load', resolve, { once: true }); });
     W.RustyRacer.steps.keyRelease();   // each chain starts with no keys depressed
     lastWheel = null;   // …and turns its wheel anew
@@ -188,7 +197,7 @@
     for (var j = 0; j < actions.length; j++) {
       // (…a pause of the page's time, its tasks run meanwhile)
       if (actions[j].kind === 'pause' && actions[j].duration > 0) await new Promise(function (resolve) { setTimeout(resolve, actions[j].duration); });
-      else performAction(state, actions[j]);
+      else await performAction(state, actions[j]);
       // (…a touch's events each a task of their own)
       if (actions[j].pointerType === 'touch') await new Promise(function (resolve) { setTimeout(resolve, 0); });
     }
@@ -252,15 +261,15 @@
   var test_driver = {
     Actions: Actions,
     action_sequence: function (actions) { return action_sequence(actions); },
-    click: function (element) {
+    click: async function (element) {
       // A WebDriver element click: the pointer moved to the element's centre, pressed and released there — the
       // driver's own gesture (`mouseAction`), trusted, its activation the click's dispatch's. (testdriver-vendor.js
       // replaces this with the driver's `clickResolve`, which scrolls the element into view first.)
       var t = element || (D() && D().body);
       var at = centreOf(t);
-      mouseAction(1, t, at.x, at.y, 0);
-      mouseAction(2, t, at.x, at.y, 0);
-      mouseAction(4, t, at.x, at.y, 0);
+      await mouseAction(1, t, at.x, at.y, 0);
+      await mouseAction(2, t, at.x, at.y, 0);
+      await mouseAction(4, t, at.x, at.y, 0);
       return settled();
     },
     // Gestures/state we can't meaningfully back — resolve so awaiting tests proceed.

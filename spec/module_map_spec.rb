@@ -514,6 +514,18 @@ RSpec.describe 'the module map' do
       HTML
     end
 
+    # HostGetSupportedImportAttributes has `type` alone: another is an early error of the module, before its specifiers are
+    # resolved or its types looked at (Chrome, whose words these are, and Firefox; 2027-01-01).
+    it 'takes a static import with an attribute but type for a syntax error' do
+      expect(log_of(<<~HTML, files.merge('/attr.js' => "import '/x.js' with { foo: 'x' }; L.push('ran');"))).to eq((['error:SyntaxError Invalid attribute key "foo".'] * 3).join(' '))
+        <script>addEventListener('error', (e) => L.push(e.error.message))</script>
+        <script type="module">import 'nobare' with { foo: 'x' };</script>
+        <script type="module">import '/x.js' with { type: 'bogus', foo: 'x' };</script>
+        <script type="module" src="/attr.js" onerror="L.push('onerror')"></script>
+        <script>addEventListener('load', () => setTimeout(done, 100))</script>
+      HTML
+    end
+
     # HTML timer initialization steps: a string a timer compiles takes the initiating script's base URL — the inline
     # script's, as it was made, not the document's after a <base> came (Firefox and HTML; Chrome the document's: rvp
     # `sub/p_eh`).

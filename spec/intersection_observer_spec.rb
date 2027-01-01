@@ -1,5 +1,6 @@
 require 'capybara/simulated'
 require 'rack'
+require_relative 'support/every_host_local'
 require_relative 'support/session_teardown'
 require_relative 'support/engine_global'
 
@@ -190,5 +191,23 @@ RSpec.describe 'IntersectionObserver', engine_global: true do
     # Invalid arguments throw, as the constructor's WebIDL says.
     expect(s.evaluate_script("(() => { try { new IntersectionObserver(() => {}, {threshold: 2}); return 'no-throw'; } catch (e) { return e.name; } })()")).to eq('RangeError')
     expect(s.evaluate_script("(() => { try { new IntersectionObserver(() => {}, {rootMargin: '1em'}); return 'no-throw'; } catch (e) { return e.name + (e instanceof DOMException); } })()")).to eq('SyntaxErrortrue')
+  end
+
+  # The target of another site's frame is clipped to what of the frame's viewport is seen; one of this site's is at the
+  # bounds of its box as the frame is turned, seen or not (Chrome 159 and Firefox 162).
+  it "goes by what is seen of another site's frame that is turned on its edge, or out of view", :every_host_local do
+    target = '<body style="margin:0"><div id=t style="position:absolute;width:150px;height:150px"></div>' \
+             '<script>new IntersectionObserver((es) => parent.postMessage(es.at(-1).isIntersecting, "*")).observe(t)</script>'
+    page   = '<body style="margin:0"><iframe src="http://%s/frame" style="display:block;border:0;width:300px;height:300px;transform:%s"></iframe>' \
+             '<script>window.seen = []; onmessage = (e) => seen.push(e.data)</script>'
+    seen   = lambda {|host, transform|
+      s = simulated_session(->(env) { [200, {'content-type' => 'text/html'}, ['<!doctype html>' + (env['PATH_INFO'] == '/frame' ? target : format(page, host, transform))]] })
+      s.visit 'http://a.test/'
+      pump(s)
+      s.evaluate_script('seen.at(-1)')
+    }
+    edge = 'rotateY(-45deg) rotateX(90deg) rotateZ(20deg)'
+
+    expect(%w[b.test a.test].map {|host| [seen.(host, 'none'), seen.(host, edge), seen.(host, 'translateX(-200px)')] }).to eq([[true, false, false], [true, true, false]])
   end
 end

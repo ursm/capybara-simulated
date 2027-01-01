@@ -700,8 +700,10 @@ const SUPPORT_FILES = [
 
 // Files the WPT server serves under a name of its own (tools/serve aliases): vendored at the served path from the
 // path in the tree. `/resources/WebIDLParser.js` is webidl2, which idlharness tests include by the served name.
+// `/media/movie_300.webm`, of five megabytes, is the five-second one: what asks for it asks its origin, not its length.
 const ALIASED_FILES = {
-  'resources/WebIDLParser.js': 'resources/webidl2/lib/webidl2.js'
+  'resources/WebIDLParser.js': 'resources/webidl2/lib/webidl2.js',
+  'media/movie_300.webm':      'media/movie_5.webm'
 };
 
 // Runs git on the clone, with none of the user's configuration: the fetch is anonymous, and says nothing of who makes it.
@@ -759,7 +761,7 @@ const SELECTED_FILES = {
     || /^svg\/scripted\/(text|tspan)-[^/]*\.svg$/.test(path),
   'html/semantics/selectors/pseudo-classes': (path) => /\/input-checkbox-switch[^/]*$/.test(path),
   'html/semantics/embedded-content/the-iframe-element': (path) => /lazy/.test(path)
-    || /\/(resources\/(empty|subframe|unload-reporter)\.html|support\/blank\.htm)$/.test(path),
+    || /\/(resources\/(empty|subframe|subframe-post-msg|unload-reporter)\.html|support\/blank\.htm)$/.test(path),
   'html/semantics/embedded-content/the-img-element': (path) => /lazy/.test(path)
     || /\/(image\.png|resources\/(green\.png|image\.png|newwindow\.html|referrer-checker-img\.py)|support\/relevant-mutations\.js)$/.test(path),
   'css/css-pseudo': (path) => /^css\/css-pseudo\/(((reference|crashtests)\/)?(chrome-)?first-(letter|line)-|input-textarea-ref)[^/]*$/.test(path),

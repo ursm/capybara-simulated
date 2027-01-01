@@ -11233,7 +11233,7 @@ module Capybara
           end
           cache_headers = cache_entry&.headers
           stored        = cache_entry && [cache_entry.status, cache_entry.fresh?, cache_entry.age, Native.location_fields(cache_headers)]
-          step, *args = plan.select(stored, Process.clock_gettime(Process::CLOCK_MONOTONIC))
+          step, *args = plan.select(stored, clock_date / 1000)
           case step
           when 'error'
             raise StandardError, args[0] if args[0]
@@ -11263,7 +11263,7 @@ module Capybara
             unsafe, preflight_origin = preflight
             status, ph = cors_run_preflight(target, method, unsafe, preflight_origin, hop_referer, sec_fetch)
             answer = [status.to_i, *PREFLIGHT_RESPONSE_HEADERS.map {|name| cors_value(ph, name) }]
-            return nil unless plan.preflight_answer(answer, Process.clock_gettime(Process::CLOCK_MONOTONIC))
+            return nil unless plan.preflight_answer(answer, clock_date / 1000)
           end
           if env_extras
             env.merge!(env_extras)

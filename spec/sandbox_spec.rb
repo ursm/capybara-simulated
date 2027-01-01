@@ -428,6 +428,24 @@ RSpec.describe 'Sandboxing' do
     expect([path.('a'), s.windows.size]).to eq(['srcdoc', windows])
   end
 
+  # (…as it stands once the `formdata` listeners have run: Chrome and Firefox)
+  it 'submits no form a formdata listener moved into a document without allow-forms' do
+    s = simulated_session(popups_and_forms)
+    s.visit '/'
+    s.execute_script(<<~JS)
+      for (const id of ['a', 'b']) {
+        const form = document.createElement('form');
+        form.action = '/landed';
+        document.body.append(form);
+        form.addEventListener('formdata', () => document.getElementById(id).contentDocument.body.append(form));
+        form.submit();
+      }
+    JS
+    path = ->(id) { s.evaluate_script("document.getElementById('#{id}').contentWindow.location.pathname") }
+    expect(poll_until { path.('b') == '/landed' }).to be(true)
+    expect(path.('a')).to eq('srcdoc')
+  end
+
   # …and without `allow-modals` it shows no simple dialog (HTML "cannot show simple dialogs"): `alert` returns at once,
   # `confirm` false, `prompt` null — no modal handler asked (Chrome's figures, measured).
   it 'shows no dialog without allow-modals' do

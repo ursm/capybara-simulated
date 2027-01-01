@@ -93,4 +93,10 @@ RSpec.describe 'ruby' do
     got = session.evaluate_script('[getComputedStyle(t).width, getComputedStyle(t).height]')
     expect(got).to eq(%w[30px auto])
   end
+
+  it "takes a percentage height in a base of its block's height, which the ruby's boxes have none of" do
+    image   = ->(height) { "<i style='display: inline-block; width: 10px; height: #{height}'></i>" }
+    session = visit("<div style='height: 100px'><ruby>#{image.('50%')}<rt>x</rt></ruby><ruby><rb>#{image.('20%')}</rb><rt>x</rt></ruby></div>")
+    expect(session.evaluate_script('[...document.querySelectorAll("i")].map((i) => i.getBoundingClientRect().height)')).to eq([50, 20])
+  end
 end

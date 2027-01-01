@@ -71,6 +71,7 @@ RSpec.describe 'HTMLCanvasElement.transferControlToOffscreen()' do
         () => canvas.transferControlToOffscreen(),
         () => canvas.getContext('2d'),
         () => canvas.getContext('webgl'),
+        () => canvas.getContext('experimental-webgl'),
         () => { canvas.width = 20; },
         () => { canvas.height = 99; },
         () => drawn.transferControlToOffscreen(),
@@ -79,7 +80,7 @@ RSpec.describe 'HTMLCanvasElement.transferControlToOffscreen()' do
       return [offscreen instanceof OffscreenCanvas, offscreen.width, offscreen.height, canvas.width, canvas.height, pixel(canvas), refused,
         canvas.cloneNode().getContext('2d') !== null];
     JS
-    expect(got).to eq([true, 20, 10, 20, 10, '0 0 0 0', ['InvalidStateError'] * 6 + ['DataCloneError'], true])
+    expect(got).to eq([true, 20, 10, 20, 10, '0 0 0 0', ['InvalidStateError'] * 7 + ['DataCloneError'], true])
   end
 
   # (…Firefox shows it as it is drawn, HTML and Chrome as the rendering is updated)

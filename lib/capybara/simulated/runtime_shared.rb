@@ -117,7 +117,16 @@ module Capybara
 
         facts.fetch(:requests) { facts[:requests] = requests_of(m).freeze }
       end
-      def self.requests_of(m) = m.requests.flat_map {|specifier, attributes| [specifier, attributes['type']] }
+      # (…one with an import attribute the host supports none of but `type` no module script: an early error, HTML
+      # HostGetSupportedImportAttributes, in Chrome's words)
+      def self.requests_of(m)
+        m.requests.flat_map {|specifier, attributes|
+          unsupported = attributes.keys.find {|key| key != 'type' }
+          raise RustyRacer::ParseError, %(SyntaxError: Invalid attribute key "#{unsupported}".) if unsupported
+
+          [specifier, attributes['type']]
+        }
+      end
 
       # Whether a response of `source` and Content-Type `content_type` may be the module script of module type `type`
       # its request of `integrity` metadata asked for (`Native.module_response`): its MIME type its type's, its bytes

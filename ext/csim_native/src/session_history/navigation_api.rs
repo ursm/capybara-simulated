@@ -200,13 +200,13 @@ fn leaving(arena: &RealmArena, cid: i32) -> bool {
     arena.navigation_api.leaving.is_some_and(|(_, realm)| realm == cid)
 }
 // CSS View Transitions 2 "check if a navigation can trigger a cross-document view transition", of the one realm `cid`'s document
-// is being left by: to a document of its origin, by no redirect of another, and neither a reload nor the user's `visit` — whose
-// entry no document's origin is the initiator of.
+// is being left by: to a document of its origin, by no redirect of another, and neither a reload nor the user's `visit` — a
+// top-level one, whose entry no document's origin is the initiator of.
 pub(crate) fn can_transition(arena: &RealmArena, cid: i32) -> bool {
     let Some((t, nav, _, origin)) = navigable_here(arena, cid).filter(|_| leaving(arena, cid)) else { return false };
     let t = lock(&t);
     t.api.activations.get(&nav).is_some_and(|a| match &a.to {
-        Some(to) if !a.crossed && same_origin(to, &origin) => a.kind == "traverse" || a.kind != "reload" && to.data.text("origin").is_some(),
+        Some(to) if !a.crossed && same_origin(to, &origin) => a.kind == "traverse" || a.kind != "reload" && (nav != TOP || to.data.text("origin").is_some()),
         _ => false,
     })
 }

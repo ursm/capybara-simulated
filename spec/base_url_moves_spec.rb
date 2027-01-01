@@ -76,4 +76,15 @@ RSpec.describe 'a base URL that moves' do
       style.cssText = 'background-image: url(m)'; path(n);
     JS
   end
+
+  # (…HTML parses each text where it is set; both engines keep what a style text made, whose `url()` a `var()` took in)
+  it 'gives a style text with a var() another element had as the URL moved the base it had there, until a <base> does' do
+    expect(images(<<~JS)).to eq(%w[/v /v /x/y/v /p/q/v /p/q/w])
+      const css = '--u: url(v); background-image: var(--u)';
+      path(made(css));
+      history.pushState(null, '', '/p/q/'); path(made(css));
+      document.head.append(base); path(made(css));
+      base.remove(); path(made(css)); path(made('--u: url(w); background-image: var(--u)'));
+    JS
+  end
 end

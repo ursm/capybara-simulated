@@ -304,7 +304,8 @@ impl Walk<'_> {
         let Around { container, style, font, ws_mode, wrap, shift } = around;
         let outer = std::mem::take(&mut self.floats_of_ruby);
         let at = self.inputs.len() as i32;
-        self.push_record(Input { display: DISPLAY_RUBY, ..self.anonymous_record(container, g.idx, style) });
+        // (…no containing block of what is in its bases, whose percentage heights are of the block's: Chrome and Firefox)
+        self.push_record(Input { display: DISPLAY_RUBY, anon_group: true, ..self.anonymous_record(container, g.idx, style) });
         let count = columns.len();
         let mut parts: Vec<Part> = Vec::new();
         let empty = RubyBox::around(Vec::new());
@@ -317,6 +318,7 @@ impl Walk<'_> {
             // (…with the `::first-letter` of the line where that is in it)
             let letter = g.letter.take_if(|letter| base.element.as_slice().iter().chain(&base.kids).any(|&at| self.holds(at, letter.text)));
             let mut part = self.ruby_box(base, at, around, letter.map(|letter| letter.of), !after_space, g)?;
+            self.inputs[part.0 as usize].anon_group = true;
             spaced = part.2;
             let run_start = self.inputs[part.0 as usize].run_start.max(0) as usize;
             let runs = run_start..run_start + self.inputs[part.0 as usize].run_count.max(0) as usize;

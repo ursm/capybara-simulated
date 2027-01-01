@@ -44,6 +44,25 @@ RSpec.describe 'Event handler content attributes' do
     expect(got).to eq([['div click', 'svg click', 'window storage', 'window focus', 'body click', 'webkit'], 'function', true, nil])
   end
 
+  # …"with realm being document's relevant settings object's realm": an element's moved into another document is that one's
+  # function, and its syntax error that window's — read from the third realm here (Chrome, Firefox).
+  it 'compiles an inline handler in the realm of the document its element is in' do
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const log = [];
+        document.body.append(document.createElement('iframe'), document.createElement('iframe'));
+        [window, frames[0], frames[1]].forEach((w, i) => w.addEventListener('error', () => log.push(i)));
+        const div = frames[1].document.createElement('div');
+        div.setAttribute('onclick', 'void 0');
+        div.setAttribute('onkeyup', '1 *-* 2');
+        frames[0].document.body.append(div);
+        const get = (name) => Object.getOwnPropertyDescriptor(HTMLElement.prototype, name).get.call(div);
+        return [get('onclick').constructor === frames[0].Function, get('onkeyup'), log];
+      })()
+    JS
+    expect(got).to eq([true, nil, [1]])
+  end
+
   # HTML "getting the current value of the event handler": none in a document scripting is disabled for — a
   # DOMParser's, a template's contents' — until the element is in one with a browsing context.
   it 'compiles no inline handler in a document with no browsing context' do
