@@ -331,6 +331,10 @@ impl Terms<'_> {
         let past = std::iter::successors(Some(id), |&n| self.arena.sibling(n, step)).find(|&n| !(self.is_text(n) && self.is_blank(n)));
         past != Some(id) && past.is_none_or(|n| self.is_block(n)) && self.is_whitespace(id)
     }
+    // Whether `id` shows nothing of a text of white space put in it beside a block, a line feed of it either.
+    pub(crate) fn hides_blanks(&mut self, id: NodeId) -> bool {
+        matches!(self.css(id, "white-space").as_str(), "normal" | "nowrap")
+    }
     // "A whitespace node is either a Text node whose data is the empty string; or a Text node whose data consists only
     // of one or more tabs, line feeds, carriage returns, and/or spaces, and whose parent is an Element whose resolved
     // value for "white-space" is "normal" or "nowrap"; or … (no line feed) … "pre-line"."
@@ -776,6 +780,19 @@ impl Terms<'_> {
             e = p;
         }
         (s, e)
+    }
+    // A block-extended range, out to take whole each list of the kind `tag` that it leaves nothing but white space of.
+    pub(crate) fn with_whole_lists(&self, (start, end): Range, tag: &str) -> Range {
+        let out = |(list, offset): Point, step: isize| {
+            let (before, after) = self.children(list).split_at_checked(offset as usize)?;
+            let left = if step < 0 { before } else { after };
+            let is_whole = self.is_html(list, &[tag]) && left.iter().all(|&n| self.is_text(n) && self.is_blank(n));
+            self.arena.parent_of(list).filter(|_| is_whole).map(|parent| (parent, self.arena.child_index(list) as u32 + u32::from(step > 0)))
+        };
+        let (opens, closes) = (out(start, -1), out(end, 1));
+        // (…one the other end is in too only with that)
+        let moves = |at: Point, other: Point, goes: bool| !crate::editing::within(self.arena, at.0, other.0) || at.0 == other.0 && goes;
+        (opens.filter(|_| moves(start, end, closes.is_some())).unwrap_or(start), closes.filter(|_| moves(end, start, opens.is_some())).unwrap_or(end))
     }
     // The nodes contained in the range that `keep` keeps — `outermost`: none of them a descendant of one before it.
     pub(crate) fn contained_in(&mut self, range: Range, mut keep: impl FnMut(&mut Self, NodeId) -> bool, outermost: bool) -> Vec<NodeId> {

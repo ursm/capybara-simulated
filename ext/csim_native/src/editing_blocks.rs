@@ -160,7 +160,10 @@ impl Draft<'_, '_> {
         self.normalize_items(scope, !disable)?;
         // (…the block-extended range, live as the lists of the other kind are changed)
         let range = self.range();
-        let (start, end) = self.ask(scope, |t| Some(t.block_extend(range)))?;
+        let (start, end) = self.ask(scope, |t| {
+            let extended = t.block_extend(range);
+            Some(t.with_whole_lists(extended, other))
+        })?;
         self.points.extend([start, end]);
         let nodes = self.items_of(scope, tag, other, disable);
         self.points.truncate(2);
@@ -247,7 +250,8 @@ impl Draft<'_, '_> {
                 let dir = self.ask(scope, |t| t.arena.get(item).and_then(|n| n.plain_attr("dir")).map(|dir| dir.encode_utf16().collect()));
                 directed.push((item, dir));
                 items.push(item);
-            } else if self.is_html(scope, next, &["li", "ol", "ul"]) {
+            } else if self.ask(scope, |t| t.is_html(next, &["li", "ol", "ul"]) || t.parent_is_html(next, &LISTS) && t.is_text(next) && t.is_blank(next)) {
+                // (…the white space between the items of a list among them)
                 nodes.pop_front();
                 items.push(next);
             } else {
@@ -260,6 +264,7 @@ impl Draft<'_, '_> {
                 }
             }
         }
+        let items = self.without_space(scope, &items);
         let Some(&first) = items.first() else { return Some(()) };
         let parent = self.parent(scope, first)?;
         if self.is_html(scope, parent, &[tag]) || items.iter().all(|&n| self.is_html(scope, n, &LISTS)) {
@@ -267,13 +272,13 @@ impl Draft<'_, '_> {
         }
         let is_tag = |t: &mut Terms<'_>, n: NodeId| t.is_html(n, &[tag]);
         if self.is_html(scope, parent, &[other]) {
-            let values = self.record_values(scope, &items);
-            self.split_parent(scope, &items)?;
-            self.wrap(scope, &items, is_tag, |d, scope| Some(Some(d.element(scope, tag))))?;
+            let values = self.record_values(scope, items);
+            self.split_parent(scope, items)?;
+            self.wrap(scope, items, is_tag, |d, scope| Some(Some(d.element(scope, tag))))?;
             return self.restore_values(scope, &values);
         }
         let mut fresh = false;
-        let list = self.wrap(scope, &items, is_tag, |d, scope| {
+        let list = self.wrap(scope, items, is_tag, |d, scope| {
             // (…a list in an indentation element, after a list of the kind: a sublist of that one)
             let before = d.ask(scope, |t| {
                 let parent = t.arena.parent_of(first).filter(|&p| t.is_editable(p) && t.is_indentation(p))?;
@@ -612,8 +617,9 @@ impl Draft<'_, '_> {
             } else {
                 self.run(scope, &mut nodes, |d, scope, last, next| !d.is_html(scope, last, &["br"]) && !d.ask(scope, |t| t.is_single_line_container(next)))
             };
-            // (…the white space of a container before them that had nothing else, on their line with that gone)
-            if blank.last().is_some_and(|&n| self.sibling(scope, n, 1) == lines.first().copied()) {
+            // (…the white space of a container before them that had nothing else, on their line with that gone — but where it
+            // would show)
+            if name != "pre" && blank.last().is_some_and(|&n| self.sibling(scope, n, 1) == lines.first().copied()) {
                 lines.splice(0..0, blank.drain(..));
             }
             let was = held.get(&first).copied();

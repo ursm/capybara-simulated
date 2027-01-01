@@ -346,8 +346,9 @@ impl<'s, 'a> Draft<'s, 'a> {
                 let past = if listed || !left { t.past_blanks(end, step) } else { t.arena.sibling(end, step).into_iter().collect() };
                 beside = past.last().copied().filter(|&s| t.is_editable(s) && criteria(t, s));
                 if beside.is_some() {
-                    // (…what is between goes with them, but in a list)
-                    for &space in past[..past.len() - 1].iter().filter(|_| !listed) {
+                    // (…what is between goes with them, but in a list, or into a block that would show it)
+                    let stays = listed || !beside.is_some_and(|n| t.hides_blanks(n));
+                    for &space in past[..past.len() - 1].iter().filter(|_| !stays) {
                         if step < 0 { nodes.push_front(space) } else { nodes.push_back(space) }
                     }
                     break;
@@ -409,7 +410,9 @@ impl<'s, 'a> Draft<'s, 'a> {
         // (…and the sibling after it that `criteria` takes too joined to it, with the white space between)
         let after = self.ask(scope, |t| {
             let past = if spaced { t.past_blanks(holder, 1) } else { t.arena.sibling(holder, 1).into_iter().collect() };
-            past.last().copied().filter(|&n| t.is_editable(n) && criteria(t, n)).map(|n| (n, past[..past.len() - 1].to_vec()))
+            let (&next, between) = past.split_last().filter(|&(&n, _)| t.is_editable(n) && criteria(t, n))?;
+            let hides = t.hides_blanks(holder);
+            Some((next, if hides { between.to_vec() } else { Vec::new() }))
         });
         if let Some((next, between)) = after {
             let apart = self.ask(scope, |t| {

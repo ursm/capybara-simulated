@@ -579,13 +579,21 @@ RSpec.describe "execCommand's draft algorithms" do
   )
   shapes(
     'leaves the white space between blocks and round list items as it is written',
-    ["<ul>\n<li>x</li>\n<li>[a]</li>\n</ul>", [['indent']], "<ul>\n<li>x</li>\n<ul><li>a</li></ul>\n</ul>", 'CF'],
-    ["<ul>\n<li>[x</li>\n<li>a]</li>\n</ul>", [['indent']], "<ul>\n<ul><li>x</li>\n<li>a</li></ul>\n</ul>", 'F'],
-    ["<p>x</p>\n<p>[a]</p>\n<p>y</p>", [['indent']], "<p>x</p>\n<blockquote><p>a</p></blockquote>\n<p>y</p>", 'F'],
+    ["<ul>\n<li>x</li>\n<li>[a]</li>\n</ul>", [%w[indent]], "<ul>\n<li>x</li>\n<ul><li>a</li></ul>\n</ul>", 'CF'],
+    ["<ul>\n<li>[x</li>\n<li>a]</li>\n</ul>", [%w[indent]], "<ul>\n<ul><li>x</li>\n<li>a</li></ul>\n</ul>", 'F'],
+    ["<p>x</p>\n<p>[a]</p>\n<p>y</p>", [%w[indent]], "<p>x</p>\n<blockquote><p>a</p></blockquote>\n<p>y</p>", 'F'],
     ["<p>x</p>\n<p>[a]</p>\n<p>y</p>", [%w[formatBlock p]], "<p>x</p>\n<p>a</p>\n<p>y</p>", 'CF'],
     ["<p>x</p>\n<p>[a]</p>\n<p>y</p>", [%w[formatBlock h1]], "<p>x</p>\n<h1>a</h1>\n<p>y</p>", 'CF'],
     ["<div>\n<p>[a]</p>\n</div>", [%w[formatBlock p]], "<div>\n<p>a</p>\n</div>", 'CF'],
-    ["<p>x</p>\n<p>[a]</p>\n<p>y</p>", [['insertOrderedList']], "<p>x</p>\n<ol><li>a</li></ol>\n<p>y</p>", 'F']
+    ["<p>x</p>\n<p>[a]</p>\n<p>y</p>", [%w[insertOrderedList]], "<p>x</p>\n<ol><li>a</li></ol>\n<p>y</p>", 'F'],
+    ["<p>[a</p>\n<p>b]</p>\n<p>y</p>", [%w[formatBlock pre]], "<pre>a<br>b</pre>\n\n<p>y</p>", 'C']
+  )
+  # (…where Firefox leaves the blank rest of the list on either side, and Chrome makes a list of each item of part of one)
+  shapes(
+    'makes one list of the other kind of the items it takes, whatever white space is between them',
+    ["<ul>\n<li>[x</li>\n<li>a</li>\n<li>b]</li>\n</ul>", [%w[insertOrderedList]], "<ol>\n<li>x</li>\n<li>a</li>\n<li>b</li>\n</ol>"],
+    ["<ul>\n<li>[x</li>\n<li>a]</li>\n<li>b</li>\n</ul>", [%w[insertOrderedList]], "<ul>\n</ul><ol><li>x</li>\n<li>a</li></ol><ul>\n<li>b</li>\n</ul>"],
+    ["<ul>\n<li>x</li>\n<li>[a]</li>\n<li>b</li>\n</ul>", [%w[insertOrderedList]], "<ul>\n<li>x</li>\n</ul><ol><li>a</li></ol><ul>\n<li>b</li>\n</ul>", 'CF']
   )
   shapes(
     'keeps the `<br>` that ends the last line it outdents',
