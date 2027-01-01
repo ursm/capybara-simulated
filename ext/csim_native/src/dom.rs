@@ -547,6 +547,11 @@ impl NodeData {
     pub(crate) fn is_plugin(&self) -> bool {
         self.is_html() && matches!(&*self.local_name, "object" | "embed")
     }
+    // …and an `<embed>` that names neither a resource nor a type of one: HTML's "potentially active" wants one of them. No UA
+    // renders it, whatever the page declares: Chrome gives it no box at all while its computed `display` stays `inline`.
+    pub(crate) fn embeds_nothing(&self) -> bool {
+        self.is_html_named("embed") && self.plain_attr("src").is_none() && self.plain_attr("type").is_none()
+    }
     // Whether its own `contenteditable` says it is an editing host or says nothing (HTML §6.8.1): an HTML element's, in
     // the true or plaintext-only state, Some(true); in the false state Some(false); missing, invalid or another
     // namespace's, None — its parent's then.

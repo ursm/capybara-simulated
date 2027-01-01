@@ -127,6 +127,7 @@
   it down the page.
 - A `<fieldset>` of `display: inline` has the width and height it declares.
 - A range input of a percentage height shrinks in a flex column, as in Chrome and Firefox.
+- An `<embed>` with a `type` and no `src` has its box.
 
 ### Styles
 

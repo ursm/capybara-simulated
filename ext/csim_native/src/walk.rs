@@ -2904,12 +2904,11 @@ impl<'a> Walk<'a> {
             }
         }
     }
-    // An element no UA renders though its style says it is there (`uaNotRendered`): an `<embed>` with no resource, which
-    // Chrome gives no box at all while its computed `display` stays `inline` — so it is no child of any box here; an
+    // An element no UA renders though its style says it is there, and so no child of any box here: an `<embed>` of nothing; an
     // SVG element outside an `<svg>`'s content; and one of the top layer in contents that are hidden.
     fn not_rendered(&self, c: NodeId) -> bool {
         let n = self.node(c);
-        n.rendering_tag() == "embed" && n.get_attr("src").is_none()
+        n.embeds_nothing()
             || crate::svg_geometry::unrendered(self.arena, n)
             || crate::content_visibility::hidden_from_top_layer(self.arena, c)
     }
