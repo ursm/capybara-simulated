@@ -103,6 +103,34 @@ RSpec.describe 'what SVG animation elements show' do
     end
   end
 
+  # (…Firefox's: Chrome has the percentages of the box as it was)
+  it "sizes an outermost svg's box by its containing block" do
+    box = "<div style='width: 400px; %s'><svg id=s width=100 height=50 style='display: block'><animate attributeName=%s dur=1s fill=freeze %s /></svg></div>"
+    ask = <<~JS
+      s.pauseAnimations();
+      const size = () => [s.getBoundingClientRect().width, s.getBoundingClientRect().height].map(Math.round).join('x');
+      const sizes = [];
+      for (const time of [0.5, 2]) { s.setCurrentTime(time); for (let i = 0; i < 3; i++) { await wait(20); sizes.push(size()); } }
+      let calls = 0;
+      new ResizeObserver(() => calls++).observe(s);
+      await wait(200);
+      return [...new Set(sizes), calls];
+    JS
+    {
+      ['', 'width', 'by=-20%']                                    => ['60x50', '20x50', 1],
+      ['', 'width', 'by=50%']                                     => ['200x50', '300x50', 1],
+      ['', 'width', 'from=10% to=5em']                            => ['60x50', '80x50', 1],
+      ['', 'width', 'values=10;50%;100 calcMode=paced']           => ['190x50', '100x50', 1],
+      ['', 'width', 'by=10% repeatCount=3 accumulate=sum']        => ['120x50', '180x50', 1],
+      ['height: 300px', 'height', 'by=10%']                       => ['100x65', '100x80', 1],
+      # (…as if it had no height where that is of an `auto` one)
+      ['', 'height', 'by=10%']                                    => ['100x50', 1],
+      ['display: inline-block; width: auto', 'width', 'by=10%']   => ['105x50', '110x50', 1]
+    }.each do |(style, name, animation), sizes|
+      expect(js(format(box, style, name, animation), ask)).to eq(sizes), animation
+    end
+  end
+
   it 'lays nothing out for a sum of lengths as something else on the page moves', engine_global: true do
     passes = ->(animation) {
       session = page("<svg id=s width=200 height=100><rect width=20 height=9><animate attributeName=width #{animation} dur=.01s fill=freeze /></rect></svg><p id=p>text</p>")

@@ -422,7 +422,10 @@ impl Attribute<'_> {
         }
         let apart = matches!(self.kind, Kind::Length(_));
         let px = if self.apart && apart { None } else { self.user_units(a).zip(self.user_units(b)).zip((self.px)(1.0, unit as usize)) };
-        let terms = || [(a, of_a), (b, of_b)].iter().flat_map(|&(length, of)| length.iter().map(move |&[v, unit]| [v * of, unit])).collect();
+        let terms = || {
+            let some = [(a, of_a), (b, of_b)].into_iter().filter(|&(_, of)| of != 0.0);
+            some.flat_map(|(length, of)| length.iter().map(move |&[v, unit]| [v * of, unit])).collect()
+        };
         match px {
             Some(((a, b), one)) if one == 0.0 => Some(vec![[a * of_a + b * of_b, NO_UNIT as f64]]),
             Some(((a, b), one)) => Some(vec![[(a * of_a + b * of_b) / one, unit]]),
@@ -518,8 +521,10 @@ impl Domain for Attribute<'_> {
         match (a, b) {
             (Value::Numbers(a), Value::Numbers(b)) => each(a, b, |a, b| b - a).map(between),
             (Value::Lengths(a), Value::Lengths(b)) if a.len() == b.len() => {
-                let apart = a.iter().zip(b).map(|(a, b)| Some(self.user_units(b)? - self.user_units(a)?));
-                apart.collect::<Option<_>>().map(between)
+                // (…a percentage of nobody knows what by its number: Firefox)
+                let units = |length: &Length| -> f64 { length.iter().map(|&[v, unit]| (self.px)(v, unit as usize).unwrap_or(v)).sum() };
+                let apart = a.iter().zip(b).map(|(a, b)| units(b) - units(a));
+                Some(between(apart.collect()))
             }
             (&Value::Angle([a, unit_a]), &Value::Angle([b, unit_b])) => Some((b * DEGREES[unit_b as usize] - a * DEGREES[unit_a as usize]).abs()),
             _ => None,

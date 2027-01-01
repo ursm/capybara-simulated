@@ -357,6 +357,7 @@ impl Smil {
         let mut values: Vec<(String, Kind, Option<Value>, bool)> = Vec::new();
         let style = crate::style::primary_style(arena, target);
         let lengths = Lengths::new(arena, style.as_deref());
+        let outermost = tag == "svg" && crate::svg_geometry::outer_svg(arena, target).is_none();
         for (at, sample) in layers {
             let element = &self.elements[*at];
             let (Some(function), Some(animation)) = (&element.function, arena.get(element.id)) else { continue };
@@ -386,8 +387,12 @@ impl Smil {
                             Kind::Length(axis) | Kind::Lengths(axis) => axis,
                             _ => Axis::Horizontal,
                         };
+                        // (The box of an outermost `<svg>` is sized as any of the page's: by percentages of its containing block, which
+                        // the layout is to say — Firefox; Chrome has them of the box itself, as `SVGLength` does.)
+                        let boxed = outermost && crate::hints::geometry_property(tag, name).is_some();
                         let px = |number: f64, unit: usize| match UNITS[unit] {
                             "" => Some(number),
+                            "%" if boxed => None,
                             _ => self.measure(arena, &lengths, target, axis, unit).map(|px| number * px),
                         };
                         let domain = Attribute { kind, px: &px, apart: copied };
