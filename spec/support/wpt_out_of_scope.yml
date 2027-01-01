@@ -18,7 +18,10 @@
 # Its reason quotes both texts, so it can be re-checked the day the test is updated.
 # And a third: a test that holds the text where Chrome and Firefox both do the same other thing, which the driver does with
 # them (CLAUDE.md rule 1, case 4). Its reason quotes the text and both engines' answer with their versions; where the
-# two differ, the text decides and the subtest stays in scope.
+# two differ, the text decides.
+# And a fourth: a test that contradicts the spec's CURRENT text where Chrome and Firefox differ, the driver doing what the
+# text says (CLAUDE.md rule 1, case 5). Its reason quotes the text and both engines' answers, with versions and date. Where
+# the text doesn't say, the subtest stays in scope.
 #
 # The gate (spec/support/wpt_gate.rb) merges this with the in-scope file and checks the union
 # symmetrically, so an out-of-scope subtest that starts PASSing still turns RED (move
@@ -168202,53 +168205,61 @@ css/css-typed-om/the-stylepropertymap/properties/background.html:
     of what property it is for". Chrome 159 and Firefox 162 both answer the base CSSStyleValue
     for a shorthand (measured 2026-12-26), and so does the driver.'
 - name: 'Setting ''background'' to a length: -3.14em throws TypeError'
-  reason: CSS Typed OM 1 §3.2 sets a value that matches the property's grammar, and
-    `<length-percentage>`, a `<position>`, is of `background`'s. Firefox 162 sets
-    it, as the driver does; Chrome 159 throws a TypeError (measured 2027-01-01). Where
-    the two differ the text decides (CLAUDE.md rule 1, "When the spec and the engines
-    disagree").
+  reason: 'CSS Typed OM 1 §3 throws only "If value does not match the grammar of a
+    list-valued property iteration of property", and has "A CSSNumericValue matches
+    what its type matches": `<length-percentage>`, a `<position>`, is of `background`''s.
+    Firefox 162 sets it, as the driver does; Chrome 159 throws a TypeError (measured
+    2027-01-01). Where the two differ the text decides (CLAUDE.md rule 1, "When the
+    spec and the engines disagree").'
 - name: 'Setting ''background'' to a length: 0px throws TypeError'
-  reason: CSS Typed OM 1 §3.2 sets a value that matches the property's grammar, and
-    `<length-percentage>`, a `<position>`, is of `background`'s. Firefox 162 sets
-    it, as the driver does; Chrome 159 throws a TypeError (measured 2027-01-01). Where
-    the two differ the text decides (CLAUDE.md rule 1, "When the spec and the engines
-    disagree").
+  reason: 'CSS Typed OM 1 §3 throws only "If value does not match the grammar of a
+    list-valued property iteration of property", and has "A CSSNumericValue matches
+    what its type matches": `<length-percentage>`, a `<position>`, is of `background`''s.
+    Firefox 162 sets it, as the driver does; Chrome 159 throws a TypeError (measured
+    2027-01-01). Where the two differ the text decides (CLAUDE.md rule 1, "When the
+    spec and the engines disagree").'
 - name: 'Setting ''background'' to a length: 3.14cm throws TypeError'
-  reason: CSS Typed OM 1 §3.2 sets a value that matches the property's grammar, and
-    `<length-percentage>`, a `<position>`, is of `background`'s. Firefox 162 sets
-    it, as the driver does; Chrome 159 throws a TypeError (measured 2027-01-01). Where
-    the two differ the text decides (CLAUDE.md rule 1, "When the spec and the engines
-    disagree").
+  reason: 'CSS Typed OM 1 §3 throws only "If value does not match the grammar of a
+    list-valued property iteration of property", and has "A CSSNumericValue matches
+    what its type matches": `<length-percentage>`, a `<position>`, is of `background`''s.
+    Firefox 162 sets it, as the driver does; Chrome 159 throws a TypeError (measured
+    2027-01-01). Where the two differ the text decides (CLAUDE.md rule 1, "When the
+    spec and the engines disagree").'
 - name: 'Setting ''background'' to a length: calc(0px + 0em) throws TypeError'
-  reason: CSS Typed OM 1 §3.2 sets a value that matches the property's grammar, and
-    `<length-percentage>`, a `<position>`, is of `background`'s. Firefox 162 sets
-    it, as the driver does; Chrome 159 throws a TypeError (measured 2027-01-01). Where
-    the two differ the text decides (CLAUDE.md rule 1, "When the spec and the engines
-    disagree").
+  reason: 'CSS Typed OM 1 §3 throws only "If value does not match the grammar of a
+    list-valued property iteration of property", and has "A CSSNumericValue matches
+    what its type matches": `<length-percentage>`, a `<position>`, is of `background`''s.
+    Firefox 162 sets it, as the driver does; Chrome 159 throws a TypeError (measured
+    2027-01-01). Where the two differ the text decides (CLAUDE.md rule 1, "When the
+    spec and the engines disagree").'
 - name: 'Setting ''background'' to a percent: -3.14% throws TypeError'
-  reason: CSS Typed OM 1 §3.2 sets a value that matches the property's grammar, and
-    `<length-percentage>`, a `<position>`, is of `background`'s. Firefox 162 sets
-    it, as the driver does; Chrome 159 throws a TypeError (measured 2027-01-01). Where
-    the two differ the text decides (CLAUDE.md rule 1, "When the spec and the engines
-    disagree").
+  reason: 'CSS Typed OM 1 §3 throws only "If value does not match the grammar of a
+    list-valued property iteration of property", and has "A CSSNumericValue matches
+    what its type matches": `<length-percentage>`, a `<position>`, is of `background`''s.
+    Firefox 162 sets it, as the driver does; Chrome 159 throws a TypeError (measured
+    2027-01-01). Where the two differ the text decides (CLAUDE.md rule 1, "When the
+    spec and the engines disagree").'
 - name: 'Setting ''background'' to a percent: 0% throws TypeError'
-  reason: CSS Typed OM 1 §3.2 sets a value that matches the property's grammar, and
-    `<length-percentage>`, a `<position>`, is of `background`'s. Firefox 162 sets
-    it, as the driver does; Chrome 159 throws a TypeError (measured 2027-01-01). Where
-    the two differ the text decides (CLAUDE.md rule 1, "When the spec and the engines
-    disagree").
+  reason: 'CSS Typed OM 1 §3 throws only "If value does not match the grammar of a
+    list-valued property iteration of property", and has "A CSSNumericValue matches
+    what its type matches": `<length-percentage>`, a `<position>`, is of `background`''s.
+    Firefox 162 sets it, as the driver does; Chrome 159 throws a TypeError (measured
+    2027-01-01). Where the two differ the text decides (CLAUDE.md rule 1, "When the
+    spec and the engines disagree").'
 - name: 'Setting ''background'' to a percent: 3.14% throws TypeError'
-  reason: CSS Typed OM 1 §3.2 sets a value that matches the property's grammar, and
-    `<length-percentage>`, a `<position>`, is of `background`'s. Firefox 162 sets
-    it, as the driver does; Chrome 159 throws a TypeError (measured 2027-01-01). Where
-    the two differ the text decides (CLAUDE.md rule 1, "When the spec and the engines
-    disagree").
+  reason: 'CSS Typed OM 1 §3 throws only "If value does not match the grammar of a
+    list-valued property iteration of property", and has "A CSSNumericValue matches
+    what its type matches": `<length-percentage>`, a `<position>`, is of `background`''s.
+    Firefox 162 sets it, as the driver does; Chrome 159 throws a TypeError (measured
+    2027-01-01). Where the two differ the text decides (CLAUDE.md rule 1, "When the
+    spec and the engines disagree").'
 - name: 'Setting ''background'' to a percent: calc(0% + 0%) throws TypeError'
-  reason: CSS Typed OM 1 §3.2 sets a value that matches the property's grammar, and
-    `<length-percentage>`, a `<position>`, is of `background`'s. Firefox 162 sets
-    it, as the driver does; Chrome 159 throws a TypeError (measured 2027-01-01). Where
-    the two differ the text decides (CLAUDE.md rule 1, "When the spec and the engines
-    disagree").
+  reason: 'CSS Typed OM 1 §3 throws only "If value does not match the grammar of a
+    list-valued property iteration of property", and has "A CSSNumericValue matches
+    what its type matches": `<length-percentage>`, a `<position>`, is of `background`''s.
+    Firefox 162 sets it, as the driver does; Chrome 159 throws a TypeError (measured
+    2027-01-01). Where the two differ the text decides (CLAUDE.md rule 1, "When the
+    spec and the engines disagree").'
 css/css-typed-om/the-stylepropertymap/properties/color.html:
 - name: 'Can set ''color'' to the ''currentcolor'' keyword: currentcolor'
   reason: 'CSS Typed OM 1 (ED) §5.2 for color: "If the value is currentcolor, reify
@@ -169517,45 +169528,61 @@ css/css-typed-om/the-stylepropertymap/properties/margin.html:
     of what property it is for". Chrome 159 and Firefox 162 both answer the base CSSStyleValue
     for a shorthand (measured 2026-12-26), and so does the driver.'
 - name: 'Setting ''margin'' to a length: -3.14em throws TypeError'
-  reason: CSS Typed OM 1 §3.2 sets a value that matches the property's grammar, and
-    `<length-percentage>` is of `margin`'s. Firefox 162 sets it, as the driver does;
-    Chrome 159 throws a TypeError (measured 2027-01-01). Where the two differ the
-    text decides (CLAUDE.md rule 1, "When the spec and the engines disagree").
+  reason: 'CSS Typed OM 1 §3 throws only "If value does not match the grammar of a
+    list-valued property iteration of property", and has "A CSSNumericValue matches
+    what its type matches": `<length-percentage>` is of `margin`''s. Firefox 162 sets
+    it, as the driver does; Chrome 159 throws a TypeError (measured 2027-01-01). Where
+    the two differ the text decides (CLAUDE.md rule 1, "When the spec and the engines
+    disagree").'
 - name: 'Setting ''margin'' to a length: 0px throws TypeError'
-  reason: CSS Typed OM 1 §3.2 sets a value that matches the property's grammar, and
-    `<length-percentage>` is of `margin`'s. Firefox 162 sets it, as the driver does;
-    Chrome 159 throws a TypeError (measured 2027-01-01). Where the two differ the
-    text decides (CLAUDE.md rule 1, "When the spec and the engines disagree").
+  reason: 'CSS Typed OM 1 §3 throws only "If value does not match the grammar of a
+    list-valued property iteration of property", and has "A CSSNumericValue matches
+    what its type matches": `<length-percentage>` is of `margin`''s. Firefox 162 sets
+    it, as the driver does; Chrome 159 throws a TypeError (measured 2027-01-01). Where
+    the two differ the text decides (CLAUDE.md rule 1, "When the spec and the engines
+    disagree").'
 - name: 'Setting ''margin'' to a length: 3.14cm throws TypeError'
-  reason: CSS Typed OM 1 §3.2 sets a value that matches the property's grammar, and
-    `<length-percentage>` is of `margin`'s. Firefox 162 sets it, as the driver does;
-    Chrome 159 throws a TypeError (measured 2027-01-01). Where the two differ the
-    text decides (CLAUDE.md rule 1, "When the spec and the engines disagree").
+  reason: 'CSS Typed OM 1 §3 throws only "If value does not match the grammar of a
+    list-valued property iteration of property", and has "A CSSNumericValue matches
+    what its type matches": `<length-percentage>` is of `margin`''s. Firefox 162 sets
+    it, as the driver does; Chrome 159 throws a TypeError (measured 2027-01-01). Where
+    the two differ the text decides (CLAUDE.md rule 1, "When the spec and the engines
+    disagree").'
 - name: 'Setting ''margin'' to a length: calc(0px + 0em) throws TypeError'
-  reason: CSS Typed OM 1 §3.2 sets a value that matches the property's grammar, and
-    `<length-percentage>` is of `margin`'s. Firefox 162 sets it, as the driver does;
-    Chrome 159 throws a TypeError (measured 2027-01-01). Where the two differ the
-    text decides (CLAUDE.md rule 1, "When the spec and the engines disagree").
+  reason: 'CSS Typed OM 1 §3 throws only "If value does not match the grammar of a
+    list-valued property iteration of property", and has "A CSSNumericValue matches
+    what its type matches": `<length-percentage>` is of `margin`''s. Firefox 162 sets
+    it, as the driver does; Chrome 159 throws a TypeError (measured 2027-01-01). Where
+    the two differ the text decides (CLAUDE.md rule 1, "When the spec and the engines
+    disagree").'
 - name: 'Setting ''margin'' to a percent: -3.14% throws TypeError'
-  reason: CSS Typed OM 1 §3.2 sets a value that matches the property's grammar, and
-    `<length-percentage>` is of `margin`'s. Firefox 162 sets it, as the driver does;
-    Chrome 159 throws a TypeError (measured 2027-01-01). Where the two differ the
-    text decides (CLAUDE.md rule 1, "When the spec and the engines disagree").
+  reason: 'CSS Typed OM 1 §3 throws only "If value does not match the grammar of a
+    list-valued property iteration of property", and has "A CSSNumericValue matches
+    what its type matches": `<length-percentage>` is of `margin`''s. Firefox 162 sets
+    it, as the driver does; Chrome 159 throws a TypeError (measured 2027-01-01). Where
+    the two differ the text decides (CLAUDE.md rule 1, "When the spec and the engines
+    disagree").'
 - name: 'Setting ''margin'' to a percent: 0% throws TypeError'
-  reason: CSS Typed OM 1 §3.2 sets a value that matches the property's grammar, and
-    `<length-percentage>` is of `margin`'s. Firefox 162 sets it, as the driver does;
-    Chrome 159 throws a TypeError (measured 2027-01-01). Where the two differ the
-    text decides (CLAUDE.md rule 1, "When the spec and the engines disagree").
+  reason: 'CSS Typed OM 1 §3 throws only "If value does not match the grammar of a
+    list-valued property iteration of property", and has "A CSSNumericValue matches
+    what its type matches": `<length-percentage>` is of `margin`''s. Firefox 162 sets
+    it, as the driver does; Chrome 159 throws a TypeError (measured 2027-01-01). Where
+    the two differ the text decides (CLAUDE.md rule 1, "When the spec and the engines
+    disagree").'
 - name: 'Setting ''margin'' to a percent: 3.14% throws TypeError'
-  reason: CSS Typed OM 1 §3.2 sets a value that matches the property's grammar, and
-    `<length-percentage>` is of `margin`'s. Firefox 162 sets it, as the driver does;
-    Chrome 159 throws a TypeError (measured 2027-01-01). Where the two differ the
-    text decides (CLAUDE.md rule 1, "When the spec and the engines disagree").
+  reason: 'CSS Typed OM 1 §3 throws only "If value does not match the grammar of a
+    list-valued property iteration of property", and has "A CSSNumericValue matches
+    what its type matches": `<length-percentage>` is of `margin`''s. Firefox 162 sets
+    it, as the driver does; Chrome 159 throws a TypeError (measured 2027-01-01). Where
+    the two differ the text decides (CLAUDE.md rule 1, "When the spec and the engines
+    disagree").'
 - name: 'Setting ''margin'' to a percent: calc(0% + 0%) throws TypeError'
-  reason: CSS Typed OM 1 §3.2 sets a value that matches the property's grammar, and
-    `<length-percentage>` is of `margin`'s. Firefox 162 sets it, as the driver does;
-    Chrome 159 throws a TypeError (measured 2027-01-01). Where the two differ the
-    text decides (CLAUDE.md rule 1, "When the spec and the engines disagree").
+  reason: 'CSS Typed OM 1 §3 throws only "If value does not match the grammar of a
+    list-valued property iteration of property", and has "A CSSNumericValue matches
+    what its type matches": `<length-percentage>` is of `margin`''s. Firefox 162 sets
+    it, as the driver does; Chrome 159 throws a TypeError (measured 2027-01-01). Where
+    the two differ the text decides (CLAUDE.md rule 1, "When the spec and the engines
+    disagree").'
 css/css-typed-om/the-stylepropertymap/properties/opacity-auto.tentative.html:
 - name: A specified auto keyword computes to numeric one
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -169580,29 +169607,33 @@ css/css-typed-om/the-stylepropertymap/properties/paint-order.html:
     2026-12-26), and so does the driver.
 css/css-typed-om/the-stylepropertymap/properties/shape-image-threshold.html:
 - name: 'Setting ''shape-image-threshold'' to a percent: -3.14% throws TypeError'
-  reason: 'CSS Typed OM 1 §3.2 sets a value that matches the property''s grammar,
-    and CSS Shapes 1 §4 has "shape-image-threshold Value: <opacity-value>", a percentage
-    too. Firefox 162 sets it, as the driver does; Chrome 159 throws a TypeError (measured
-    2027-01-01). Where the two differ the text decides (CLAUDE.md rule 1, "When the
-    spec and the engines disagree").'
+  reason: 'CSS Typed OM 1 §3 throws only "If value does not match the grammar of a
+    list-valued property iteration of property", and has "A CSSNumericValue matches
+    what its type matches": CSS Shapes 1 §4 has "shape-image-threshold Value: <opacity-value>",
+    a percentage too. Firefox 162 sets it, as the driver does; Chrome 159 throws a
+    TypeError (measured 2027-01-01). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").'
 - name: 'Setting ''shape-image-threshold'' to a percent: 0% throws TypeError'
-  reason: 'CSS Typed OM 1 §3.2 sets a value that matches the property''s grammar,
-    and CSS Shapes 1 §4 has "shape-image-threshold Value: <opacity-value>", a percentage
-    too. Firefox 162 sets it, as the driver does; Chrome 159 throws a TypeError (measured
-    2027-01-01). Where the two differ the text decides (CLAUDE.md rule 1, "When the
-    spec and the engines disagree").'
+  reason: 'CSS Typed OM 1 §3 throws only "If value does not match the grammar of a
+    list-valued property iteration of property", and has "A CSSNumericValue matches
+    what its type matches": CSS Shapes 1 §4 has "shape-image-threshold Value: <opacity-value>",
+    a percentage too. Firefox 162 sets it, as the driver does; Chrome 159 throws a
+    TypeError (measured 2027-01-01). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").'
 - name: 'Setting ''shape-image-threshold'' to a percent: 3.14% throws TypeError'
-  reason: 'CSS Typed OM 1 §3.2 sets a value that matches the property''s grammar,
-    and CSS Shapes 1 §4 has "shape-image-threshold Value: <opacity-value>", a percentage
-    too. Firefox 162 sets it, as the driver does; Chrome 159 throws a TypeError (measured
-    2027-01-01). Where the two differ the text decides (CLAUDE.md rule 1, "When the
-    spec and the engines disagree").'
+  reason: 'CSS Typed OM 1 §3 throws only "If value does not match the grammar of a
+    list-valued property iteration of property", and has "A CSSNumericValue matches
+    what its type matches": CSS Shapes 1 §4 has "shape-image-threshold Value: <opacity-value>",
+    a percentage too. Firefox 162 sets it, as the driver does; Chrome 159 throws a
+    TypeError (measured 2027-01-01). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").'
 - name: 'Setting ''shape-image-threshold'' to a percent: calc(0% + 0%) throws TypeError'
-  reason: 'CSS Typed OM 1 §3.2 sets a value that matches the property''s grammar,
-    and CSS Shapes 1 §4 has "shape-image-threshold Value: <opacity-value>", a percentage
-    too. Firefox 162 sets it, as the driver does; Chrome 159 throws a TypeError (measured
-    2027-01-01). Where the two differ the text decides (CLAUDE.md rule 1, "When the
-    spec and the engines disagree").'
+  reason: 'CSS Typed OM 1 §3 throws only "If value does not match the grammar of a
+    list-valued property iteration of property", and has "A CSSNumericValue matches
+    what its type matches": CSS Shapes 1 §4 has "shape-image-threshold Value: <opacity-value>",
+    a percentage too. Firefox 162 sets it, as the driver does; Chrome 159 throws a
+    TypeError (measured 2027-01-01). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").'
 css/css-typed-om/the-stylepropertymap/properties/stroke-linejoin.html:
 - name: "'stroke-linejoin' does not support 'crop bevel'"
   reason: 'No engine ships it: the `crop` and `arcs` joins of `stroke-linejoin` (fill-stroke-3),
@@ -203923,219 +203954,219 @@ html/editing/dnd/drop/030.html:
   reason: The page cancels no `drop`, and HTML has, of one not canceled over what
     is no text control and not editable, "Reset the current drag operation to "none"",
     which its `dragend` tells. Chrome 159 tells the operation of the last `dragover`
-    there, which the test holds, Firefox "move" whatever that was (real input, 2026-12-09;
-    whatwg/html#8188). Where the two differ the text decides (CLAUDE.md rule 1, "When
-    the spec and the engines disagree").
+    there, which the test holds, Firefox 162 "move" whatever that was (measured 2026-12-09
+    with real input; whatwg/html#8188). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").
 - name: all / dummy
   reason: The page cancels no `drop`, and HTML has, of one not canceled over what
     is no text control and not editable, "Reset the current drag operation to "none"",
     which its `dragend` tells. Chrome 159 tells the operation of the last `dragover`
-    there, which the test holds, Firefox "move" whatever that was (real input, 2026-12-09;
-    whatwg/html#8188). Where the two differ the text decides (CLAUDE.md rule 1, "When
-    the spec and the engines disagree").
+    there, which the test holds, Firefox 162 "move" whatever that was (measured 2026-12-09
+    with real input; whatwg/html#8188). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").
 - name: all / link
   reason: The page cancels no `drop`, and HTML has, of one not canceled over what
     is no text control and not editable, "Reset the current drag operation to "none"",
     which its `dragend` tells. Chrome 159 tells the operation of the last `dragover`
-    there, which the test holds, Firefox "move" whatever that was (real input, 2026-12-09;
-    whatwg/html#8188). Where the two differ the text decides (CLAUDE.md rule 1, "When
-    the spec and the engines disagree").
+    there, which the test holds, Firefox 162 "move" whatever that was (measured 2026-12-09
+    with real input; whatwg/html#8188). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").
 - name: all / move
   reason: The page cancels no `drop`, and HTML has, of one not canceled over what
     is no text control and not editable, "Reset the current drag operation to "none"",
     which its `dragend` tells. Chrome 159 tells the operation of the last `dragover`
-    there, which the test holds, Firefox "move" whatever that was (real input, 2026-12-09;
-    whatwg/html#8188). Where the two differ the text decides (CLAUDE.md rule 1, "When
-    the spec and the engines disagree").
+    there, which the test holds, Firefox 162 "move" whatever that was (measured 2026-12-09
+    with real input; whatwg/html#8188). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").
 - name: copy / copy
   reason: The page cancels no `drop`, and HTML has, of one not canceled over what
     is no text control and not editable, "Reset the current drag operation to "none"",
     which its `dragend` tells. Chrome 159 tells the operation of the last `dragover`
-    there, which the test holds, Firefox "move" whatever that was (real input, 2026-12-09;
-    whatwg/html#8188). Where the two differ the text decides (CLAUDE.md rule 1, "When
-    the spec and the engines disagree").
+    there, which the test holds, Firefox 162 "move" whatever that was (measured 2026-12-09
+    with real input; whatwg/html#8188). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").
 - name: copy / dummy
   reason: The page cancels no `drop`, and HTML has, of one not canceled over what
     is no text control and not editable, "Reset the current drag operation to "none"",
     which its `dragend` tells. Chrome 159 tells the operation of the last `dragover`
-    there, which the test holds, Firefox "move" whatever that was (real input, 2026-12-09;
-    whatwg/html#8188). Where the two differ the text decides (CLAUDE.md rule 1, "When
-    the spec and the engines disagree").
+    there, which the test holds, Firefox 162 "move" whatever that was (measured 2026-12-09
+    with real input; whatwg/html#8188). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").
 - name: copyLink / copy
   reason: The page cancels no `drop`, and HTML has, of one not canceled over what
     is no text control and not editable, "Reset the current drag operation to "none"",
     which its `dragend` tells. Chrome 159 tells the operation of the last `dragover`
-    there, which the test holds, Firefox "move" whatever that was (real input, 2026-12-09;
-    whatwg/html#8188). Where the two differ the text decides (CLAUDE.md rule 1, "When
-    the spec and the engines disagree").
+    there, which the test holds, Firefox 162 "move" whatever that was (measured 2026-12-09
+    with real input; whatwg/html#8188). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").
 - name: copyLink / dummy
   reason: The page cancels no `drop`, and HTML has, of one not canceled over what
     is no text control and not editable, "Reset the current drag operation to "none"",
     which its `dragend` tells. Chrome 159 tells the operation of the last `dragover`
-    there, which the test holds, Firefox "move" whatever that was (real input, 2026-12-09;
-    whatwg/html#8188). Where the two differ the text decides (CLAUDE.md rule 1, "When
-    the spec and the engines disagree").
+    there, which the test holds, Firefox 162 "move" whatever that was (measured 2026-12-09
+    with real input; whatwg/html#8188). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").
 - name: copyLink / link
   reason: The page cancels no `drop`, and HTML has, of one not canceled over what
     is no text control and not editable, "Reset the current drag operation to "none"",
     which its `dragend` tells. Chrome 159 tells the operation of the last `dragover`
-    there, which the test holds, Firefox "move" whatever that was (real input, 2026-12-09;
-    whatwg/html#8188). Where the two differ the text decides (CLAUDE.md rule 1, "When
-    the spec and the engines disagree").
+    there, which the test holds, Firefox 162 "move" whatever that was (measured 2026-12-09
+    with real input; whatwg/html#8188). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").
 - name: copyMove / copy
   reason: The page cancels no `drop`, and HTML has, of one not canceled over what
     is no text control and not editable, "Reset the current drag operation to "none"",
     which its `dragend` tells. Chrome 159 tells the operation of the last `dragover`
-    there, which the test holds, Firefox "move" whatever that was (real input, 2026-12-09;
-    whatwg/html#8188). Where the two differ the text decides (CLAUDE.md rule 1, "When
-    the spec and the engines disagree").
+    there, which the test holds, Firefox 162 "move" whatever that was (measured 2026-12-09
+    with real input; whatwg/html#8188). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").
 - name: copyMove / dummy
   reason: The page cancels no `drop`, and HTML has, of one not canceled over what
     is no text control and not editable, "Reset the current drag operation to "none"",
     which its `dragend` tells. Chrome 159 tells the operation of the last `dragover`
-    there, which the test holds, Firefox "move" whatever that was (real input, 2026-12-09;
-    whatwg/html#8188). Where the two differ the text decides (CLAUDE.md rule 1, "When
-    the spec and the engines disagree").
+    there, which the test holds, Firefox 162 "move" whatever that was (measured 2026-12-09
+    with real input; whatwg/html#8188). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").
 - name: copyMove / move
   reason: The page cancels no `drop`, and HTML has, of one not canceled over what
     is no text control and not editable, "Reset the current drag operation to "none"",
     which its `dragend` tells. Chrome 159 tells the operation of the last `dragover`
-    there, which the test holds, Firefox "move" whatever that was (real input, 2026-12-09;
-    whatwg/html#8188). Where the two differ the text decides (CLAUDE.md rule 1, "When
-    the spec and the engines disagree").
+    there, which the test holds, Firefox 162 "move" whatever that was (measured 2026-12-09
+    with real input; whatwg/html#8188). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").
 - name: dummy / copy
   reason: The page cancels no `drop`, and HTML has, of one not canceled over what
     is no text control and not editable, "Reset the current drag operation to "none"",
     which its `dragend` tells. Chrome 159 tells the operation of the last `dragover`
-    there, which the test holds, Firefox "move" whatever that was (real input, 2026-12-09;
-    whatwg/html#8188). Where the two differ the text decides (CLAUDE.md rule 1, "When
-    the spec and the engines disagree").
+    there, which the test holds, Firefox 162 "move" whatever that was (measured 2026-12-09
+    with real input; whatwg/html#8188). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").
 - name: dummy / dummy
   reason: The page cancels no `drop`, and HTML has, of one not canceled over what
     is no text control and not editable, "Reset the current drag operation to "none"",
     which its `dragend` tells. Chrome 159 tells the operation of the last `dragover`
-    there, which the test holds, Firefox "move" whatever that was (real input, 2026-12-09;
-    whatwg/html#8188). Where the two differ the text decides (CLAUDE.md rule 1, "When
-    the spec and the engines disagree").
+    there, which the test holds, Firefox 162 "move" whatever that was (measured 2026-12-09
+    with real input; whatwg/html#8188). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").
 - name: dummy / link
   reason: The page cancels no `drop`, and HTML has, of one not canceled over what
     is no text control and not editable, "Reset the current drag operation to "none"",
     which its `dragend` tells. Chrome 159 tells the operation of the last `dragover`
-    there, which the test holds, Firefox "move" whatever that was (real input, 2026-12-09;
-    whatwg/html#8188). Where the two differ the text decides (CLAUDE.md rule 1, "When
-    the spec and the engines disagree").
+    there, which the test holds, Firefox 162 "move" whatever that was (measured 2026-12-09
+    with real input; whatwg/html#8188). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").
 - name: dummy / move
   reason: The page cancels no `drop`, and HTML has, of one not canceled over what
     is no text control and not editable, "Reset the current drag operation to "none"",
     which its `dragend` tells. Chrome 159 tells the operation of the last `dragover`
-    there, which the test holds, Firefox "move" whatever that was (real input, 2026-12-09;
-    whatwg/html#8188). Where the two differ the text decides (CLAUDE.md rule 1, "When
-    the spec and the engines disagree").
+    there, which the test holds, Firefox 162 "move" whatever that was (measured 2026-12-09
+    with real input; whatwg/html#8188). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").
 - name: link / dummy
   reason: The page cancels no `drop`, and HTML has, of one not canceled over what
     is no text control and not editable, "Reset the current drag operation to "none"",
     which its `dragend` tells. Chrome 159 tells the operation of the last `dragover`
-    there, which the test holds, Firefox "move" whatever that was (real input, 2026-12-09;
-    whatwg/html#8188). Where the two differ the text decides (CLAUDE.md rule 1, "When
-    the spec and the engines disagree").
+    there, which the test holds, Firefox 162 "move" whatever that was (measured 2026-12-09
+    with real input; whatwg/html#8188). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").
 - name: link / link
   reason: The page cancels no `drop`, and HTML has, of one not canceled over what
     is no text control and not editable, "Reset the current drag operation to "none"",
     which its `dragend` tells. Chrome 159 tells the operation of the last `dragover`
-    there, which the test holds, Firefox "move" whatever that was (real input, 2026-12-09;
-    whatwg/html#8188). Where the two differ the text decides (CLAUDE.md rule 1, "When
-    the spec and the engines disagree").
+    there, which the test holds, Firefox 162 "move" whatever that was (measured 2026-12-09
+    with real input; whatwg/html#8188). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").
 - name: linkMove / dummy
   reason: The page cancels no `drop`, and HTML has, of one not canceled over what
     is no text control and not editable, "Reset the current drag operation to "none"",
     which its `dragend` tells. Chrome 159 tells the operation of the last `dragover`
-    there, which the test holds, Firefox "move" whatever that was (real input, 2026-12-09;
-    whatwg/html#8188). Where the two differ the text decides (CLAUDE.md rule 1, "When
-    the spec and the engines disagree").
+    there, which the test holds, Firefox 162 "move" whatever that was (measured 2026-12-09
+    with real input; whatwg/html#8188). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").
 - name: linkMove / link
   reason: The page cancels no `drop`, and HTML has, of one not canceled over what
     is no text control and not editable, "Reset the current drag operation to "none"",
     which its `dragend` tells. Chrome 159 tells the operation of the last `dragover`
-    there, which the test holds, Firefox "move" whatever that was (real input, 2026-12-09;
-    whatwg/html#8188). Where the two differ the text decides (CLAUDE.md rule 1, "When
-    the spec and the engines disagree").
+    there, which the test holds, Firefox 162 "move" whatever that was (measured 2026-12-09
+    with real input; whatwg/html#8188). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").
 - name: linkMove / move
   reason: The page cancels no `drop`, and HTML has, of one not canceled over what
     is no text control and not editable, "Reset the current drag operation to "none"",
     which its `dragend` tells. Chrome 159 tells the operation of the last `dragover`
-    there, which the test holds, Firefox "move" whatever that was (real input, 2026-12-09;
-    whatwg/html#8188). Where the two differ the text decides (CLAUDE.md rule 1, "When
-    the spec and the engines disagree").
+    there, which the test holds, Firefox 162 "move" whatever that was (measured 2026-12-09
+    with real input; whatwg/html#8188). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").
 - name: move / dummy
   reason: The page cancels no `drop`, and HTML has, of one not canceled over what
     is no text control and not editable, "Reset the current drag operation to "none"",
     which its `dragend` tells. Chrome 159 tells the operation of the last `dragover`
-    there, which the test holds, Firefox "move" whatever that was (real input, 2026-12-09;
-    whatwg/html#8188). Where the two differ the text decides (CLAUDE.md rule 1, "When
-    the spec and the engines disagree").
+    there, which the test holds, Firefox 162 "move" whatever that was (measured 2026-12-09
+    with real input; whatwg/html#8188). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").
 - name: move / move
   reason: The page cancels no `drop`, and HTML has, of one not canceled over what
     is no text control and not editable, "Reset the current drag operation to "none"",
     which its `dragend` tells. Chrome 159 tells the operation of the last `dragover`
-    there, which the test holds, Firefox "move" whatever that was (real input, 2026-12-09;
-    whatwg/html#8188). Where the two differ the text decides (CLAUDE.md rule 1, "When
-    the spec and the engines disagree").
+    there, which the test holds, Firefox 162 "move" whatever that was (measured 2026-12-09
+    with real input; whatwg/html#8188). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").
 - name: undefined / copy
   reason: The page cancels no `drop`, and HTML has, of one not canceled over what
     is no text control and not editable, "Reset the current drag operation to "none"",
     which its `dragend` tells. Chrome 159 tells the operation of the last `dragover`
-    there, which the test holds, Firefox "move" whatever that was (real input, 2026-12-09;
-    whatwg/html#8188). Where the two differ the text decides (CLAUDE.md rule 1, "When
-    the spec and the engines disagree").
+    there, which the test holds, Firefox 162 "move" whatever that was (measured 2026-12-09
+    with real input; whatwg/html#8188). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").
 - name: undefined / dummy
   reason: The page cancels no `drop`, and HTML has, of one not canceled over what
     is no text control and not editable, "Reset the current drag operation to "none"",
     which its `dragend` tells. Chrome 159 tells the operation of the last `dragover`
-    there, which the test holds, Firefox "move" whatever that was (real input, 2026-12-09;
-    whatwg/html#8188). Where the two differ the text decides (CLAUDE.md rule 1, "When
-    the spec and the engines disagree").
+    there, which the test holds, Firefox 162 "move" whatever that was (measured 2026-12-09
+    with real input; whatwg/html#8188). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").
 - name: undefined / link
   reason: The page cancels no `drop`, and HTML has, of one not canceled over what
     is no text control and not editable, "Reset the current drag operation to "none"",
     which its `dragend` tells. Chrome 159 tells the operation of the last `dragover`
-    there, which the test holds, Firefox "move" whatever that was (real input, 2026-12-09;
-    whatwg/html#8188). Where the two differ the text decides (CLAUDE.md rule 1, "When
-    the spec and the engines disagree").
+    there, which the test holds, Firefox 162 "move" whatever that was (measured 2026-12-09
+    with real input; whatwg/html#8188). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").
 - name: undefined / move
   reason: The page cancels no `drop`, and HTML has, of one not canceled over what
     is no text control and not editable, "Reset the current drag operation to "none"",
     which its `dragend` tells. Chrome 159 tells the operation of the last `dragover`
-    there, which the test holds, Firefox "move" whatever that was (real input, 2026-12-09;
-    whatwg/html#8188). Where the two differ the text decides (CLAUDE.md rule 1, "When
-    the spec and the engines disagree").
+    there, which the test holds, Firefox 162 "move" whatever that was (measured 2026-12-09
+    with real input; whatwg/html#8188). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").
 - name: uninitialized / copy
   reason: The page cancels no `drop`, and HTML has, of one not canceled over what
     is no text control and not editable, "Reset the current drag operation to "none"",
     which its `dragend` tells. Chrome 159 tells the operation of the last `dragover`
-    there, which the test holds, Firefox "move" whatever that was (real input, 2026-12-09;
-    whatwg/html#8188). Where the two differ the text decides (CLAUDE.md rule 1, "When
-    the spec and the engines disagree").
+    there, which the test holds, Firefox 162 "move" whatever that was (measured 2026-12-09
+    with real input; whatwg/html#8188). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").
 - name: uninitialized / dummy
   reason: The page cancels no `drop`, and HTML has, of one not canceled over what
     is no text control and not editable, "Reset the current drag operation to "none"",
     which its `dragend` tells. Chrome 159 tells the operation of the last `dragover`
-    there, which the test holds, Firefox "move" whatever that was (real input, 2026-12-09;
-    whatwg/html#8188). Where the two differ the text decides (CLAUDE.md rule 1, "When
-    the spec and the engines disagree").
+    there, which the test holds, Firefox 162 "move" whatever that was (measured 2026-12-09
+    with real input; whatwg/html#8188). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").
 - name: uninitialized / link
   reason: The page cancels no `drop`, and HTML has, of one not canceled over what
     is no text control and not editable, "Reset the current drag operation to "none"",
     which its `dragend` tells. Chrome 159 tells the operation of the last `dragover`
-    there, which the test holds, Firefox "move" whatever that was (real input, 2026-12-09;
-    whatwg/html#8188). Where the two differ the text decides (CLAUDE.md rule 1, "When
-    the spec and the engines disagree").
+    there, which the test holds, Firefox 162 "move" whatever that was (measured 2026-12-09
+    with real input; whatwg/html#8188). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").
 - name: uninitialized / move
   reason: The page cancels no `drop`, and HTML has, of one not canceled over what
     is no text control and not editable, "Reset the current drag operation to "none"",
     which its `dragend` tells. Chrome 159 tells the operation of the last `dragover`
-    there, which the test holds, Firefox "move" whatever that was (real input, 2026-12-09;
-    whatwg/html#8188). Where the two differ the text decides (CLAUDE.md rule 1, "When
-    the spec and the engines disagree").
+    there, which the test holds, Firefox 162 "move" whatever that was (measured 2026-12-09
+    with real input; whatwg/html#8188). Where the two differ the text decides (CLAUDE.md
+    rule 1, "When the spec and the engines disagree").
 html/editing/dnd/js-file-fallback-text-only.html:
 - name: JS File falls back to text/plain filename when DragAndDropJSFileObjects is
     disabled

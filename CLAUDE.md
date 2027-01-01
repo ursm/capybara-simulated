@@ -69,9 +69,9 @@ driver bug) only when one of these holds:
 4. **Chrome and Firefox both fail it, doing the same thing**, and the driver
    does what they do ("When the spec and the engines disagree", below). The
    reason quotes the spec's text and gives both engines' answers and the
-   versions they were measured in. A test both fail in different ways, or
-   for want of the feature, is in scope as any other, unless the user has ruled
-   that feature out: `mask-border-*` (2026-12-26); `DataCue`, `AudioTrack(List)`,
+   versions they were measured in. A test both fail in different ways is case
+   5's or in scope; one both fail for want of the feature is in scope as any
+   other, unless the user has ruled that feature out: `mask-border-*` (2026-12-26); `DataCue`, `AudioTrack(List)`,
    `VideoTrack(List)` and text tracks out of a media file (2026-12-27); layout and
    animation worklets (2026-12-30), none of which either ships; paint
    worklets (2026-12-30), Chrome's alone; and a colour input's `alpha` (2026-12-30), until one of them ships it: a page
@@ -80,6 +80,13 @@ driver bug) only when one of these holds:
    names them, with what each engine answered): the `switch` checkbox, the `filter()` image function, the statement form of
    `@property`, `matchContainer()`, `extended` canvas tone mapping, `link-parameters`, `half-border-box`, the options bag of the
    `WebSocket` constructor, the `features`, `variations` and `palettes` of a `FontFace` and the like. One either engine has is in scope.
+5. **Chrome and Firefox differ, and the test contradicts the spec's CURRENT
+   text**, which decides then ("When the spec and the engines disagree", below)
+   and which the driver does (ruled 2027-01-02). Passing the test would be
+   following one engine's quirk, or nobody's. The reason quotes the current
+   text and gives both engines' answers, with their versions and the date they
+   were measured. Where the text is silent or ambiguous, or the driver does
+   something else than it says, the subtest stays in scope.
 
 Everything else is in scope — fix it, favouring spec over app-quirk.
 Cost and risk decide **priority and approach (incremental, perf-safe,
