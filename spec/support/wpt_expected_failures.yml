@@ -1161,17 +1161,6 @@ css/css-conditional/container-queries/style-container-size-unit-invalidation.htm
 - Resizing outer size container to 150px matches range style() query and if()
 - Resizing outer size container to 200px matches equality style() query
 - Restoring outer size container to 300px clears style() query matches
-css/css-conditional/container-queries/style-query-custom-attr-braces-change.html:
-- Changing data-typed to 'correct' in container makes target color green
-- Changing data-untyped to 'correct' in container makes target color green
-css/css-conditional/container-queries/style-query-custom-attr-nested-name-change.html:
-- 'named: Changing the attribute named by var(--name) toggles matching'
-- 'named: Changing the attribute newly named by var(--name) toggles matching'
-- 'named: Changing var(--name) and the newly named attribute without a flush in between'
-- 'unnamed: Changing the attribute named by var(--name) toggles matching'
-- 'unnamed: Changing the attribute newly named by var(--name) toggles matching'
-- 'unnamed: Changing var(--name) and the newly named attribute without a flush in
-  between'
 css/css-contain/content-visibility/content-visibility-048.html:
 - Fragment navigation with content-visibility; range across blocks
 - Fragment navigation with content-visibility; single text
@@ -1191,54 +1180,6 @@ css/css-contain/content-visibility/content-visibility-containment-eligibility.ht
 - 'content-visibility: hidden tracks ::scroll-marker box eligibility on layout'
 css/css-contain/content-visibility/content-visibility-svg-gradient-unlock.html:
 - "== css/reference/ref-filled-green-100px-square-only.html"
-css/css-flexbox/balance/balance-negative-margin-002.html:
-- "#flex > div 2"
-- "#flex > div 3"
-- "#flex > div 4"
-css/css-flexbox/balance/flex-flow-shorthand.html:
-- e.style['flex-flow'] = "balance" should not set unrelated longhands
-- e.style['flex-flow'] = "balance" should set flex-direction
-- e.style['flex-flow'] = "balance" should set flex-wrap
-- e.style['flex-flow'] = "column wrap balance" should not set unrelated longhands
-- e.style['flex-flow'] = "column wrap balance" should set flex-direction
-- e.style['flex-flow'] = "column wrap balance" should set flex-wrap
-- e.style['flex-flow'] = "wrap-reverse balance row-reverse" should not set unrelated
-  longhands
-- e.style['flex-flow'] = "wrap-reverse balance row-reverse" should set flex-direction
-- e.style['flex-flow'] = "wrap-reverse balance row-reverse" should set flex-wrap
-css/css-flexbox/balance/flex-flow-valid.html:
-- e.style['flex-flow'] = "balance column" should set the property value
-- e.style['flex-flow'] = "balance wrap row" should set the property value
-- e.style['flex-flow'] = "balance wrap-reverse row-reverse" should set the property
-  value
-- e.style['flex-flow'] = "balance" should set the property value
-- e.style['flex-flow'] = "column balance" should set the property value
-- e.style['flex-flow'] = "column wrap-reverse balance" should set the property value
-- e.style['flex-flow'] = "row balance" should set the property value
-- e.style['flex-flow'] = "row wrap balance" should set the property value
-- e.style['flex-flow'] = "wrap-reverse balance" should set the property value
-css/css-flexbox/balance/flex-line-count-computed.html:
-- Property flex-line-count value '1'
-- Property flex-line-count value '2'
-- Property flex-line-count value 'calc(NaN)'
-- Property flex-line-count value 'round(up, calc(7/2))'
-css/css-flexbox/balance/flex-line-count-valid.html:
-- e.style['flex-line-count'] = "1" should set the property value
-- e.style['flex-line-count'] = "2" should set the property value
-css/css-flexbox/balance/flex-wrap-computed.html:
-- Property flex-wrap value 'balance wrap'
-- Property flex-wrap value 'balance wrap-reverse'
-- Property flex-wrap value 'balance'
-- Property flex-wrap value 'wrap balance'
-- Property flex-wrap value 'wrap-reverse balance'
-css/css-flexbox/balance/flex-wrap-valid.html:
-- e.style['flex-wrap'] = "balance wrap" should set the property value
-- e.style['flex-wrap'] = "balance wrap-reverse" should set the property value
-- e.style['flex-wrap'] = "balance" should set the property value
-- e.style['flex-wrap'] = "wrap balance" should set the property value
-- e.style['flex-wrap'] = "wrap-reverse balance" should set the property value
-css/css-flexbox/flex-item-compressible-002.html:
-- ".flexbox 12"
 css/css-flexbox/getcomputedstyle/flexbox_computedstyle_align-content-flex-end.html:
 - 'flexbox | computed style | align-content: flex-end'
 css/css-flexbox/getcomputedstyle/flexbox_computedstyle_align-content-flex-start.html:
@@ -1271,8 +1212,6 @@ css/css-flexbox/intrinsic-size/row-008.html:
 - ".min-width-flexbox 2"
 css/css-flexbox/intrinsic-size/row-use-cases-001.html:
 - no overflow 2
-css/css-flexbox/percentage-heights-013.html:
-- ".flexbox 4"
 css/css-font-loading/font-face-width-descriptor-aliasing.html:
 - "== css/css-font-loading/font-face-width-descriptor-aliasing-ref.html"
 css/css-fonts/matching/fixed-stretch-style-over-weight.html:
@@ -1304,8 +1243,6 @@ css/css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependenc
 - ".inline-grid 5"
 - ".inline-grid 6"
 css/css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-003.html:
-- ".grid 2"
-- ".grid 3"
 - ".grid 5"
 - ".grid 6"
 css/css-grid/alignment/self-baseline/grid-self-baseline-two-dimensional.html:
@@ -1401,9 +1338,6 @@ css/css-masking/clip-path/clip-path-marginBox-1d.html:
 - "== css/css-masking/clip-path/clip-path-marginBox-1d-ref.html"
 css/css-masking/clip-path/clip-path-viewBox-1d.html:
 - "== css/css-masking/clip-path/clip-path-geometryBox-1-ref.html"
-css/css-masking/hit-test/clip-path-element-pointer-events-bounding-box-text.html:
-- 'pointer-events: bounding-box on <text> in <clipPath>'
-- 'pointer-events: bounding-box on <tspan> in <clipPath>'
 css/css-masking/mask-image/mask-image-ib-split-2.html:
 - "== css/css-masking/mask-image/reference/mask-image-ib-split-2-ref.html"
 css/css-masking/mask-image/mask-image-on-themed-element.html:
@@ -2162,8 +2096,6 @@ css/css-shadow/part/part-details-content-invalidation.html:
 - Mutating part attribute invalidates ::part()::details-content
 css/css-shadow/part/pseudo-classes-after-part.html:
 - '"::part(mypart):xr-overlay" should be a valid selector'
-css/css-shapes/shape-outside/shape-box/shape-outside-border-box-oversized-float-direction.html:
-- The zero-width line is placed after an oversized right float in RTL
 css/css-shapes/shape-outside/shape-image/shape-image-024.html:
 - "== css/css-shapes/shape-outside/shape-image/reference/shape-image-024-ref.html"
 css/css-shapes/shape-outside/shape-image/shape-image-030.html:
@@ -3076,11 +3008,6 @@ editing/run/delete.html:
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["delete",""]] "foo<div><ol><li>[]bar</ol></div>"
   compare innerHTML'
-- '[["delete",""]] " <div><span contenteditable=\"false\">A</span></div><div>[]&nbsp;;
-  <span contenteditable=\"false\">B</span> ; <span contenteditable=\"false\">C</span></div>
-  " compare innerHTML'
-- '[["delete",""]] " <span contenteditable=\"false\">A</span><br>[]&nbsp;; <span contenteditable=\"false\">B</span>
-  ; <span contenteditable=\"false\">C</span> " compare innerHTML'
 - '[["delete",""]] " <span contenteditable=\"false\">A</span><div>[]&nbsp;; <span
   contenteditable=\"false\">B</span> ; <span contenteditable=\"false\">C</span></div>
   " compare innerHTML'
@@ -5002,22 +4929,6 @@ resource-timing/encoded-body-size-cached.https.html:
   from cache
 - encodedBodySize and transferSize for dictionary-compressed (dcz) resource served
   from cache
-resource-timing/idlharness.any.js:
-- 'PerformanceResourceTiming interface: attribute workerFinalSourceType'
-- 'PerformanceResourceTiming interface: attribute workerMatchedSourceType'
-- 'PerformanceResourceTiming interface: default toJSON operation on resource'
-- 'PerformanceResourceTiming interface: resource must inherit property "workerFinalSourceType"
-  with the proper type'
-- 'PerformanceResourceTiming interface: resource must inherit property "workerMatchedSourceType"
-  with the proper type'
-- "[dedicatedworker] PerformanceResourceTiming interface: attribute workerFinalSourceType"
-- "[dedicatedworker] PerformanceResourceTiming interface: attribute workerMatchedSourceType"
-- "[dedicatedworker] PerformanceResourceTiming interface: default toJSON operation
-  on resource"
-- '[dedicatedworker] PerformanceResourceTiming interface: resource must inherit property
-  "workerFinalSourceType" with the proper type'
-- '[dedicatedworker] PerformanceResourceTiming interface: resource must inherit property
-  "workerMatchedSourceType" with the proper type'
 resource-timing/iframe-failed-commit.html:
 - Same-origin empty iframe with a 200 status gets reported
 - Same-origin empty iframe with a 204 status gets reported
@@ -5158,8 +5069,6 @@ service-workers/service-worker/claim-worker-fetch.https.html:
 - fetch() in nested blob URL Worker created from a blob URL Worker should be intercepted
   after the client is claimed.
 service-workers/service-worker/clients-matchall-order.https.html:
-- Clients.matchAll() returns controlled windows and frames in focus order.
-- Clients.matchAll() returns controlled windows in focus order.  Case 1.
 - Clients.matchAll() returns non-focused uncontrolled windows in creation order.
 - Clients.matchAll() returns uncontrolled windows in focus order.  Case 1.
 - Clients.matchAll() returns uncontrolled windows in focus order.  Case 2.
@@ -5210,29 +5119,6 @@ service-workers/service-worker/resource-timing-cross-origin-server-timing.https.
 service-workers/service-worker/static-router-mutiple-conditions.https.html:
 - Multiple conditions including requestDestination work with `and` operation
 - "[harness] TIMEOUT"
-service-workers/service-worker/static-router-resource-timing.https.html:
-- Cross-origin subresource with Timing-Allow-Origin exposes router source types
-- Cross-origin subresource without Timing-Allow-Origin does not expose router source
-  types
-- Main resource fallback to the network when there is no cache entry and resource
-  timing
-- Main resource load matched the rule with race-network-and-fetch-handler source,
-  and the fetch handler response is faster than the server response
-- Main resource load matched the rule with race-network-and-fetch-handler source,
-  and the server reseponse is faster than the fetch handler
-- Main resource load matched with the cache source and resource timing
-- Main resource load matched with the condition and resource timing
-- Main resource load not matched with the condition and resource timing
-- Main resource matched the rule with fetch-event source
-- Subresource load did not match with the cache and fallback to the network
-- Subresource load matched the rule fetch-event source
-- Subresource load matched the rule with race-network-and-fetch-handler source, and
-  the fetch handler response is faster than the server response
-- Subresource load matched the rule with race-network-and-fetch-handler source, and
-  the server reseponse is faster than the fetch handler
-- Subresource load matched with URLPattern condition
-- Subresource load matched with the cache source rule
-- Subresource load not matched with URLPattern condition
 service-workers/service-worker/unregister-immediately-during-extendable-events.https.html:
 - Clear-Site-Data must fail pending subresource fetch events.
 - "[harness] TIMEOUT"
@@ -5618,7 +5504,5 @@ xhr/overridemimetype-blob.html:
 - '44) MIME types need to be parsed and serialized: !#$%&''*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz/!#$%&''*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz;!#$%&''*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz=!#$%&''*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
 - "45) MIME types need to be parsed and serialized: x/x;x=\"\t !\\\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\\\]^_`abcdefghijklmnopqrstuvwxyz{|}~\x80\x81\x82\x83\x84\N\x86\x87\x88\x89\x8A\x8B\x8C\x8D\x8E\x8F\x90\x91\x92\x93\x94\x95\x96\x97\x98\x99\x9A\x9B\x9C\x9D\x9E\x9F ¡¢£¤¥¦§¨©ª«¬­®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞßàáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþÿ\""
 - '53) MIME types need to be parsed and serialized: text/html;test=ÿ;charset=gbk'
-xhr/progress-events-response-data-gzip.htm:
-- 'XMLHttpRequest: progress events and GZIP encoding'
 xhr/send-authentication-cors-setrequestheader-no-cred.htm:
 - CORS request with setRequestHeader auth to URL NOT accepting Authorization header

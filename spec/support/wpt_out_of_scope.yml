@@ -208701,11 +208701,6 @@ input-events/input-events-get-target-ranges-backspace.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: Backspace at "<p>abc<span contenteditable="false">def</span></p><p>{}<br></p>"
-    - comparing innerHTML
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: Backspace at "<p>abc<span contenteditable="false">def</span>[]ghi</p>"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
@@ -210334,15 +210329,6 @@ input-events/input-events-get-target-ranges-forwarddelete.tentative.html:
     path/suffix. CLAUDE.md rule 1.
 - name: Delete at "<p>{}<br></p><p contenteditable="false">abc</p><p>def</p>" - comparing
     innerHTML
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Delete at "<p>{}<br></p><p><span contenteditable="false">abc</span>def</p>"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Delete at "<p>{}<br></p><p><span contenteditable="false">abc</span>def</p>"
-    - comparing innerHTML
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
