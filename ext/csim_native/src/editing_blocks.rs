@@ -114,17 +114,24 @@ impl Draft<'_, '_> {
         if !applies {
             return Some(());
         }
+        // (…a selection that ends after the item's last list, at its own end, ending in that one's last item, where it still
+        // holds it; and one that starts there, and takes more than the line's end, still starting after that list)
+        let (start, end) = self.range();
+        let after = (item, self.length(scope, item));
+        let inside = self.ask(scope, |t| Some(t.end_of_items(after)))?;
+        let arena = realm(scope, self.edit.cid);
+        if end == after && crate::ranges::compare_points(arena, start, inside) == Some(std::cmp::Ordering::Less) {
+            self.points[1] = inside;
+        }
+        let starts_after = start == after && !crate::editing_delete::starts(arena, crate::editing::block_of(arena, end.0, self.edit.host), end);
         let mut made: Option<NodeId> = None;
         while self.children(scope, item).iter().any(|&c| self.is_html(scope, c, &LISTS)) {
             let child = *self.children(scope, item).last()?;
             let hidden = self.ask(scope, |t| t.is_between_items(child));
-            // (…an end of the selection beside that list, and not what is after it, where that is no end of more)
             if made.is_none() && hidden {
-                let end = (item, self.length(scope, item));
-                let ends: Vec<usize> = (0..2).filter(|&k| self.points[0] != self.points[1] && self.points[k] == end).collect();
                 self.put_beside(scope, child, item, 1)?;
-                for k in ends {
-                    self.points[k] = (self.parent(scope, child)?, self.index(scope, child) + 1);
+                if starts_after && self.points[0].0 == item {
+                    self.points[0] = (self.parent(scope, child)?, self.index(scope, child) + 1);
                 }
                 continue;
             }
@@ -1214,6 +1221,14 @@ impl Terms<'_> {
     // Whether `id` is what may be written round the items of a list: white space or a comment.
     pub(crate) fn is_between_items(&self, id: NodeId) -> bool {
         self.is_comment(id) || self.is_blank(id)
+    }
+    // The end of the last item of the lists a place is after, with nothing but that between: the place itself after none.
+    fn end_of_items(&self, place: Point) -> Point {
+        let step = |&(node, offset): &Point| {
+            let last = self.children(node)[..offset as usize].iter().rev().copied().find(|&n| !self.is_between_items(n));
+            last.filter(|&n| self.is_html(n, &["ol", "ul", "li"])).map(|n| (n, self.length(n)))
+        };
+        std::iter::successors(Some(place), step).last().unwrap_or(place)
     }
     pub(crate) fn is_comment(&self, id: NodeId) -> bool {
         self.kind(id) == Some(NodeKind::Comment)
