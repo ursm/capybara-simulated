@@ -2,6 +2,7 @@
 
 require 'capybara/simulated'
 require 'tmpdir'
+require_relative 'support/engine_global'
 require_relative 'support/raster'
 require_relative 'support/session_teardown'
 
@@ -89,6 +90,33 @@ RSpec.describe 'what SVG animation elements show' do
     expect(js(format(shape, 'width=20', 'by=50%'), ask)).to eq([['60%', 120], ['60%', 240], ['55%', 220]])
     expect(js(format(shape, 'width=20', 'by=50%'), ask.sub('answers.push(wide());', ''))).to eq([['60%', 120], ['55%', 220]])
     expect(js(format(shape, 'width=10%', 'by=10'), ask).first).to eq(['30', 30])
+  end
+
+  # …as of the last rendering update, whichever way it is asked, and whatever the size of the viewport hangs on
+  it 'adds lengths by the viewport and the font as they are' do
+    shape = '<div id=box style="width: 200px"><svg id=s width=100%% height=100><rect id=r width=20 height=9><animate attributeName=width by=%s dur=.01s fill=freeze /></rect></svg></div>'
+    reads = {'r.getBBox().width' => [220, 60], 'r.getBoundingClientRect().width' => [220, 60], 'r.width.animVal.value' => [220, 60], 'style(r, "width")' => %w[55% 60px]}
+    reads.each do |read, (of_viewport, of_font)|
+      moved = ->(change) { "await wait(100); r.getBBox(); #{change}; await wait(50); return #{read}" }
+      expect(js(format(shape, '50%'), moved["box.style.width = '400px'"])).to eq(of_viewport)
+      expect(js(format(shape, '1em'), moved["s.style.fontSize = '40px'"])).to eq(of_font)
+    end
+  end
+
+  it 'lays nothing out for a sum of lengths as something else on the page moves', engine_global: true do
+    passes = ->(animation) {
+      session = page("<svg id=s width=200 height=100><rect width=20 height=9><animate attributeName=width #{animation} dur=.01s fill=freeze /></rect></svg><p id=p>text</p>")
+      session.evaluate_async_script('setTimeout(arguments[0], 100)')
+      before = session.evaluate_script('RustyRacer.steps.layoutPasses()')
+      session.evaluate_async_script(<<~JS)
+        const done = arguments[0];
+        let n = 0;
+        (function frame() { p.style.paddingLeft = ++n + 'px'; n < 10 ? requestAnimationFrame(frame) : done(); })();
+      JS
+      session.evaluate_script('RustyRacer.steps.layoutPasses()') - before
+    }
+    expect(passes['to=50%']).to eq(passes['to=20'])
+    expect(passes['by=1em']).to eq(passes['to=20'])
   end
 
   describe 'the place of an animated property in the cascade' do

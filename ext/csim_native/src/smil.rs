@@ -16,7 +16,7 @@ use crate::hints::Hint;
 use crate::smil_timing::{Condition, Edge, Happening, Sample, Spec, Time, Timing};
 use crate::smil_values::{fractions, kind, Attribute, Calc, Domain, Function, Kind, TransformKind, Value};
 use crate::style::StyleEngine;
-use crate::svg_geometry::{Affine, MotionPath, TransformFunction};
+use crate::svg_geometry::{Affine, Axis, MotionPath, TransformFunction};
 use crate::svg_lengths::{Lengths, UNITS};
 
 pub(crate) fn is_animation_element(n: &crate::dom::NodeData) -> bool {
@@ -87,14 +87,36 @@ pub(crate) struct Smil {
     synced: Option<(u64, bool, f64)>,
     // …and whether some percentage had nothing laid out to be of, which is looked at again.
     unresolved: std::cell::Cell<bool>,
-    // …and whether what lengths of two units come to went by the layout or a font, which a frame looks at again.
-    relative: std::cell::Cell<bool>,
+    // …and how much a unit was of each length that is added to one of another, which a frame looks at again: whether it is to, once
+    // the page is next laid out.
+    measures: std::cell::RefCell<Vec<Measure>>,
+    look_again: std::cell::Cell<bool>,
     // The time each timeline was played to.
     played: FxHashMap<NodeId, Time>,
     events: Vec<(NodeId, Happening)>,
     // The elements that show something of an animation, and the styles some have by one.
     shown: FxHashSet<NodeId>,
     styled: FxHashMap<NodeId, WithCopies<StyledBy>>,
+}
+
+// How many user units one of the unit `unit` was for a length along `axis` of the element `of`.
+struct Measure {
+    of: NodeId,
+    axis: Axis,
+    unit: usize,
+    px: Option<f64>,
+}
+impl Measure {
+    fn px(arena: &RealmArena, lengths: &Lengths<'_>, of: NodeId, axis: Axis, unit: usize) -> Option<f64> {
+        match UNITS[unit] {
+            "%" => crate::svg_geometry::viewport_of(arena, of).and_then(|_| crate::svg_geometry::percent_in(arena, of, axis)),
+            unit => lengths.unit(unit),
+        }
+    }
+    fn stands(&self, arena: &RealmArena) -> bool {
+        let style = crate::style::primary_style(arena, self.of);
+        Measure::px(arena, &Lengths::new(arena, style.as_deref()), self.of, self.axis, self.unit) == self.px
+    }
 }
 
 // The element an animation element is of (SVG Animations §4.2): the one its `href` names, or, with none, its parent. (One it names
@@ -218,7 +240,7 @@ impl Smil {
     // began last on top — of two that began together the one timed by the other, or the later in the document.
     fn compose(&mut self, arena: &mut RealmArena, mut engine: Option<&mut StyleEngine>) {
         self.unresolved.set(false);
-        self.relative.set(false);
+        self.measures.borrow_mut().clear();
         let mut targets: FxHashMap<NodeId, Vec<(usize, Sample)>> = FxHashMap::default();
         for (at, element) in self.elements.iter().enumerate() {
             let time = self.timing.get(element.id).and_then(|t| self.played.get(&t.timeline).copied());
@@ -230,11 +252,10 @@ impl Smil {
         let mut shown = FxHashSet::default();
         for (target, mut layers) in targets {
             self.stack(&mut layers);
-            let before = self.relative.replace(false);
+            let measured = self.measures.borrow().len();
             let own = self.shown_on(arena, target, &layers, false);
-            let copies = self.copied_layers(arena, target, &layers, self.relative.get());
+            let copies = self.copied_layers(arena, target, &layers, self.measures.borrow().len() > measured);
             let copies = copies.into_iter().map(|(roots, layers)| (roots, self.shown_on(arena, target, &layers, true))).collect();
-            self.relative.set(before || self.relative.get());
             let on = WithCopies { own, copies };
             let (shows, by) = (on.map(|(shows, _)| shows.clone()), on.map(|(_, by)| by.clone()));
             if by.own != StyledBy::default() {
@@ -295,6 +316,37 @@ impl Smil {
             }
         }
     }
+    // How many user units one of a unit is, as `compose` goes by it throughout.
+    fn measure(&self, arena: &RealmArena, lengths: &Lengths<'_>, of: NodeId, axis: Axis, unit: usize) -> Option<f64> {
+        let mut measures = self.measures.borrow_mut();
+        let known = measures.iter().rev().take_while(|m| m.of == of).find(|m| m.axis == axis && m.unit == unit).map(|m| m.px);
+        known.unwrap_or_else(|| {
+            let px = Measure::px(arena, lengths, of, axis, unit);
+            self.unresolved.set(self.unresolved.get() || UNITS[unit] == "%" && px.is_none());
+            measures.push(Measure { of, axis, unit, px });
+            px
+        })
+    }
+    // A rendering update, by which what was added up of two units goes by the page as it is: looked at now, or, where that is not laid
+    // out, once something has it so.
+    fn render(&self, arena: &RealmArena) {
+        if !self.measures.borrow().is_empty() {
+            self.look_again.set(true);
+            if crate::walk_ops::laid_out(arena) {
+                self.look(arena);
+            }
+        }
+    }
+    // The page is laid out: whether what a rendering update was to look at again has moved, for the next `sync` to put right.
+    pub(crate) fn look(&self, arena: &RealmArena) -> bool {
+        let moved = self.look_again.take() && !self.measures.borrow().iter().all(|measure| measure.stands(arena));
+        self.unresolved.set(self.unresolved.get() || moved);
+        moved
+    }
+    // Whether the style of `id` waits for that.
+    pub(crate) fn awaits_look(&self, id: NodeId) -> bool {
+        self.look_again.get() && self.styled.contains_key(&id)
+    }
     // What `layers` come to on `target`, or, `copied`, on a copy of it.
     fn shown_on(&self, arena: &RealmArena, target: NodeId, layers: &[(usize, Sample)], copied: bool) -> (Shown, StyledBy) {
         let (mut shown, mut styled) = (Shown::default(), StyledBy::default());
@@ -332,20 +384,11 @@ impl Smil {
                     (Some((kind, initial)), _) => {
                         let axis = match kind {
                             Kind::Length(axis) | Kind::Lengths(axis) => axis,
-                            _ => crate::svg_geometry::Axis::Horizontal,
+                            _ => Axis::Horizontal,
                         };
                         let px = |number: f64, unit: usize| match UNITS[unit] {
                             "" => Some(number),
-                            "%" => {
-                                let laid_out = crate::svg_geometry::viewport_of(arena, target);
-                                self.unresolved.set(self.unresolved.get() || laid_out.is_none());
-                                laid_out.and_then(|_| crate::svg_geometry::percent_in(arena, target, axis)).map(|px| number * px)
-                            }
-                            unit => lengths.unit(unit).map(|px| number * px),
-                        };
-                        let px = |number: f64, unit: usize| {
-                            self.relative.set(self.relative.get() || !UNITS[unit].is_empty());
-                            px(number, unit)
+                            _ => self.measure(arena, &lengths, target, axis, unit).map(|px| number * px),
                         };
                         let domain = Attribute { kind, px: &px, apart: copied };
                         let at = values.iter().position(|(of, ..)| of == name).unwrap_or_else(|| {
@@ -670,18 +713,11 @@ fn add_instance_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     });
 }
 // __dom.smilTakeEvents() -> [element, type, iteration, …]: what the calling realm's animation elements are owed, in order, as its
-// rendering update asks — by whose layout what goes by one is looked at again.
+// rendering update asks.
 fn take_events_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
-    if dom(scope).arena.realm_state(cid).is_some_and(|s| s.smil.relative.get()) {
-        if crate::walk_ops::lay_out_shown(scope, cid).is_err() {
-            return;
-        }
-        if let Some(arena) = dom(scope).arena.enter_known(cid) {
-            arena.smil.unresolved.set(true);
-        }
-    }
     let Some(arena) = dom(scope).arena.enter_known(cid) else { return };
+    arena.smil.render(arena);
     if arena.smil.events.is_empty() {
         return;
     }
@@ -728,7 +764,7 @@ fn shown_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     let Some(id) = crate::node_handle::node_arg(scope, args.get(0)) else { return };
     let Some(cid) = dom(scope).arena.get(id).map(|n| n.realm) else { return };
     sync_realm(dom(scope), cid);
-    if dom(scope).arena.realm_state(cid).is_some_and(|s| s.smil.unresolved.get()) {
+    if dom(scope).arena.realm_state(cid).is_some_and(|s| s.smil.unresolved.get() || s.smil.look_again.get()) {
         if crate::walk_ops::lay_out_around(scope, cid, id).is_err() {
             return;
         }
