@@ -4,7 +4,8 @@
 use super::*;
 
 // How a container breaks: in lines at all, those balanced, and its `flex-line-count`, the least of them where they are and
-// the number its cross axis is shared out for whatever it does (§6.1).
+// the number its cross axis is shared out for where they aren't too, "the only effect flex-line-count has on non-balance
+// flexboxes" (§6.1: Chrome 159 has none there) — and of none where it makes one line alone.
 #[derive(Clone, Copy)]
 pub(super) struct Breaking {
     pub(super) wraps: bool,
@@ -14,7 +15,7 @@ pub(super) struct Breaking {
 
 impl Breaking {
     pub(super) fn of(n: &Input) -> Breaking {
-        Breaking { wraps: n.flex_wrap, balanced: n.flex_balanced, least: n.flex_line_count.max(1) }
+        Breaking { wraps: n.flex_wrap, balanced: n.flex_balanced, least: if n.flex_wrap { n.flex_line_count.max(1) } else { 1 } }
     }
     // Whether it may make more than one line with nothing to break against.
     pub(super) fn makes_several(self) -> bool {

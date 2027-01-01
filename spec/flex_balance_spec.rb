@@ -52,4 +52,15 @@ RSpec.describe 'balanced flex lines' do
     session.visit '/'
     expect(session.evaluate_script('[f.style.flexFlow, f.style.flexWrap, getComputedStyle(f).flexWrap, getComputedStyle(f).flexLineCount]')).to eq(['column balance', 'balance', 'balance', '2'])
   end
+
+  # css-flexbox-2 §6.1: the count "changes the available space in the cross axis for flex items", "the only effect
+  # flex-line-count has on non-balance flexboxes", and "has no effect" on a single line. (…Chrome has it on a balanced one alone)
+  it 'shares a wrapping column out among as many lines as asked for, and no single line' do
+    column = 'flex-direction:column;align-items:start;font-size:0;line-height:0;width:180px;height:100px;flex-line-count:3;flex-wrap:'
+    text   = %(<div class="m">#{['<i style="display:inline-block;width:40px;height:10px;vertical-align:top"></i>'] * 2 * ' '}</div>)
+    expect_boxes(
+      flex["#{column}wrap", text]   => [[0, 0, 180, 100], [0, 0, 60, 20]],
+      flex["#{column}nowrap", text] => [[0, 0, 180, 100], [0, 0, 80, 10]]
+    )
+  end
 end
