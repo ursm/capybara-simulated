@@ -196,6 +196,7 @@ mod scene_order;
 mod service_worker;
 mod sw_registry;
 mod sw_request;
+mod insertion_location;
 mod integrity;
 mod pickers;
 mod plugins;
