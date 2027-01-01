@@ -328,6 +328,8 @@
 - A click on an image with a `usemap` is the click of the `<area>` under it: the link of a shape is followed, and hears the events.
 - `execCommand` leaves the white space between the blocks it wraps, renames or indents, and round the items of a list, where it is
   written, and `outdent` keeps a `<br>` that ends the last line, as in Chrome and Firefox.
+- Backspace at the start of a line leaves the non-editable element that ends the line before (a mention, a tag) and joins the two
+  lines beside it; it deleted the element too. Delete before a block that starts with one does likewise.
 
 ### Navigation
 

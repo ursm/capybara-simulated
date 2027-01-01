@@ -571,6 +571,15 @@ pub(crate) fn deletion_range(
                     to = line_past(arena, to, host, forward, (sc, so))?;
                     Took::Step
                 } else {
+                    // (…an inline one that ends the line before, or starts the block after, the two joined beside it)
+                    let joins = match crate::editing::line_space(arena, (sc, so), forward).1 {
+                        Edge::Content => false,
+                        _ if !arena.is_inclusive_ancestor(block_of(arena, whole, host), sc) => true,
+                        met => met == Edge::Br && !forward,
+                    };
+                    if joins && !word {
+                        to = if forward { (parent, at) } else { (parent, at + 1) };
+                    }
                     Took::Step
                 };
             }

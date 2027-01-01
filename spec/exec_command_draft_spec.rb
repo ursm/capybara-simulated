@@ -592,6 +592,19 @@ RSpec.describe "execCommand's draft algorithms" do
     ['<blockquote>[a]<br></blockquote>', [['outdent']], 'a<br>', 'CF'],
     ['<blockquote><div>[a]<br></div></blockquote>', [['outdent']], '<div>a<br></div>', 'CF']
   )
+  island = '<span contenteditable="false">A</span>'
+  shapes(
+    'joins two lines beside the non-editable element between them, which stays',
+    ["#{island}<br>[]b", [['delete']], "#{island}b", 'CF'],
+    ["<b>#{island}</b><br>[]b", [['delete']], "<b>#{island}</b>b", 'CF'],
+    ["<p>#{island}<br></p><p>[]b</p>", [['delete']], "<p>#{island}b</p>", 'F'],
+    ["<div>x#{island}</div><div>[]b</div>", [['delete']], "<div>x#{island}b</div>", 'C'],
+    ["<ul><li>#{island}</li><li>[]b</li></ul>", [['delete']], "<ul><li>#{island}b</li></ul>", 'C'],
+    ["x#{island}<div>[]b</div>", [['delete']], 'xb', 'C'],
+    ["<div>b[]</div><div>#{island}x</div>", [['forwardDelete']], "<div>b#{island}x</div>", 'C'],
+    ["<p>b[]<br></p><p>#{island}</p>", [['forwardDelete']], "<p>b#{island}</p>", 'C'],
+    ["b[]<br>#{island}x", [['forwardDelete']], 'bx', 'CF']
+  )
   shapes(
     'leaves a quotation outdented in part its attributes',
     ['<blockquote id="q"><p>a[b]</p><p>c</p></blockquote>', [['outdent']], '<p>ab</p><blockquote id="q"><p>c</p></blockquote>', 'F'],
