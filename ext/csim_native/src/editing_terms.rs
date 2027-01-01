@@ -781,12 +781,12 @@ impl Terms<'_> {
         }
         (s, e)
     }
-    // A block-extended range, out to take whole each list of the kind `tag` that it leaves nothing but white space of.
+    // A block-extended range, out to take whole each list of the kind `tag` that it leaves no item of.
     pub(crate) fn with_whole_lists(&self, (start, end): Range, tag: &str) -> Range {
         let out = |(list, offset): Point, step: isize| {
             let (before, after) = self.children(list).split_at_checked(offset as usize)?;
             let left = if step < 0 { before } else { after };
-            let is_whole = self.is_html(list, &[tag]) && left.iter().all(|&n| self.is_text(n) && self.is_blank(n));
+            let is_whole = self.is_html(list, &[tag]) && left.iter().all(|&n| self.is_between_items(n));
             self.arena.parent_of(list).filter(|_| is_whole).map(|parent| (parent, self.arena.child_index(list) as u32 + u32::from(step > 0)))
         };
         let (opens, closes) = (out(start, -1), out(end, 1));

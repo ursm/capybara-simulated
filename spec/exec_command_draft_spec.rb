@@ -593,7 +593,14 @@ RSpec.describe "execCommand's draft algorithms" do
     'makes one list of the other kind of the items it takes, whatever white space is between them',
     ["<ul>\n<li>[x</li>\n<li>a</li>\n<li>b]</li>\n</ul>", [%w[insertOrderedList]], "<ol>\n<li>x</li>\n<li>a</li>\n<li>b</li>\n</ol>"],
     ["<ul>\n<li>[x</li>\n<li>a]</li>\n<li>b</li>\n</ul>", [%w[insertOrderedList]], "<ul>\n</ul><ol><li>x</li>\n<li>a</li></ol><ul>\n<li>b</li>\n</ul>"],
-    ["<ul>\n<li>x</li>\n<li>[a]</li>\n<li>b</li>\n</ul>", [%w[insertOrderedList]], "<ul>\n<li>x</li>\n</ul><ol><li>a</li></ol><ul>\n<li>b</li>\n</ul>", 'CF']
+    ["<ul>\n<li>x</li>\n<li>[a]</li>\n<li>b</li>\n</ul>", [%w[insertOrderedList]], "<ul>\n<li>x</li>\n</ul><ol><li>a</li></ol><ul>\n<li>b</li>\n</ul>", 'CF'],
+    ['<ul><!--c--><li>[x</li><!--d--><li>a]</li><!--e--></ul>', [%w[insertOrderedList]], '<ol><!--c--><li>x</li><!--d--><li>a</li><!--e--></ol>', 'F']
+  )
+  shapes(
+    'makes a list with no item in it one of the other kind, and leaves what it holds as it is',
+    ['<ul><p>[p]</p></ul>', [%w[insertOrderedList]], '<ol><p>p</p></ol>', 'CF'],
+    ["<ul>\n<p>[p]</p>\n</ul>", [%w[insertOrderedList]], "<ol>\n<p>p</p>\n</ol>"],
+    ["<ul>\n<h2>[p]</h2>\n</ul>", [%w[insertOrderedList]], "<ol>\n<h2>p</h2>\n</ol>"]
   )
   shapes(
     'keeps the `<br>` that ends the last line it outdents',

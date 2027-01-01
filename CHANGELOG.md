@@ -333,6 +333,7 @@
 - Backspace at the start of a line leaves the non-editable element that ends the line before (a mention, a tag) and joins the two
   lines beside it; it deleted the element too. Delete before a block that starts with one does likewise.
 - A `clip-path` of an SVG text takes a click away between characters that are placed apart.
+- `insertOrderedList` and `insertUnorderedList` in a list that holds no item (`<ul><p>`) make it one of the other kind.
 
 ### Navigation
 

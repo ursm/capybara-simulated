@@ -194,7 +194,7 @@ impl Draft<'_, '_> {
         if !disable {
             let range = extended(self);
             // (…but one that holds lists alone, theirs: Chrome, Firefox)
-            let has_items = |t: &Terms<'_>, n: NodeId| t.children(n).iter().any(|&c| t.is_html(c, &["li"]));
+            let has_items = |t: &Terms<'_>, n: NodeId| t.children(n).iter().any(|&c| !t.is_html(c, &LISTS) && !t.is_between_items(c));
             let lists = self.ask(scope, |t| t.contained_in(range, |t, n| t.is_html(n, &[other]) && t.is_editable_in(n, host) && has_items(t, n), false));
             for list in lists {
                 let beside = self.ask(scope, |t| [-1, 1].iter().any(|&side| t.arena.sibling(list, side).is_some_and(|s| t.is_html(s, &[tag]) && t.is_editable(s))));
@@ -250,8 +250,8 @@ impl Draft<'_, '_> {
                 let dir = self.ask(scope, |t| t.arena.get(item).and_then(|n| n.plain_attr("dir")).map(|dir| dir.encode_utf16().collect()));
                 directed.push((item, dir));
                 items.push(item);
-            } else if self.ask(scope, |t| t.is_html(next, &["li", "ol", "ul"]) || t.parent_is_html(next, &LISTS) && t.is_text(next) && t.is_blank(next)) {
-                // (…the white space between the items of a list among them)
+            } else if self.ask(scope, |t| t.is_html(next, &["li", "ol", "ul"]) || t.parent_is_html(next, &LISTS) && t.is_between_items(next)) {
+                // (…what is between the items of a list among them)
                 nodes.pop_front();
                 items.push(next);
             } else {
@@ -317,11 +317,11 @@ impl Draft<'_, '_> {
     }
     // ── indentation ──────────────────────────────────────────────────────────────────────────────────────────────────
 
-    // The nodes of a list a command takes, but for the white space before the first item and after the last, which stays
-    // where it is (Chrome, Firefox).
+    // The nodes of a list a command takes, but for the white space and the comments before the first item and after the
+    // last, which stay where they are (Chrome, Firefox).
     fn without_space<'n>(&mut self, scope: &mut Scope<'_, '_>, nodes: &'n [NodeId]) -> &'n [NodeId] {
         self.ask(scope, |t| {
-            let item = |&n: &NodeId| !t.is_text(n) || !t.is_blank(n);
+            let item = |&n: &NodeId| !t.is_between_items(n);
             match (nodes.iter().position(item), nodes.iter().rposition(item)) {
                 (Some(first), Some(last)) => &nodes[first..=last],
                 _ => &[],
@@ -1140,6 +1140,10 @@ impl Terms<'_> {
     fn is_list_in(&self, node: NodeId, name: &str) -> bool {
         let holder = self.ancestors(node).find(|&a| !self.is_html(a, &["li", "ol", "ul"]));
         self.parent_is_html(node, &["li"]) && holder.is_some_and(|holder| self.is_html(holder, &[name]) && self.is_editable(holder))
+    }
+    // Whether `id` is what may be written round the items of a list: white space or a comment.
+    pub(crate) fn is_between_items(&self, id: NodeId) -> bool {
+        self.kind(id) == Some(NodeKind::Comment) || self.is_blank(id)
     }
     // Whether a text holds white space alone.
     pub(crate) fn is_blank(&self, text: NodeId) -> bool {
