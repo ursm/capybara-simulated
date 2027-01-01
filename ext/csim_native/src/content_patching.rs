@@ -9,7 +9,7 @@ use html5ever::Namespace;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::dom::{realm, NodeData, NodeId, NodeKind, RealmArena};
-use crate::html_parse::Build;
+use crate::html_parse::{Build, BUILT_PATCHED};
 use crate::insertion_location::Location;
 
 // A `<template for>` the build made and is yet to insert, and the `<body>` on the stack of open elements.
@@ -25,6 +25,7 @@ pub(crate) struct TemplateFor {
 pub(crate) struct Patch {
     handle: i32,
     pub(crate) contents: NodeId,
+    pub(crate) target: NodeId,
     start: NodeId,
     end: Option<NodeId>,
 }
@@ -40,18 +41,28 @@ pub(crate) struct PatchPlace {
 // scope for every `<template for>` of a page would find too late.
 #[derive(Default)]
 pub(crate) struct Markers {
-    named: FxHashMap<Vec<u16>, FxHashSet<NodeId>>,
+    named: FxHashMap<Vec<u16>, Named>,
     names: FxHashMap<NodeId, Vec<u16>>,
     // …and those made, or whose data was written, since that was last read.
     unread: FxHashSet<NodeId>,
+    // Moves with every marker, and every node with children, put into a tree: what the tree order of two markers turns on.
+    moves: u64,
+}
+
+// The markers of one name, and those of them in a scope in tree order, the first last, as of `moves` — what the templates
+// of a page that names them all alike take one after another.
+#[derive(Default)]
+struct Named {
+    ids: FxHashSet<NodeId>,
+    ordered: Option<(NodeId, u64, Vec<NodeId>)>,
 }
 
 impl Markers {
     fn drop_name(&mut self, id: NodeId) {
         let Some(name) = self.names.remove(&id) else { return };
-        if let Some(ids) = self.named.get_mut(&name) {
-            ids.remove(&id);
-            if ids.is_empty() {
+        if let Some(named) = self.named.get_mut(&name) {
+            named.ids.remove(&id);
+            if named.ids.is_empty() {
                 self.named.remove(&name);
             }
         }
@@ -69,22 +80,48 @@ impl RealmArena {
             self.markers.unread.insert(id);
         }
     }
-    // The markers of `name` (`Markers`).
-    fn markers_named(&mut self, name: &[u16]) -> Vec<NodeId> {
+    // `nodes` are put into a tree.
+    pub(crate) fn markers_moved(&mut self, nodes: &[NodeId]) {
+        let any = !self.markers.names.is_empty() || !self.markers.unread.is_empty();
+        if any && nodes.iter().any(|&n| self.get(n).is_some_and(|n| !n.children.is_empty() || is_marker(n))) {
+            self.markers.moves += 1;
+        }
+    }
+    // The first marker of `name` among the descendants of `scope`.
+    fn first_marker(&mut self, scope: NodeId, name: &[u16]) -> Option<NodeId> {
         for id in std::mem::take(&mut self.markers.unread) {
             self.markers.drop_name(id);
             let Some(name) = self.get(id).and_then(marker_name) else { continue };
-            self.markers.named.entry(name.clone()).or_default().insert(id);
+            let named = self.markers.named.entry(name.clone()).or_default();
+            named.ids.insert(id);
+            named.ordered = None;
             self.markers.names.insert(id, name);
         }
-        self.markers.named.get(name).map_or_else(Vec::new, |ids| ids.iter().copied().collect())
+        // (…taken out while the tree is asked, and put back)
+        let mut named = self.markers.named.remove(name)?;
+        let moves = self.markers.moves;
+        let inside = |id: &NodeId| self.is_inclusive_ancestor(scope, *id);
+        let mut ordered = match named.ordered.take() {
+            Some((of, at, ordered)) if of == scope && at == moves => ordered,
+            _ => {
+                let mut ids: Vec<NodeId> = named.ids.iter().copied().filter(inside).collect();
+                ids.sort_by(|&a, &b| self.tree_order(b, a).unwrap_or(std::cmp::Ordering::Equal));
+                ids
+            }
+        };
+        // (…those a patch took out since, or that have another name now, passed over)
+        while ordered.last().is_some_and(|id| !named.ids.contains(id) || !inside(id)) {
+            ordered.pop();
+        }
+        let first = ordered.last().copied();
+        named.ordered = Some((scope, moves, ordered));
+        self.markers.named.insert(name.to_vec(), named);
+        first
     }
     // HTML "find markers": the first marker named `name` among the descendants of `scope` and the one that ends it — itself
     // for a `<?marker?>`, none for a `<?start?>` with no `<?end?>` of its own after it.
     fn find_markers(&mut self, scope: NodeId, name: &str) -> Option<(NodeId, Option<NodeId>)> {
-        let named = self.markers_named(&name.encode_utf16().collect::<Vec<u16>>());
-        let inside = named.into_iter().filter(|&id| self.is_inclusive_ancestor(scope, id));
-        let start = inside.min_by(|&a, &b| self.tree_order(a, b).unwrap_or(std::cmp::Ordering::Equal))?;
+        let start = self.first_marker(scope, &name.encode_utf16().collect::<Vec<u16>>())?;
         let instruction = |id: NodeId| self.get(id).filter(|n| n.kind == NodeKind::ProcessingInstruction).map(|n| &*n.local_name);
         if instruction(start) == Some("marker") {
             return Some((start, Some(start)));
@@ -100,6 +137,13 @@ impl RealmArena {
             }
         }
         Some((start, None))
+    }
+    // What a template to go into `parent` patches: that, but the document element too for one in the document's body, where
+    // that `body` is on the stack of open elements — not one a fragment's parse puts there.
+    fn patch_scope(&self, parent: NodeId, body: Option<NodeId>) -> NodeId {
+        let document = Some(self.root_of(parent)).filter(|&r| self.get(r).is_some_and(|r| r.kind == NodeKind::Document));
+        let in_body = body == Some(parent) && document.is_some_and(|d| self.body_element(d) == Some(parent));
+        self.parent_of(parent).filter(|_| in_body).unwrap_or(parent)
     }
     // HTML "resolve a parser context namespace" of the node a marker is in — but none for a MathML `annotation-xml` or a
     // MathML text integration point, which takes no patch. (…a template's contents and a shadow tree the HTML one)
@@ -140,23 +184,21 @@ impl<'s> Build<'s> {
         let arena = realm(scope, self.cid);
         let template = arena.get(t.element)?;
         let (name, contents) = (template.plain_attr("for")?.to_string(), template.template_content?);
-        // (…one in the document's body patches the head too, where that body is on the stack of open elements: not one a
-        // fragment's parse puts there)
-        let root = arena.root_of(parent);
-        let in_body = t.body == Some(parent) && arena.get(root).is_some_and(|r| r.kind == NodeKind::Document) && arena.body_element(root) == Some(parent);
-        let (start, end) = arena.find_markers(if in_body { arena.parent_of(parent)? } else { parent }, &name)?;
+        let (start, end) = arena.find_markers(arena.patch_scope(parent, t.body), &name)?;
         let target = arena.parent_of(start)?;
         // (…a fragment's top-level nodes as good as in its context element)
-        let top = self.node(0).filter(|&r| arena.parent_of(target) == Some(r) && arena.get(r).is_some_and(|n| n.kind == NodeKind::Fragment));
-        let namespace = arena.patch_namespace(top.and(self.context).unwrap_or(target))?;
+        let fragment = self.node(0).filter(|&r| arena.get(r).is_some_and(|n| n.kind == NodeKind::Fragment));
+        let top = fragment.is_some() && arena.parent_of(target) == fragment;
+        let namespace = arena.patch_namespace(self.context.filter(|_| top).unwrap_or(target))?;
         let depth = arena.nesting(target);
         let next = |&id: &NodeId| arena.sibling(id, 1).filter(|&s| Some(s) != end);
         let replaced: Vec<NodeId> = if end == Some(start) { Vec::new() } else { std::iter::successors(next(&start), next).collect() };
         // (…held while the parser has use for them, wherever a script puts them)
-        let held = [Some(target), Some(start), end].into_iter().flatten().filter_map(|n| arena.get(n).and_then(|n| crate::node_handle::holding(&n.link)));
-        self.held.extend(held);
+        for node in [target, start].into_iter().chain(end) {
+            self.held.extend(arena.get(node).and_then(|n| crate::node_handle::holding(&n.link)));
+        }
         self.redirections.redirect(contents, Location { parent: target, before: end });
-        self.patches.push(Patch { handle: t.handle, contents, start, end });
+        self.patches.push(Patch { handle: t.handle, contents, target, start, end });
         self.replace(scope, &replaced);
         Some(PatchPlace { template: t.handle, namespace, depth })
     }
@@ -189,6 +231,17 @@ impl<'s> Build<'s> {
             if realm(scope, self.cid).parent_of(marker).is_some() {
                 self.take_out(scope, marker);
             }
+        }
+    }
+    // `child` went into `target`, which a template on the stack of open elements patches and the parser may have closed
+    // before: what any insertion into it does, the bindings' part among it (`BUILT_PATCHED`) — a select's options asked for a
+    // reset, a picture's images chosen again, a fieldset's controls told of another legend, a script given a text run.
+    pub(crate) fn patched_into(&mut self, scope: &mut v8::PinScope<'s, '_>, target: NodeId, child: NodeId) {
+        crate::text_tracks::children_inserted(scope, target, &[child]);
+        let arena = realm(scope, self.cid);
+        arena.owe_images_of_change(target, &[child], &[], None);
+        if arena.get(target).is_some_and(|n| matches!(&*n.local_name, "select" | "optgroup" | "picture" | "fieldset" | "script")) {
+            self.flag(child, BUILT_PATCHED);
         }
     }
 }

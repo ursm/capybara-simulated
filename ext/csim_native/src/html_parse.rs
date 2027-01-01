@@ -1429,12 +1429,14 @@ const FORM_ASSOCIATED: [&str; 8] = ["button", "fieldset", "img", "input", "objec
 
 // What the bindings run for an element the build made, after it: its attributes' steps (`names`), and — `BUILT_*` —
 // a select's options set up, its insertion steps, — a `<details>` its name group has another open one of before it —
-// its closing, which the build made (its `open` added, then removed: both its toggle's states, the bindings' task), and
-// an image element's "update the image data" (`Build::images`).
+// its closing, which the build made (its `open` added, then removed: both its toggle's states, the bindings' task), an
+// image element's "update the image data" (`Build::images`), and what its insertion where a `<template for>` patches asks
+// of the element there (content_patching.rs).
 const BUILT_SELECT: u32 = 1;
 const BUILT_INSERTED: u32 = 1 << 2;
 pub(crate) const BUILT_CLOSED: u32 = 1 << 3;
 const BUILT_IMAGE: u32 = 1 << 4;
+pub(crate) const BUILT_PATCHED: u32 = 1 << 5;
 
 // One build — the HTML parser's, and the XML parser's (xml_parse.rs): the realm it is in and the one whose
 // code asked, the node document of what it makes and of what template contents hold (the inert one), the nodes by
@@ -1772,9 +1774,9 @@ impl<'s> Build<'s> {
             self.text(scope, at.parent, text, at.before);
         }
     }
-    // `child` into `parent` before `before` (none: last) — its node document `parent`'s where that is in template contents,
-    // or a script moved it into another document — and what the parser making it gives it (`script_made`). (…but for a `<template for>` that finds its marker,
-    // whose contents go there instead)
+    // `child` into `parent` before `before` (none: last) — its node document `parent`'s where that is in template contents, or
+    // a script moved it into another document — and what the parser making it gives it (`script_made`). (…but for a
+    // `<template for>` that finds its marker, whose contents go there instead)
     pub(crate) fn insert(&mut self, scope: &mut v8::PinScope<'s, '_>, parent: crate::dom::NodeId, child: crate::dom::NodeId, before: Option<crate::dom::NodeId>) {
         if let Some(template) = self.template_for.take_if(|t| t.element == child) {
             self.patching = self.patch(scope, &template, parent);
@@ -1789,7 +1791,11 @@ impl<'s> Build<'s> {
             if observed {
                 crate::mutation::record_child_list(scope, self.maker, parent, &[child], &[], None, None);
             }
-            crate::dom::realm(scope, self.cid).track_parsed(parent, child);
+            if self.patches.iter().any(|p| p.target == parent) {
+                self.patched_into(scope, parent, child);
+            } else {
+                crate::dom::realm(scope, self.cid).track_parsed(parent, child);
+            }
         } else {
             crate::dom::realm(scope, self.cid).insert_child(parent, child, before);
         }

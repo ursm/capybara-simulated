@@ -2430,15 +2430,7 @@ impl RealmArena {
 
     // Put `data` in a free slot (reusing a recycled index when one is listed, else growing), returning
     // its NodeId at the slot's CURRENT generation. A recycled slot's gen was already bumped at free.
-    pub(crate) fn alloc(&mut self, data: NodeData) -> NodeId {
-        let marker = crate::content_patching::is_marker(&data);
-        let id = self.take_slot(data);
-        if marker {
-            self.note_marker(id);
-        }
-        id
-    }
-    fn take_slot(&mut self, mut data: NodeData) -> NodeId {
+    pub(crate) fn alloc(&mut self, mut data: NodeData) -> NodeId {
         self.mutations += 1;
         if data.is_html_named("base") {
             self.base_elements += 1;
@@ -2449,13 +2441,14 @@ impl RealmArena {
         if data.is_html_named("details") {
             self.details_elements += 1;
         }
+        let marker = crate::content_patching::is_marker(&data);
         self.external += NODE_WEIGHT;
         data.stamp.set(self.layout_epoch.get());
         let list = self.realm_nodes.entry(data.realm).or_default();
         data.realm_pos = list.len() as u32;
         let idx = self.free.pop().unwrap_or(self.slots.len() as u32);
         list.push(idx);
-        if (idx as usize) < self.slots.len() {
+        let id = if (idx as usize) < self.slots.len() {
             let slot = &mut self.slots[idx as usize];
             slot.data = Some(data);
             NodeId { idx, generation: slot.generation }
@@ -2468,7 +2461,11 @@ impl RealmArena {
             debug_assert!((idx as i64) <= INDEX_MASK, "arena index overflowed INDEX_BITS ({idx} > {INDEX_MASK})");
             self.slots.push(Slot { generation: self.first_generation, data: Some(data) });
             NodeId { idx, generation: self.first_generation }
+        };
+        if marker {
+            self.note_marker(id);
         }
+        id
     }
     // Take slot `idx`'s node out of its realm's list (the last one moved into its place).
     fn unlist(&mut self, idx: u32) {
@@ -3592,6 +3589,7 @@ impl RealmArena {
         }
         self.detach(child);
         self.edge_gen.bump();
+        self.markers_moved(&[child]);
         let at = before.filter(|&b| self.parent_of(b) == Some(parent)).map(|b| self.child_index(b));
         if let Some(c) = self.get_mut(child) {
             c.parent = Some(parent);
@@ -3619,6 +3617,7 @@ impl RealmArena {
             nodes.iter().copied().filter(|&n| self.get(n).is_some() && !self.is_inclusive_ancestor(n, parent) && seen.insert(n)).collect();
         self.detach_all(&nodes);
         self.edge_gen.bump();
+        self.markers_moved(&nodes);
         let len = self.get(parent).map_or(0, |p| p.children.len());
         let at = before.filter(|&b| self.parent_of(b) == Some(parent)).map_or(len, |b| self.child_index(b));
         for &n in &nodes {

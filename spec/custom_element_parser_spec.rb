@@ -339,4 +339,20 @@ RSpec.describe 'HTML parser custom-element construction' do
       expect(s.evaluate_script('[document.querySelector("m-late") instanceof HTMLUnknownElement, document.querySelector("m-late").hasAttribute("late")]')).to eq([true, false])
     end
   end
+
+  # (…the parser goes on in an element a script took out: nothing there is connected, in Chrome and Firefox)
+  it 'connects none, and loads no frame, in an element a script has taken out of the document' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!DOCTYPE html><script>
+        var log = [];
+        customElements.define('x-e', class extends HTMLElement {
+          constructor() { super(); log.push('made'); }
+          connectedCallback() { log.push('connected'); }
+        });
+      </script>
+      <div id=a><script>var a = document.getElementById('a'); a.remove()</script><x-e></x-e><iframe></iframe></div>
+    HTML
+    s.visit '/'
+    expect(s.evaluate_script('[log, a.querySelector("iframe").contentWindow, a.querySelectorAll("x-e, iframe").length]')).to eq([['made'], nil, 2])
+  end
 end

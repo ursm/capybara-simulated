@@ -1,8 +1,9 @@
 // The Sanitizer API (HTML "HTML sanitization"): a sanitizer's configuration — which elements, attributes, comments,
 // processing instructions and `javascript:` URLs of a markup stay — its built-in ones, the changes a Sanitizer's methods
-// make to one, and the parse it governs. The page side holds a configuration as its canonical JSON text (sanitizer.js), "default" for the built-in
-// safe default one, and hands it back to the ops here and to the parser's (html_parse.rs), which sanitizes as it parses:
-// html_sanitize.rs takes the parser's steps and gives those that build the tree without what the configuration takes out.
+// make to one, and the parse it governs. The page side holds a configuration as its canonical JSON text (sanitizer.js),
+// "default" for the built-in safe default one, and hands it back to the ops here and to the parser's (html_parse.rs),
+// which sanitizes as it parses: html_sanitize.rs takes the parser's steps and gives those that build the tree without what
+// the configuration takes out.
 
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;

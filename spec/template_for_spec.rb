@@ -5,7 +5,7 @@ require_relative 'support/session_teardown'
 
 # `<template for=name>` (HTML §4.12.3 "prepare content patching"): what it holds goes where a `<?marker name=…?>` stands, or in
 # place of what is between a `<?start name=…?>` and its `<?end?>`, and it is itself in no tree. Chrome 159 has every answer
-# here but one, as it says; Firefox 162 inserts each template as any other.
+# here but where it says otherwise; Firefox 162 inserts each template as any other.
 RSpec.describe 'template for' do
   def page(body, &routes)
     session = simulated_session(->(env) {
@@ -130,6 +130,63 @@ RSpec.describe 'template for' do
     JS
   end
 
+  # (…the parser having closed what it patches: as an insertion into it by a script does)
+  it 'has a picture, a select, a fieldset, a script and a media element take what it puts in them' do
+    gif = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+    session = page(<<~HTML)
+      <!DOCTYPE html>
+      <script>
+        var told = [];
+        customElements.define('x-f', class extends HTMLElement { static formAssociated = true; formDisabledCallback(d) { told.push(d); } });
+      </script>
+      <picture><?marker name="p"><img id=i src="#{gif}"></picture><template for=p><source srcset="#{gif}#b"></template>
+      <fieldset disabled><?marker name="f"><legend><x-f></x-f></legend></fieldset><template for=f><legend>k</legend></template>
+      <select id=s><?marker name="o"><option>z</select><template for=o><option selected>b</template>
+      <svg><script><?marker name="c"></script></svg><template for=c>told.push('ran')</template>
+      <audio id=a><?marker name="t"></audio><template for=t><track kind=captions default srclang=en src="data:text/vtt,WEBVTT"></template>
+    HTML
+    session.evaluate_async_script('setTimeout(arguments[0], 50)')
+    expect(session.evaluate_script("document.getElementById('i').currentSrc")).to end_with('#b')
+    expect(session.evaluate_script('told')).to eq([true, 'ran'])
+    expect(session.find('#s').value).to eq('b')
+    expect(session.evaluate_script("document.getElementById('a').textTracks[0].mode")).to eq('showing')
+    expect(session.evaluate_script(<<~JS)).to eq(['b', 1])
+      (() => {
+        const d = document.implementation.createHTMLDocument('');
+        d.open();
+        d.write('<select><option>z</option><?marker name="m"></select><template for=m><option selected>b</template>');
+        d.close();
+        const s = d.querySelector('select');
+        return [s.value, s.selectedIndex];
+      })()
+    JS
+  end
+
+  it 'leaves the replaced content to its disconnectedCallback, which may take the target out' do
+    session = page(<<~HTML)
+      <!DOCTYPE html>
+      <script>
+        var log = [];
+        customElements.define('x-g', class extends HTMLElement {
+          disconnectedCallback() { log.push('gone'); document.getElementById('a').remove(); }
+        });
+      </script>
+      <div id=a><?start name="m"><x-g></x-g><?end></div><template for=m><b>new</b></template><p id=after>after</p>
+    HTML
+    expect(session.evaluate_script('log')).to eq(['gone'])
+    expect(session.evaluate_script('[document.getElementById("a"), document.querySelector("b"), document.getElementById("after").textContent]')).to eq([nil, nil, 'after'])
+  end
+
+  # (…HTML's "customized built-in" and "MathML text integration point" refusals, neither Chrome 159's)
+  it 'stays a template where it is a customized built-in, or its marker in a MathML token element' do
+    session = page(<<~HTML)
+      <!DOCTYPE html><script>customElements.define('x-t', class extends HTMLTemplateElement {}, {extends: 'template'})</script>
+      <p id=a><?marker name="m"></p><template is=x-t for=m>x</template><math><mi><?marker name="n"></mi></math><template for=n>y</template>
+    HTML
+    expect(html(session, '#a')).to eq('<?marker name="m"?>')
+    expect(html(session, 'mi')).to eq('<?marker name="n"?>')
+  end
+
   # (…HTML's text leaves the markers in, whatwg/html#13036: WPT, Chrome and WebKit take them out)
   it 'takes its markers out as the page ends within it' do
     session = page('<!DOCTYPE html><div id=a><?start name="m">old<?end></div><template for=m>new')
@@ -140,6 +197,21 @@ RSpec.describe 'template for' do
   it 'patches as its `shadowrootmode` attaches no shadow root' do
     session = page('<!DOCTYPE html><div id=a><?marker name="m"><template shadowrootmode=open>s</template><template shadowrootmode=open for=m>x</template></div>')
     expect(html(session, '#a')).to eq('x')
+  end
+
+  it 'finds its marker among thousands of one name' do
+    count   = 8000
+    session = page('<!DOCTYPE html><div id=t></div>')
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    got     = session.evaluate_script(<<~JS, count)
+      (() => {
+        const t = document.getElementById('t');
+        t.innerHTML = '<p><?marker name="m"></p>'.repeat(arguments[0]) + Array.from({length: arguments[0]}, (_, i) => `<template for=m>${i}</template>`).join('');
+        return [...t.children].every((p, i) => p.innerHTML === String(i));
+      })()
+    JS
+    expect(got).to be(true)
+    expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 2
   end
 
   it 'finds its marker among thousands' do

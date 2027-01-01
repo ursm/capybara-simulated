@@ -4,7 +4,7 @@ require 'capybara/simulated'
 require_relative 'support/session_teardown'
 
 # A `<?target data?>` in an HTML page is a processing instruction (HTML §13.2.5.72-77), where it was a comment: of a name that
-# starts with an ASCII letter and holds letters, digits, `-` and `_` alone, and not `xml` or `xml-stylesheet`. Chrome 159
+# starts with an ASCII letter or `_` and holds letters, digits, `-` and `_` alone, and not `xml` or `xml-stylesheet`. Chrome 159
 # has every answer here; Firefox 162 makes none in HTML, and a comment of each (`?php echo 1; ?`).
 RSpec.describe 'Processing instructions in HTML' do
   def page(body)
@@ -21,10 +21,10 @@ RSpec.describe 'Processing instructions in HTML' do
   end
 
   it 'makes one of a target and its data, ended by `?>` or `>`' do
-    expect(children('<?php echo $x; ?><?marker name="a"><?a-b_1?>')).to eq([
+    expect(children('<?php echo $x; ?><?marker name="a"><?_a-b_1?>')).to eq([
       [7, 'php', 'echo $x; '],
       [7, 'marker', 'name="a"'],
-      [7, 'a-b_1', '']
+      [7, '_a-b_1', '']
     ])
     expect(children('<?php $a->b ?>')).to eq([[7, 'php', '$a-'], [3, '#text', 'b ?>']])
   end
