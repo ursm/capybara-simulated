@@ -194,16 +194,16 @@ RSpec.describe 'Clipboard actions' do
       expect(session.evaluate_script("E('h').innerHTML")).to eq('<p id="hp">&nbsp;ghi</p><p id="hq">jkl</p>')
     end
 
-    # (…false: §8.2 "if there is no selection or the context is not editable, return false", where Chrome answers true,
-    # and Firefox for a caret)
+    # (…false where the context is not editable, as §8.2 has it and Firefox, where Chrome answers true; true at a caret in
+    # one that is, as both have it, where §8.2 has "if there is no selection" false — but a password's, Firefox's false)
     it 'cuts nothing with nothing to cut, its event fired all the same' do
       expect(script("selectPlain(); return document.execCommand('cut')")).to be(false)
       expect(events).to eq(['cut@plain'])
       script('log.length = 0;')
-      expect(script("E('ta').focus(); E('ta').setSelectionRange(2, 2); return document.execCommand('cut')")).to be(false)
+      expect(script("E('ta').focus(); E('ta').setSelectionRange(2, 2); return document.execCommand('cut')")).to be(true)
       expect(events).to eq(['cut@ta'])
       script('log.length = 0;')
-      expect(script("E('h').focus(); sel(E('hq').firstChild, 1, E('hq').firstChild, 1); return document.execCommand('cut')")).to be(false)
+      expect(script("E('h').focus(); sel(E('hq').firstChild, 1, E('hq').firstChild, 1); return document.execCommand('cut')")).to be(true)
       expect(events).to eq(['cut@hq'])
       expect(clipboard_text).to eq('input value')
     end

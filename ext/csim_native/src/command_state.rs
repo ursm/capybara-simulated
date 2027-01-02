@@ -161,7 +161,7 @@ fn query(q: &mut Terms<'_>, reads: Reads, what: u32, range: Range) -> Answer {
             }
         }
         Reads::List(list) => {
-            let state = q.list_state(range);
+            let state = q.reported_list_state(range);
             match what {
                 INDETERM => Answer::Flag(state == "mixed" || (state.starts_with("mixed ") && state.ends_with(list))),
                 STATE => Answer::Flag(state == list),

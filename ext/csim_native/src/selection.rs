@@ -232,13 +232,17 @@ pub(crate) fn caret_points(scope: &mut v8::PinScope<'_, '_>, cid: i32, value: v8
     (Some(s.focus()), connected)
 }
 
-// __dom.selectionHost(selection) -> the editing host the selection is all in where it is an element's `contenteditable` and
-// has not the focus — what selecting in it focuses — or undefined.
+// __dom.selectionHost(selection, from) -> the editing host the selection is all in where it is an element's `contenteditable` and
+// has not the focus — what selecting in it focuses, or the caret's move there from `from`, in another — or undefined.
 fn selection_host(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
     let (_, Some([start, end])) = caret_points(scope, cid, args.get(0)) else { return };
     let arena = realm(scope, cid);
     let Some(host) = arena.editing_root(start.0).filter(|&h| arena.get(h).is_some_and(|n| n.contenteditable_state() == Some(true))) else { return };
+    if crate::dom::nid_arg(scope, &args, 1).is_some_and(|from| realm(scope, cid).editing_root(from) == Some(host)) {
+        return;
+    }
+    let arena = realm(scope, cid);
     if arena.editing_root(end.0) == Some(host) && arena.realm_state(cid).and_then(|st| st.focus) != Some(host) {
         rv.set(crate::dom::node_value(scope, Some(host)));
     }
@@ -373,6 +377,12 @@ pub(crate) fn document_anchor(scope: &mut v8::PinScope<'_, '_>, cid: i32, value:
         return None;
     }
     Some((if s.backward { s.end.0 } else { s.start.0 }, s.start == s.end))
+}
+// …the nodes its range starts and ends in.
+pub(crate) fn document_ends(scope: &mut v8::PinScope<'_, '_>, cid: i32, value: v8::Local<'_, v8::Value>) -> Option<[NodeId; 2]> {
+    let sel = handle(scope, value)?;
+    let s = selected(scope, cid, sel)?;
+    in_document(realm(scope, cid), sel, s.start.0).then_some([s.start.0, s.end.0])
 }
 
 // The node the selection's range starts in, of a document's selection (its state object, as `document_anchor` takes it).

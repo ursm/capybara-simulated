@@ -155,19 +155,28 @@ impl Draft<'_, '_> {
         }
         Some(())
     }
-    // …in every `li` the selection's ends are in — `kept`: but those it is in one sublist of, which stays there (Chrome,
-    // Firefox, where the draft moves every one out).
-    fn normalize_items(&mut self, scope: &mut Scope<'_, '_>, kept: bool) -> Option<()> {
+    // …in the `li`s the selection's ends are in, out to the one that what is selected goes beside: those round that keep
+    // theirs (Chrome, Firefox).
+    fn normalize_items(&mut self, scope: &mut Scope<'_, '_>) -> Option<()> {
         let (start, end) = self.range();
         let items = self.ask(scope, |t| {
             let mut items: Vec<NodeId> = Vec::new();
-            for from in [start.0, end.0] {
-                let mut found: Vec<NodeId> = std::iter::once(from).chain(t.ancestors(from)).filter(|&n| t.is_html(n, &["li"]) && !items.contains(&n)).collect();
+            for (from, other) in [(start.0, end.0), (end.0, start.0)] {
+                let mut found: Vec<NodeId> = Vec::new();
+                for li in std::iter::once(from).chain(t.ancestors(from)).filter(|&n| t.is_html(n, &["li"])) {
+                    let (inner, holds_both) = (found.last().copied(), crate::editing::within(t.arena, li, other));
+                    let beside = inner.is_none_or(|inner| t.arena.parent_of(inner).is_some_and(|list| t.arena.parent_of(list) == Some(li)));
+                    if !holds_both || beside {
+                        found.push(li);
+                    }
+                    if holds_both && inner.is_some() {
+                        break;
+                    }
+                }
+                found.retain(|li| !items.contains(li));
                 found.reverse();
                 items.extend(found);
             }
-            let sublist = |t: &Terms<'_>, item: NodeId| t.children(item).iter().any(|&c| t.is_html(c, &LISTS) && [start.0, end.0].iter().all(|&end| crate::editing::within(t.arena, c, end)));
-            items.retain(|&item| !kept || !sublist(t, item));
             items
         });
         items.into_iter().try_for_each(|item| self.normalize_sublists(scope, item))
@@ -177,11 +186,16 @@ impl Draft<'_, '_> {
         let range = self.range();
         let disable = self.ask(scope, |t| t.list_state(range) == tag);
         let other = if tag == "ol" { "ul" } else { "ol" };
-        self.normalize_items(scope, !disable)?;
+        // (…a sublist left in the item it is in as that is made one of another list: Chrome, Firefox, where the draft moves
+        // every one out)
+        if disable {
+            self.normalize_items(scope)?;
+        }
         // (…the block-extended range, live as the lists of the other kind are changed)
         let range = self.range();
         let (start, end) = self.ask(scope, |t| {
-            let extended = t.block_extend(range);
+            let range = t.with_item(range);
+            let extended = if disable { t.block_extend(range) } else { t.block_extend(t.in_lists(range)) };
             Some(t.with_whole_lists(extended, other))
         })?;
         self.points.extend([start, end]);
@@ -238,14 +252,21 @@ impl Draft<'_, '_> {
             let range = extended(self);
             // (…but one that holds lists alone, theirs: Chrome, Firefox)
             let has_items = |t: &Terms<'_>, n: NodeId| t.children(n).iter().any(|&c| !t.is_html(c, &LISTS) && !t.is_between_items(c));
-            let lists = self.ask(scope, |t| t.contained_in(range, |t, n| t.is_html(n, &[other]) && t.is_editable_in(n, host) && has_items(t, n), false));
+            // (…nor the sublist of an item whose line alone is selected)
+            let selected = self.range();
+            let lists = self.ask(scope, |t| {
+                let selected = t.without_line_start(selected);
+                t.contained_in(range, |t, n| t.is_html(n, &[other]) && t.is_editable_in(n, host) && has_items(t, n) && t.reaches_into(selected, n), false)
+            });
             for list in lists {
-                let beside = self.ask(scope, |t| [-1, 1].iter().any(|&side| t.arena.sibling(list, side).is_some_and(|s| t.is_html(s, &[tag]) && t.is_editable(s))));
+                // (…the list before it left alone at a caret in its one item: Chrome, Firefox)
+                let [before, after] = self.ask(scope, |t| [-1, 1].map(|side| t.arena.sibling(list, side).filter(|&s| t.is_html(s, &[tag]) && t.is_editable(s))));
                 let children = self.children(scope, list);
-                if beside && !children.is_empty() {
+                let apart = before.filter(|&b| selected.0 == selected.1 && children.len() == 1 && self.ask(scope, |t| has_items(t, b)));
+                if (before != apart || after.is_some()) && !children.is_empty() {
                     let values = self.record_values(scope, &children);
                     self.split_parent(scope, &children)?;
-                    self.wrap(scope, &children, |t, n| t.is_html(n, &[tag]), |_, _| Some(None))?;
+                    self.wrap(scope, &children, |t, n| t.is_html(n, &[tag]) && Some(n) != apart, |_, _| Some(None))?;
                     self.restore_values(scope, &values)?;
                 } else {
                     self.set_tag_name(scope, list, tag)?;
@@ -256,7 +277,7 @@ impl Draft<'_, '_> {
         Some(self.ask(scope, |t| {
             let mut nodes = t.contained_in(range, |t, n| t.is_listed_in(n, host), true);
             nodes.retain(|&n| disable || !t.is_html(n, &LISTS) || t.parent_is_html(n, &LISTS));
-            nodes
+            if disable { nodes } else { t.with_items(nodes) }
         }))
     }
     fn disable_list(&mut self, scope: &mut Scope<'_, '_>, nodes: &mut VecDeque<NodeId>, tag: &str) -> Option<()> {
@@ -291,7 +312,7 @@ impl Draft<'_, '_> {
         }
         let values = self.record_values(scope, items);
         // (…the selection ending after them where it did after the list and a comment that was in it)
-        if moved { self.split_selected(scope, items)? } else { self.split_parent(scope, items)? }
+        if moved { self.split_selected(scope, items)? } else { self.split_lines_out(scope, items)? }
         self.unlist(scope, items)?;
         self.restore_values(scope, &values)
     }
@@ -317,10 +338,13 @@ impl Draft<'_, '_> {
             }
             if self.is_html(scope, next, &["p", "div"]) {
                 nodes.pop_front();
-                let item = self.set_tag_name(scope, next, "li")?;
-                let dir = self.ask(scope, |t| t.arena.get(item).and_then(|n| n.plain_attr("dir")).map(|dir| dir.encode_utf16().collect()));
-                directed.push((item, dir));
-                items.push(item);
+                // (…each line of it an item: Chrome, Firefox, where the draft makes one of them all)
+                for line in self.lines_apart(scope, next)? {
+                    let item = self.set_tag_name(scope, line, "li")?;
+                    let dir = self.ask(scope, |t| t.arena.get(item).and_then(|n| n.plain_attr("dir")).map(|dir| dir.encode_utf16().collect()));
+                    directed.push((item, dir));
+                    items.push(item);
+                }
             } else if self.ask(scope, |t| t.is_html(next, &["li", "ol", "ul"]) || t.parent_is_html(next, &LISTS) && t.is_between_items(next)) {
                 // (…what is between the items of a list among them)
                 nodes.pop_front();
@@ -386,6 +410,39 @@ impl Draft<'_, '_> {
         }
         Some(())
     }
+    // `block` split into one of each line that a `<br>` right in it ends, but where it holds blocks: the blocks, those `<br>`s gone
+    // but the ones that are all of their line.
+    fn lines_apart(&mut self, scope: &mut Scope<'_, '_>, block: NodeId) -> Option<Vec<NodeId>> {
+        let children = self.children(scope, block);
+        let (ending, starts) = self.ask(scope, |t| {
+            let (mut ending, mut starts) = (Vec::new(), Vec::new());
+            if children.iter().any(|&c| t.is_html(c, &["br"])) && children.iter().all(|&c| t.is_inline(c) || !t.arena.is_element(c)) {
+                // (…whether the line shows something, and the `<br>` that ended the one before it, where nothing yet follows it)
+                let (mut shown, mut ended): (bool, Option<NodeId>) = (false, None);
+                for &child in &children {
+                    let br = t.is_html(child, &["br"]);
+                    if !br && !t.is_visible(child) {
+                        continue;
+                    }
+                    starts.extend(ended.take().and_then(|at| t.arena.sibling(at, 1)));
+                    if br {
+                        ending.extend(shown.then_some(child));
+                        ended = Some(child);
+                    }
+                    shown = !br;
+                }
+            }
+            (ending, starts)
+        });
+        let mut lines = Vec::new();
+        for start in starts {
+            self.part(scope, block, start)?;
+            lines.extend(self.sibling(scope, block, -1));
+        }
+        lines.push(block);
+        ending.into_iter().try_for_each(|br| self.remove(scope, br))?;
+        Some(lines)
+    }
     // ── indentation ──────────────────────────────────────────────────────────────────────────────────────────────────
 
     // The nodes of a list a command takes, but for the white space and the comments before the first item and after the
@@ -425,11 +482,16 @@ impl Draft<'_, '_> {
     }
     // "indent"
     pub(crate) fn indent(&mut self, scope: &mut Scope<'_, '_>) -> Option<()> {
-        let nodes = self.blocks(scope, |t, n| t.allowed_in(n, "div") || t.allowed_in(n, "ol"));
+        let (range, host) = (self.range(), self.edit.host);
         // (…an item with the sublists it holds, and a sublist's items in it: Chrome, Firefox, where the draft moves the
         // sublists out first)
-        let range = self.range();
-        let mut nodes = VecDeque::from(self.ask(scope, |t| t.itemed(&nodes, range)));
+        let mut nodes = VecDeque::from(self.ask(scope, |t| {
+            let range = t.with_item(range);
+            let extended = t.block_extend(range);
+            let nodes = t.blocks_in(extended, host, |t, n| t.allowed_in(n, "div") || t.allowed_in(n, "ol"));
+            let lines = t.line_extend(range);
+            t.itemed(&nodes, range, lines)
+        }));
         while !nodes.is_empty() {
             let list = self.run(scope, &mut nodes, |_, _, _, _| true);
             // (…the white space beside the blocks at their ends left out: Chrome, Firefox)
@@ -539,9 +601,10 @@ impl Draft<'_, '_> {
     }
     // "outdent"
     pub(crate) fn outdent(&mut self, scope: &mut Scope<'_, '_>) -> Option<()> {
-        self.normalize_items(scope, false)?;
+        self.normalize_items(scope)?;
         let (range, host) = (self.range(), self.edit.host);
         let nodes = self.ask(scope, |t| {
+            let range = t.with_item(range);
             let extended = t.block_extend(range);
             let nodes = t.blocks_in(extended, host, |t, n| {
                 !t.has_descendant(n, |t, d| t.is_editable(d)) || t.is_html(n, &LISTS) || (t.is_html(n, &["li"]) && t.parent_is_html(n, &LISTS))
@@ -566,6 +629,26 @@ impl Draft<'_, '_> {
             self.take_out(scope, &items)?;
         }
         Some(())
+    }
+    // The first item of a list, out of it: into the list that is in, or on a line of its own there.
+    pub(crate) fn out_of_list(&mut self, scope: &mut Scope<'_, '_>, item: NodeId) -> Option<()> {
+        let values = self.record_values(scope, &[item]);
+        let (first, last) = self.with_blank_edges(scope, item, item)?;
+        let list = self.parent(scope, item)?;
+        let last = if self.sibling(scope, last, 1).is_none() { last } else { item };
+        let children = self.children(scope, list);
+        let at = |node: NodeId| children.iter().position(|&c| c == node);
+        self.split_parent(scope, &children[at(first)?..=at(last)?])?;
+        self.restore_values(scope, &values)?;
+        self.fix_disallowed_ancestors(scope, item).map(|_| ())
+    }
+    // The line of `first`, out of the quotation it is in, the white space before it there gone.
+    pub(crate) fn out_of_quotation(&mut self, scope: &mut Scope<'_, '_>, first: NodeId) -> Option<()> {
+        while let Some(blank) = self.sibling(scope, first, -1) {
+            self.remove(scope, blank)?;
+        }
+        let nodes: Vec<NodeId> = std::iter::successors(Some(first), |&n| realm(scope, self.edit.cid).sibling(n, 1)).collect();
+        self.outdent_nodes(scope, &nodes)
     }
     // Whether `node` is what a list holds, but another list.
     fn is_item(&mut self, scope: &mut Scope<'_, '_>, node: NodeId) -> bool {
@@ -648,6 +731,11 @@ impl Draft<'_, '_> {
             let holder = |&n: &NodeId| Some((n, std::iter::once(n).chain(t.ancestors(n)).find(|&a| t.is_html(a, &[name]) && t.is_editable(a))?));
             nodes.iter().filter_map(holder).collect()
         });
+        // (…those of the lines right in the host)
+        let host = self.edit.host;
+        let bare: HashSet<NodeId> = self.ask(scope, |t| {
+            nodes.iter().copied().filter(|&n| t.arena.parent_of(n) == Some(host) && !t.is_single_line_container(n)).collect()
+        });
         let values = self.record_values(scope, &nodes);
         // (…a line's together, where the draft has each node on its own, a line of its own then: Chrome, Firefox)
         let mut lines = VecDeque::from(nodes.clone());
@@ -697,6 +785,12 @@ impl Draft<'_, '_> {
             let same = |t: &mut Terms<'_>, n: NodeId| made.contains(&(n, was)) && t.is_html(n, &[name]);
             let block = self.wrap(scope, &lines, same, |d, scope| Some(Some(d.element(scope, name))))?;
             if let Some(block) = block {
+                // (…the comments before a line that was in no element left out of it: Chrome, Firefox)
+                let children = if bare.contains(&first) { self.children(scope, block) } else { Vec::new() };
+                let comments = self.ask(scope, |t| children.iter().take_while(|&&n| t.is_comment(n)).count());
+                for &comment in children[..comments].iter().filter(|_| comments < children.len()) {
+                    self.insert_before(scope, comment, block)?;
+                }
                 let block = self.fix_disallowed_ancestors(scope, block)?;
                 made.extend(joins.then_some((block, was)));
             } else {
@@ -1141,11 +1235,10 @@ impl Terms<'_> {
         Some(items).filter(|items| !items.is_empty() && items.iter().all(|&n| self.is_html(n, &["li"])))
     }
     // The nodes to indent of `nodes`, for the selection `range`: the item one is in, where that has sublists, for what it
-    // holds; and the items of a list for it, where it is a sublist, or the selection is on the line of an item with
-    // sublists.
-    fn itemed(&self, nodes: &[NodeId], (start, end): Range) -> Vec<NodeId> {
-        let item = |at: NodeId| std::iter::once(at).chain(self.ancestors(at)).find(|&n| self.is_html(n, &["li"]));
-        let line = item(start.0).filter(|&li| item(end.0) == Some(li) && self.children(li).iter().any(|&c| self.is_html(c, &LISTS)));
+    // holds; and the items of a list for it, where it is a sublist, or its lines are not all among those the selection is
+    // on, `lines` (Chrome, Firefox).
+    fn itemed(&self, nodes: &[NodeId], (start, end): Range, lines: Range) -> Vec<NodeId> {
+        let in_part = |n: NodeId| self.is_html(n, &LISTS) && [start.0, end.0].iter().any(|&at| crate::editing::within(self.arena, n, at)) && !self.is_contained(n, lines);
         let sublist = |n: NodeId| self.is_html(n, &LISTS) && self.parent_is_html(n, &["li"]);
         let mut found: Vec<NodeId> = Vec::new();
         for &node in nodes {
@@ -1154,12 +1247,49 @@ impl Terms<'_> {
             }
             let item = self.arena.parent_of(node).filter(|&p| self.is_html(p, &["li"]) && self.is_editable(p) && self.children(p).iter().any(|&c| sublist(c)));
             match item {
-                _ if sublist(node) || line.is_some_and(|li| self.arena.parent_of(li) == Some(node)) => found.extend(self.children(node).iter().copied().filter(|&n| self.is_html(n, &["li", "ol", "ul"]))),
+                _ if sublist(node) || in_part(node) => found.extend(self.children(node).iter().copied().filter(|&n| self.is_html(n, &["li", "ol", "ul"]))),
                 Some(item) => found.push(item),
                 None => found.push(node),
             }
         }
         found
+    }
+    // A selection of a list, from right before it to right after, as one of what it holds.
+    fn in_lists(&self, (start, end): Range) -> Range {
+        let listed = |n: &NodeId| self.is_html(*n, &["li", "ol", "ul"]);
+        if start == end {
+            return (start, end);
+        }
+        let mut inside = (start, end);
+        while let Some(n) = self.child(inside.0).filter(listed) {
+            inside.0 = (n, 0);
+        }
+        while let Some(n) = self.child_before(inside.1).filter(listed) {
+            inside.1 = (n, self.length(n));
+        }
+        if crate::ranges::compare_points(self.arena, inside.0, inside.1) == Some(std::cmp::Ordering::Greater) { (start, end) } else { inside }
+    }
+    // The nodes `nodes` a list is made of, those of an item's own line — one the selection takes with some of its sublist, or
+    // on from that — the item instead, and what is selected of its sublists before it.
+    fn with_items(&self, nodes: Vec<NodeId>) -> Vec<NodeId> {
+        let item = |n: NodeId| {
+            let listed = self.is_html(n, &["li", "ol", "ul"]) || self.parent_is_html(n, &LISTS);
+            self.item_round(n).filter(|&li| !listed && self.is_editable(li) && self.parent_is_html(li, &LISTS))
+        };
+        let items: HashSet<NodeId> = nodes.iter().filter_map(|&n| item(n)).collect();
+        if items.is_empty() {
+            return nodes;
+        }
+        let mut seen = HashSet::new();
+        let mut found: Vec<(usize, NodeId)> = nodes.into_iter().map(|n| item(n).unwrap_or(n)).filter(|&n| seen.insert(n)).map(|n| (self.ancestors(n).filter(|a| items.contains(a)).count(), n)).collect();
+        found.sort_by_key(|&(depth, _)| std::cmp::Reverse(depth));
+        found.into_iter().map(|(_, n)| n).collect()
+    }
+    // Whether the range from `start` to `end` takes some of what `list` holds.
+    pub(crate) fn reaches_into(&self, (start, end): Range, list: NodeId) -> bool {
+        use std::cmp::Ordering;
+        crate::ranges::compare_points(self.arena, start, (list, self.length(list))) != Some(Ordering::Greater)
+            && crate::ranges::compare_points(self.arena, end, (list, 0)) != Some(Ordering::Less)
     }
     fn is_styled(&self, id: NodeId) -> bool {
         self.arena.get(id).is_some_and(|n| n.plain_attr("style").is_some())
@@ -1224,7 +1354,7 @@ impl Terms<'_> {
         self.is_comment(id) || self.is_blank(id)
     }
     // The end of the last item of the list a place in an item is after, with nothing shown after the place there, nor between.
-    fn end_of_last_item(&self, (item, offset): Point) -> Option<Point> {
+    pub(crate) fn end_of_last_item(&self, (item, offset): Point) -> Option<Point> {
         let last = |id: NodeId, tags: &[&str]| self.children(id).iter().rev().copied().find(|&n| !self.is_between_items(n)).filter(|&n| self.is_html(n, tags));
         let list = last(item, &LISTS).filter(|&list| self.arena.child_index(list) < offset as usize)?;
         last(list, &["li"]).map(|n| (n, self.length(n)))

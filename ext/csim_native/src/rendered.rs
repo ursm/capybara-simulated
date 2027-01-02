@@ -1375,6 +1375,11 @@ fn block_display(arena: &RealmArena, id: NodeId) -> bool {
 pub(crate) fn is_block_level(arena: &RealmArena, id: NodeId) -> bool {
     primary_style(arena, id).is_some_and(|s| matches!(s.get_box().clone_display().outside(), DisplayOutside::Block))
 }
+// Does an edge of `id` end a line — one of a block-level box, or of a table's part, a cell or its caption?
+pub(crate) fn is_line_apart(arena: &RealmArena, id: NodeId) -> bool {
+    let outside = primary_style(arena, id).map(|s| s.get_box().clone_display().outside());
+    matches!(outside, Some(DisplayOutside::Block | DisplayOutside::InternalTable | DisplayOutside::TableCaption))
+}
 // Is `id` inline-level — its computed `display` an outer inline (no box of a block, a table's part, a flex or grid
 // container's own)? None where it has no style (none rendered).
 pub(crate) fn is_inline_level(arena: &RealmArena, id: NodeId) -> Option<bool> {
@@ -1386,6 +1391,14 @@ pub(crate) fn is_atomic_inline(arena: &RealmArena, id: NodeId) -> bool {
     primary_style(arena, id).is_some_and(|s| {
         let display = s.get_box().clone_display();
         matches!(display.outside(), DisplayOutside::Inline) && matches!(display.inside(), DisplayInside::FlowRoot | DisplayInside::Flex | DisplayInside::Grid | DisplayInside::Table)
+    })
+}
+// Has `id` a border or padding, what gives an empty inline element's line a box (CSS 2.1 §9.4.2)?
+pub(crate) fn has_edges(arena: &RealmArena, id: NodeId) -> bool {
+    primary_style(arena, id).is_some_and(|s| {
+        let p = s.get_padding();
+        let padded = [&p.padding_top, &p.padding_right, &p.padding_bottom, &p.padding_left].iter().any(|w| w.0.to_length().is_none_or(|l| l.px() != 0.0));
+        padded || crate::walk::used_borders(&s).iter().any(|&w| w > 0.0)
     })
 }
 // Is `id` floated — a flex or grid item is not, whatever its `float` — or absolutely positioned?

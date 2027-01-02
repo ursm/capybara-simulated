@@ -344,11 +344,36 @@
 - Backspace at the start of a line leaves the non-editable element that ends the line before (a mention, a tag) and joins the two
   lines beside it; it deleted the element too. Delete before a block that starts with one does likewise.
 - A `clip-path` of an SVG text takes a click away between characters that are placed apart.
+- `insertOrderedList`, `insertUnorderedList` and `outdent` leave a sublist in the `<li>` that holds it, where it was moved out to be
+  its sibling. `indent` with the caret in an item of several lines indents the item in its list, not the list in a `<blockquote>`.
+  An item taken out of a list keeps its `<br>` before the rest of the list, and `queryCommandIndeterm` is false for an item and its sublist.
 - `insertOrderedList` and `insertUnorderedList` in a list that holds no item (`<ul><p>`) make it one of the other kind.
 - `insertUnorderedList` and `outdent` keep the comments beside the items they take out in the list that stands, and drop them where none does;
   a selection of a comment alone changes nothing. A comment beside what they make a list of stays outside it.
   The selection stays on the items it was on, one that ended right after the list too, and a comment before a `<br>` makes no empty item.
 - Backspace or Delete over a selection that holds nothing collapses it, so that the next one deletes: it did nothing, however often.
+- **Backspace at the start of a line that is alone in a quotation or a nested list takes it out of that first**, and joins it to the line
+  before when pressed again, as in Firefox.
+- **Enter in a `<blockquote>`, a `<section>` or another such block with bare text makes paragraphs in it**, where it broke the block in two;
+  in a `<form>` it puts a `<br>`; and at the end of a line that ends in a link the new line has none of the elements round that link.
+- Shift + Enter at a link's edge breaks the line in the link, and what is typed next is out of it. One over a whole `<b>` stays in it.
+- Deleting the last of a bold line in a `contenteditable="plaintext-only"` host leaves its `<b>`, so that what is typed there later is bold.
+- The arrow keys and Control + Backspace stop at a table cell's edge, where they went past the first character of the next cell, or did
+  nothing; and Backspace takes back the empty line Enter made at the start of a cell.
+- The arrow keys pass over what is not editable in a non-editable block or table cell of an editing host, where they went into it and
+  what was typed next was lost; they go into an editing host in such a block and out of it again, the focus with the caret, as in Chrome.
+- A deletion across table cells leaves a non-editable one as it is; and a space beside an `inline-block` or an inline table that holds
+  blocks is one the arrow keys stop at, and Backspace and Delete delete.
+- Enter in a list item of several paragraphs leaves a line to type on in each part; bold taken off a line keeps the `<br>` that ends it; and
+  a command over a selection that ends after a mention leaves that selected.
+- A Backspace or a Delete that deletes nothing fires `beforeinput` alone, with no `input`.
+- `insertOrderedList` and `insertUnorderedList` make an item of each line of a `<p>` or a `<div>` broken by `<br>`s, and their state is
+  false for a selection that ends at the start of the block after the list.
+- `execCommand` does nothing, and returns false, where the selection ends in a `contenteditable="false"` element.
+- `execCommand('cut')` with nothing selected in a text control or an editing host returns true.
+- `execCommand('createLink')` over all the text of a link gives that link the address; with `styleWithCSS`, a style joins the `<span>` beside
+  it that has it; `formatBlock` leaves the comments before a line out of the block; and typing over a selection of several blocks keeps
+  the styles of the text it joins.
 
 ### Navigation
 

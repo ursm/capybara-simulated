@@ -344,6 +344,48 @@ RSpec.describe "execCommand's draft algorithms" do
     ['<ul><li>a<ul><li>b[]</li><li>c</li></ul></li></ul>', [['insertOrderedList']], '<ul><li>a<ol><li>b</li></ol><ul><li>c</li></ul></li></ul>', 'CF'],
     ['<ol><ol><li>[a]</li></ol></ol>', [['insertUnorderedList']], '<ol><ul><li>a</li></ul></ol>', 'CF']
   )
+  # (…over the draft, which moves every sublist out of its item first)
+  shapes(
+    'leaves a sublist in its item as that is made one of another list, and changes its kind where the selection reaches into it',
+    ['<ul><li>[a]<ul><li>b</li></ul></li><li>c</li></ul>', [['insertOrderedList']], '<ol><li>a<ul><li>b</li></ul></li></ol><ul><li>c</li></ul>', 'C'],
+    ['<ul><li>a<ul><li>b</li></ul>[x]</li><li>c</li></ul>', [['insertOrderedList']], '<ol><li>a<ul><li>b</li></ul>x</li></ol><ul><li>c</li></ul>', 'C'],
+    ['<ol><li>[a<ul><li>b]</li></ul></li><li>c</li></ol>', [['insertUnorderedList']], '<ul><li>a<ul><li>b</li></ul></li></ul><ol><li>c</li></ol>', 'CF'],
+    ['<ul><li>[a<ul><li>b]</li><li>c</li></ul></li><li>d</li></ul>', [['insertOrderedList']], '<ol><li>a<ol><li>b</li></ol><ul><li>c</li></ul></li></ol><ul><li>d</li></ul>', 'C'],
+    ['<ul><li>a<ul><li>[b</li></ul>c]</li><li>d</li></ul>', [['insertOrderedList']], '<ol><li>a<ol><li>b</li></ol>c</li></ol><ul><li>d</li></ul>', 'C'],
+    ['<ol><li>[a<ul><li>b</li></ul></li><li>c]</li></ol>', [['insertUnorderedList']], '<ul><li>a<ul><li>b</li></ul></li><li>c</li></ul>', 'CF'],
+    ['<ul><li>{<ul><li>b</li></ul>}x</li><li>c</li></ul>', [['insertOrderedList']], '<ul><li><ol><li>b</li></ol>x</li><li>c</li></ul>', 'CF']
+  )
+  shapes(
+    'outdents an item within the sublist it is in, which stays in its item',
+    ['<ul><li>x<ul><li>p</li><ul><li>[]a</li></ul></ul></li><li>c</li></ul>', [['outdent']], '<ul><li>x<ul><li>p</li><li>a</li></ul></li><li>c</li></ul>', 'CF'],
+    ['<ul><li>x<ul><li>p</li><ul><li>[]a</li><li>b</li></ul></ul>y</li></ul>', [['outdent']], '<ul><li>x<ul><li>p</li><li>a</li><ul><li>b</li></ul></ul>y</li></ul>', 'CF']
+  )
+  shapes(
+    'indents the item of a list whose lines are not all selected, or whose sublist it holds, in a list, and not the list in a quotation',
+    ['<ul><li>f<br>[]g</li></ul>', [['indent']], '<ul><ul><li>f<br>g</li></ul></ul>', 'CF'],
+    ['<ul><li>q<br>fo[o</li><li>g]h</li></ul>', [['indent']], '<ul><ul><li>q<br>foo</li><li>gh</li></ul></ul>', 'CF'],
+    ['<ul><li>[f</li><li>h]<ul><li>g</li></ul></li></ul>', [['indent']], '<ul><ul><li>f</li><li>h<ul><li>g</li></ul></li></ul></ul>', 'CF'],
+    ['<ul><li>k</li><li>[f<br>]g</li></ul>', [['indent']], '<ul><li>k</li><ul><li>f<br>g</li></ul></ul>', 'CF'],
+    ['<ul><li>[f<br>g]</li></ul>', [['indent']], '<blockquote><ul><li>f<br>g</li></ul></blockquote>', 'F']
+  )
+  shapes(
+    'keeps the `<br>` that ends the line of an item taken out of its list before the rest of it',
+    ['<ol><li>[]a<br></li><li>b</li></ol>', [['insertOrderedList']], 'a<br><ol><li>b</li></ol>', 'CF'],
+    ['<ol><li>b[c</li><li>e]<br></li><li>d</li></ol>', [['outdent']], 'bc<br>e<br><ol><li>d</li></ol>', 'CF']
+  )
+  shapes(
+    'makes a list of its own, and none of the one before it, of a list of one item the caret is in',
+    ['<ol><li>x</li></ol><ul><li>[]a</li></ul>', [['insertOrderedList']], '<ol><li>x</li></ol><ol><li>a</li></ol>', 'CF'],
+    ['<ol><li>x</li></ol><ul><li>[]a</li></ul><ol><li>y</li></ol>', [['insertOrderedList']], '<ol><li>x</li></ol><ol><li>a</li><li>y</li></ol>', 'C'],
+    ['<ol><li>x</li></ol><ul><li>[a]</li></ul>', [['insertOrderedList']], '<ol><li>x</li><li>a</li></ol>', 'C'],
+    ['<ul> <li>b[]</li> <li>c</li> </ul>', [['insertOrderedList'], ['insertUnorderedList']], '<ul> <li>b</li> <li>c</li> </ul>', '']
+  )
+  shapes(
+    'takes a caret after a `<br>` alone on its line to be on that line',
+    ['<br>{}', [['insertOrderedList']], '<ol><li><br></li></ol>', 'CF'],
+    ['<div><br>{}</div>', [['insertOrderedList']], '<div><ol><li><br></li></ol></div>', 'CF'],
+    ['<br>{}<p>x</p>', [['formatBlock', 'p']], '<p><br></p><p>x</p>', 'F']
+  )
   shapes(
     'indents an item without taking the one before it apart, and outdents it back',
     ['<ul><li>a<ul><li>b</li></ul></li><li>c[]</li></ul>', [['indent']], '<ul><li>a<ul><li>b</li></ul></li><ul><li>c</li></ul></ul>', 'CF'],
@@ -635,15 +677,15 @@ RSpec.describe "execCommand's draft algorithms" do
   )
   shapes(
     'keeps the selection on what it is round as a list beside one of its ends, or the items before one, go out of theirs',
-    ['<ul><li>a{<ul><li>b</li></ul>}<!--a--></li><li>d</li></ul>', [%w[insertOrderedList]], '<ul><li>a</li><ol><li>b</li></ol><!--a--><li>d</li></ul>'],
+    ['<ul><li>a{<ul><li>b</li></ul>}<!--a--></li><li>d</li></ul>', [%w[insertOrderedList]], '<ul><li>a<ol><li>b</li></ol><!--a--></li><li>d</li></ul>'],
     ['<ul><li>c<ul><li>d</li></ul>{<!--a--></li><li>e]</li></ul>', [%w[outdent], %w[insertText Q]], '<ul><li>c</li><ul><li>d</li></ul>Q</ul>'],
     ["<ul><li>c<ul><li>d</li></ul>{}\n</li><li>e</li></ul>", [%w[outdent], %w[insertText Q]], '<ul><li>c</li><ul><li>d</li></ul>Q<li>e</li></ul>'],
-    ["<ol><li>d<ol><li>e</li></ol>\n{</li><li>f]</li></ol>", [%w[insertUnorderedList], %w[insertUnorderedList]], "<ol><li>d</li><ol><li>e</li></ol>\n</ol>f"],
+    ["<ol><li>d<ol><li>e</li></ol>\n{</li><li>f]</li></ol>", [%w[insertUnorderedList], %w[insertUnorderedList]], "<ul><li>d<ol><li>e</li></ol>\n</li><li>f</li></ul>"],
     ["<ul><li>a<ul><li>b</li><li>[d</li></ul>\n}</li><li>c</li></ul>", [%w[insertUnorderedList], %w[insertText Q]], "<ul><li>a</li><ul><li>b</li></ul><li>Q</li>\n<li>c</li></ul>"],
     ['<ol><li>c[<ul><li>d</li></ul><!--a-->}</li><li>e</li></ol>', [%w[outdent], %w[insertText Q]], 'cQ<ol><!--a--><li>e</li></ol>'],
     ["<ol><li>[c<ul><li>d</li></ul>\n}</li><li>e</li></ol>", [%w[outdent], %w[delete]], "<br><ol>\n<li>e</li></ol>"],
     ["<ul><li>{a<ul><li>b<ul><li>c</li></ul>\n</li></ul>}</li><li>d</li></ul>", [%w[outdent]], "a<ul><li>b<ul><li>c</li></ul>\n</li><li>d</li></ul>"],
-    ['<ul><li>c<ol><li>d</li></ol><!--a-->{</li><li>]e</li></ul>', [%w[insertUnorderedList], %w[insertText Q]], '<ul><li>c</li><ol><li>d</li></ol><li>Qe</li></ul>'],
+    ['<ul><li>c<ol><li>d</li></ol><!--a-->{</li><li>]e</li></ul>', [%w[insertUnorderedList], %w[insertText Q]], '<ul><li>c<ol><li>d</li></ol><!--a-->Qe</li></ul>', 'F'],
     ['<ul><li>b</li>{<li>c</li>}</ul>', [%w[insertOrderedList], %w[insertText Q]], '<ul><li>b</li></ul><ol><li>Q</li></ol>', 'CF'],
     ['<ul><li>b</li>{<li>c</li></ul>}', [%w[insertOrderedList], %w[insertText Q]], '<ul><li>b</li></ul><ol><li>Q</li></ol>', 'CF'],
     ['<ul><li>b</li>{<li>c</li><!--a--></ul>}', [%w[outdent], %w[insertText Q]], '<ul><li>b</li><!--a--></ul>Q']
@@ -903,6 +945,164 @@ RSpec.describe "execCommand's draft algorithms" do
     ['<p><b>{<br>ab</b></p><p><b>]x</b></p>', [['insertText', 'q']], '<p><b>qx</b></p>', 'CF']
   )
 
+  # …measured 2027-01-01, those from here to the next date.
+  # (…the draft, where Chrome joins it to the line before)
+  shapes(
+    'takes a block that starts with the caret out of the quotations and lists it is alone in',
+    ['foo<blockquote><p>[]bar</p></blockquote>', [['delete']], 'foo<p>bar</p>', 'F'],
+    ['foo<blockquote><blockquote>[]bar</blockquote></blockquote>x', [['delete']], 'foo<blockquote>bar</blockquote>x', 'F'],
+    ['<div>foo<blockquote><p>[]bar</p></blockquote></div>', [['delete']], '<div>foo<p>bar</p></div>', 'F'],
+    ['<ul><li>a</li><ul><li><b>[]b</b></li></ul></ul>', [['delete']], '<ul><li>a</li><li><b>b</b></li></ul>', 'F'],
+    ['<ul><li>a</li><ol><li>[]b</li></ol></ul>', [['delete']], '<ul><li>a</li><li>b</li></ul>', 'F'],
+    ['<ul><li>foo<ul><ul><li>[]bar</li></ul></ul></li></ul>', [['delete']], '<ul><li>foo<ul><li>bar</li></ul></li></ul>', 'F'],
+    ['<ul><li>a</li><ul><li>[]b<ul><li>c</li></ul></li></ul></ul>', [['delete']], '<ul><li>a</li><li>b<ul><li>c</li></ul></li></ul>', 'F']
+  )
+  # (…the draft, where Chrome breaks it beside the link; the text typed out of the link as both have it at its edge)
+  shapes(
+    "breaks a line at a link's edge in the link, and types after it out of it",
+    ['<a href=x>foo[]</a>bar', [['insertLineBreak'], ['insertText', 'Q']], '<a href="x">foo<br></a>Qbar', 'F'],
+    ['<a href=x><b>foo[]</b></a>bar', [['insertLineBreak'], ['insertText', 'Q']], '<a href="x"><b>foo<br></b></a>Qbar', 'F'],
+    ['foo<a href=x>[]bar</a>', [['insertLineBreak'], ['insertText', 'Q']], 'foo<a href="x"><br></a>Q<a href="x">bar</a>', 'F'],
+    ['<p><a href=x>foo[]</a></p>', [['insertLineBreak'], ['insertText', 'Q']], '<p><a href="x">foo<br></a>Q</p>', 'F'],
+    ['<p><a href=x>foo[]</a></p>', [['insertLineBreak'], ['delete'], ['insertText', 'Q']], '<p><a href="x">foo</a>Q</p>', 'F'],
+    ['<pre><a href=x>foo[]</a>bar</pre>', [['insertLineBreak'], ['insertText', 'Q']], '<pre><a href="x">foo<br></a>Qbar</pre>', 'F'],
+    ['<p><a href=x>[foo]</a>bar</p>', [['insertLineBreak'], ['insertText', 'Q']], '<p><br>Qbar</p>', 'CF']
+  )
+  # (…the draft, where Firefox breaks it out of the element)
+  shapes(
+    'breaks a line over a whole element in it',
+    ['<p>foo{<b>bar</b>}baz</p>', [['insertLineBreak'], ['insertText', 'Q']], '<p>foo<b><br>Q</b>baz</p>', 'C'],
+    ['<p>foo{<b><u>bar</u></b>}baz</p>', [['insertLineBreak'], ['insertText', 'Q']], '<p>foo<b><u><br>Q</u></b>baz</p>', 'C'],
+    ['<p>{<b>foo</b></p><p>b]c</p>', [['insertLineBreak'], ['insertText', 'Q']], '<p><b><br>Q</b>c</p>', 'C']
+  )
+  # (…the draft too, where Firefox keeps them)
+  shapes(
+    'leaves the elements round a link in the paragraph it ends',
+    ['<p><b><a href=foo>foo[]</a></b></p>', [['insertParagraph'], ['insertText', 'x']], '<p><b><a href="foo">foo</a></b></p><p>x</p>', 'C'],
+    ['<p><b>k<a href=foo>foo[]</a></b></p>', [['insertParagraph'], ['insertText', 'x']], '<p><b>k<a href="foo">foo</a></b></p><p>x</p>', 'C']
+  )
+  # (…as a deletion does: the draft and Chrome, which writes a `<span>`)
+  shapes(
+    'keeps the styles its own block gave the text a typed one joins to it',
+    ['<p>fo[o</p><p style="color:red">b]ar</p>', [['styleWithCSS', 'true'], ['insertText', 'x']], '<p>fox<span style="color: red;">ar</span></p>', 'C'],
+    ['<p>fo[o</p><p style="font-weight:bold">b]ar</p>', [['insertText', 'x']], '<p>fox<b>ar</b></p>', ''],
+    ['<p>fo[o</p><p style="color:red">b]ar</p>', [['insertLineBreak']], '<p>fo<br><font color="#ff0000">ar</font></p>', '']
+  )
+  shapes(
+    'keeps no style of what is joined to the line of a list item, nor the colour of a link in it',
+    ['<ul><li>a[b</li><li style="color:red">c]d</li></ul>', [['insertText', 'x']], '<ul><li>axd</li></ul>', 'CF'],
+    ['<ul><li>a</li></ul><p style="color:red">[]d</p>', [['delete']], '<ul><li>ad</li></ul>', 'CF'],
+    ['<p>a</p><p style="color:red">{}<a href="/u">l</a></p>', [['delete']], '<p>a<a href="/u">l</a></p>', 'CF'],
+    ['<p>a</p><p style="color:red">[]d<a href="/u">l</a></p>', [['delete']], '<p>a<font color="#ff0000">d</font><a href="/u">l</a></p>', '']
+  )
+  # (…the draft, where Chrome goes up to it)
+  shapes(
+    'does nothing where the selection ends in a non-editable part of the host',
+    ['fo[o<span contenteditable=false>b]ar</span>baz', [['bold']], 'foo<span contenteditable="false">bar</span>baz', 'F'],
+    ['fo[o<span contenteditable=false>b]ar</span>baz', [['delete']], 'foo<span contenteditable="false">bar</span>baz', 'F'],
+    ['fo[o<span contenteditable=false>b]ar</span>baz', [['insertText', 'Q']], 'foo<span contenteditable="false">bar</span>baz', 'F'],
+    ['fo[o<span contenteditable=false>b]ar</span>baz', [['insertOrderedList']], 'foo<span contenteditable="false">bar</span>baz', 'F']
+  )
+  # (…the draft has an end in an editing host there editable: Chrome)
+  shapes(
+    'takes its selection up to a non-editable part whose own editing host it ends in',
+    ['ab[c<span contenteditable=false>d<b contenteditable>e]f</b></span>gh', [['insertText', 'x']], 'abx<span contenteditable="false">d<b contenteditable="">ef</b></span>gh', 'C']
+  )
+  shapes(
+    'keeps the selection past a mention it ends after',
+    ['<p>[b<span contenteditable=false>@m</span>]x</p>', [['bold'], ['insertText', 'q']], '<p><b>q</b>x</p>', 'CF']
+  )
+  # (…the draft)
+  shapes(
+    'joins a style as CSS to the `<span>` beside it that says it, and puts a line round what says another',
+    ['fo[o]<span style=font-weight:bold>bar</span>baz', [['bold']], 'fo<span style="font-weight:bold">obar</span>baz', 'F'],
+    ['fo[o<span style=font-style:italic>b]ar</span>baz', [['italic']], 'fo<span style="font-style:italic">obar</span>baz', 'F'],
+    ['foo<span style="text-decoration: line-through">[bar]</span>baz', [['underline']], 'foo<u><span style="text-decoration: line-through">bar</span></u>baz', 'F'],
+    ['foo<s style="text-decoration: overline">[bar]</s>baz', [['underline']], 'foo<u><s style="text-decoration: overline">bar</s></u>baz', 'F']
+  )
+  # (…the draft, where Firefox leaves the `<br>` in it)
+  shapes(
+    'takes a style off with the `<br>` at its end',
+    ['foo<sup>[bar]<br></sup>', [['superscript']], 'foobar<br>', 'C'],
+    ['<p><b>[foo]<br></b></p>', [['bold']], '<p>foo<br></p>', 'C']
+  )
+  # (…over the draft, which makes one of them all; Chrome leaves the list in the paragraph)
+  shapes(
+    'makes an item of each line of a paragraph',
+    ['<p>[b<br>c]</p>', [['insertOrderedList']], '<ol><li>b</li><li>c</li></ol>', 'F'],
+    ['<p class=k id=i dir=rtl>[b<br>c<br>d]</p>', [['insertUnorderedList']], '<ul dir="rtl"><li class="k" id="i">b</li><li class="k">c</li><li class="k">d</li></ul>', 'F'],
+    ['<p>b[]<br>c</p>', [['insertOrderedList']], '<ol><li>b</li></ol><p>c</p>', 'F'],
+    ['<p>[b</p><p>c<br>d]</p>', [['insertOrderedList']], '<ol><li>b</li><li>c</li><li>d</li></ol>', 'F'],
+    ['<p>a</p><p>[b<br><br>c]<br></p>', [['insertOrderedList']], '<p>a</p><ol><li>b</li><li><br></li><li>c</li></ol>', ''],
+    ['<p><b>[b<br>c]</b></p>', [['insertOrderedList']], '<ol><li><b>b<br>c</b></li></ol>', 'F']
+  )
+  # (…over the draft)
+  shapes(
+    'leaves the comments before a line out of its block',
+    ['<!--c-->[a<br>b]', [['formatBlock', 'h1']], '<!--c--><h1>a<br>b</h1>', 'CF'],
+    ['x<br><!--c-->[a]<br>y', [['formatBlock', 'h1']], 'x<br><!--c--><h1>a</h1>y', 'CF'],
+    ['<p>x</p><!--c-->[a]', [['formatBlock', 'h1']], '<p>x</p><!--c--><h1>a</h1>', 'CF'],
+    ['<p><!--c-->[a]</p>', [['formatBlock', 'h1']], '<h1><!--c-->a</h1>', 'F']
+  )
+  # (…the draft, where Chrome breaks the block in two and Firefox puts a `<br>` in it — in a `<div>` too: the draft breaks that in two,
+  # which both engines leave whole; and both put a `<br>` in a `<form>`)
+  shapes(
+    'breaks a line right in a block that holds paragraphs into paragraphs in it',
+    ['<blockquote>a[]b</blockquote>', [['insertParagraph'], ['insertText', 'Q'], ['insertParagraph']], '<blockquote><div>a</div><div>Q</div><div>b</div></blockquote>', ''],
+    ['<blockquote>a[]<ol><li>b</li></ol></blockquote>', [['insertParagraph'], ['insertParagraph']], '<blockquote><div>a</div><div><br></div><div><br></div><ol><li>b</li></ol></blockquote>', ''],
+    ['<blockquote>a<p>b</p>c[]d</blockquote>', [['insertParagraph']], '<blockquote>a<p>b</p><div>c</div><div>d</div></blockquote>', ''],
+    ['<blockquote>a[b</blockquote><p>c]d</p>', [['insertParagraph']], '<blockquote><div>a</div><div>d</div></blockquote>', ''],
+    ['<blockquote><b>a[]b</b></blockquote>', [['insertParagraph']], '<blockquote><div><b>a</b></div><div><b>b</b></div></blockquote>', ''],
+    ['<figure><img src=x><figcaption>a[]</figcaption></figure>', [['insertParagraph']], '<figure><img src="x"><figcaption><div>a</div><div><br></div></figcaption></figure>', ''],
+    ['<blockquote><p>a[]b</p></blockquote>', [['insertParagraph']], '<blockquote><p>a</p><p>b</p></blockquote>', 'CF'],
+    ['<div>x<section>a[]b</section></div>', [['insertParagraph']], '<div>x<section><div>a</div><div>b</div></section></div>', ''],
+    ['<table><tr><td><blockquote>a[]b</blockquote></td></tr></table>', [['insertParagraph']], '<table><tbody><tr><td><blockquote><div>a</div><div>b</div></blockquote></td></tr></tbody></table>', ''],
+    ['x<form>a[]b</form>', [['insertParagraph']], 'x<form>a<br>b</form>', 'CF']
+  )
+  # (…the draft, where Chrome types in the element)
+  shapes(
+    "is at an empty line's place after a `<br>` before an element of borders alone",
+    ['<p>a<br>{}<span style="padding:1px"></span></p>', [['insertText', 'b']], '<p>a<br>b<span style="padding:1px"></span></p>', 'F'],
+    ['<p>a<br>{}<span style="border:1px solid"></span></p>', [['insertText', 'b']], '<p>a<br>b<span style="border:1px solid"></span></p>', 'F']
+  )
+  # (…the draft; a link of more than an address made anew, as both make it)
+  shapes(
+    'gives a link whose text is all taken another URL, and one typed into the colour asked for',
+    ['<p>k<a href=otherurl><b>[foobar]</b></a>k</p>', [['createLink', 'x']], '<p>k<a href="x"><b>foobar</b></a>k</p>', 'F'],
+    ['<a href=otherurl class=k>[foo]</a>', [['createLink', 'x']], '<a href="x">foo</a>', 'C'],
+    ['<p><b><a href=otherurl>[ab</a></b> c]</p>', [['createLink', 'x']], '<p><a href="x"><b>ab</b> c</a></p>', 'CF'],
+    ['<p><i><a href=x>[ab</a></i><b><a href=v>cd]</a></b></p>', [['createLink', 'x']], '<p><a href="x"><i>ab</i><b>cd</b></a></p>', 'CF'],
+    ['foo[]bar', [['foreColor', '#0000ff'], ['createLink', 'x'], ['insertText', 'a']], 'foo<a href="x"><font color="#0000ff">a</font></a>bar', '']
+  )
+
+  it 'says no list of a selection that ends at the start of the block after one' do
+    got = session.evaluate_script(<<~JS)
+      [['<ol><li>f</li></ol><p>x</p>', 0], ['<ol><li>f</li></ol><p>x</p>', 1], ['<ol><li>f</li><li>x</li></ol>', 0]].map(([html, to]) => {
+        const e = document.getElementById('e');
+        e.innerHTML = html;
+        const texts = document.createTreeWalker(e, NodeFilter.SHOW_TEXT), from = texts.nextNode();
+        getSelection().setBaseAndExtent(from, 0, texts.nextNode(), to);
+        return document.queryCommandState('insertOrderedList');
+      })
+    JS
+    expect(got).to eq([false, false, true])
+  end
+
+  # A list that is an editing host in a non-editable element of another, whose empty item Enter takes out of it.
+  it 'takes the empty item of a list that is its own host out of it' do
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const e = document.getElementById('e');
+        e.innerHTML = '<ul contenteditable><li>a</li><li><br></li></ul>';
+        e.firstChild.focus();
+        getSelection().collapse(e.firstChild.lastChild, 0);
+        document.execCommand('insertParagraph');
+        return e.innerHTML;
+      })()
+    JS
+    expect(got).to eq('<ul contenteditable=""><li>a</li></ul><div><br></div>')
+  end
+
   # …a text with no characters, which a script leaves, no more than its place: Chrome 159, Firefox 162, 2026-12-25.
   it 'takes the place of an empty text the caret is in' do
     got = session.evaluate_script(<<~JS)
@@ -917,6 +1117,22 @@ RSpec.describe "execCommand's draft algorithms" do
       })
     JS
     expect(got).to eq(['<ul><li><br></li></ul>', '<h1><br></h1>', '<p><b>z</b></p>'])
+  end
+
+  # …and the list: an item and the sublist of the other kind in it are in neither, and make neither mixed, where the draft
+  # has them mixed (Chrome 159, Firefox 162).
+  it 'is in no one list of an item and its sublist of the other kind' do
+    got = session.evaluate_script(<<~JS)
+      [[0, 1], [0, 3], [1, 2]].map(([from, to]) => {
+        const e = document.getElementById('e');
+        e.innerHTML = '<ol><li>a<ul><li>b</li></ul></li><li>c</li><li>d</li></ol>';
+        const texts = document.createTreeWalker(e, NodeFilter.SHOW_TEXT), all = [];
+        while (texts.nextNode()) all.push(texts.currentNode);
+        getSelection().setBaseAndExtent(all[from], 0, all[to - 1], 1);
+        return ['insertOrderedList', 'insertUnorderedList'].map((list) => [document.queryCommandState(list), document.queryCommandIndeterm(list)]);
+      })
+    JS
+    expect(got).to eq([[[false, false], [false, false]], [[false, false], [false, false]], [[false, false], [true, false]]])
   end
 
   # …and the block `queryCommandValue` says a selection is in: terms and descriptions of one list in that list, an item in

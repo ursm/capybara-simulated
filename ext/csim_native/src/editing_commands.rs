@@ -148,7 +148,9 @@ fn command_support_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
 // element_state.rs `editing_root` — a `contenteditable=true` nested in an editable element no root of its own, the
 // body in design mode), its kind deciding — a `plaintext-only` one takes the text commands alone (`TARGET_HOST`). None
 // for no range at all, and for `cut` with one that selects nothing (Chrome has `unlink` so too, the Editing draft and
-// Firefox not). `selectAll` selects in any focused text control, a readonly or disabled one's too (Chrome), with no range
+// Firefox not); nor is a script's of a selection with an end in a non-editable island of the host (the draft: both its ends
+// are "either editable or an editing host"; Firefox, and Chrome of one its anchor is in), where a user's keys edit up to the
+// island (Chrome). `selectAll` selects in any focused text control, a readonly or disabled one's too (Chrome), with no range
 // in the host that has the focus (Chrome, Firefox), and in no host the document's body — its document element where it has
 // none, and none at all (`TARGET_HOST` with no node: the selection emptied) where it has no document element either (the
 // Editing draft's selectAll; Chrome). A command that sets how the others work (`Action::Setting`) is enabled whatever has
@@ -157,7 +159,7 @@ fn command_support_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
 const TARGET_NONE: u32 = 0;
 const TARGET_CONTROL: u32 = 1;
 const TARGET_HOST: u32 = 2;
-fn command_target(scope: &mut v8::PinScope<'_, '_>, cid: i32, name: &str, active: Option<NodeId>, selection: v8::Local<'_, v8::Value>) -> (u32, Option<NodeId>) {
+fn command_target(scope: &mut v8::PinScope<'_, '_>, cid: i32, name: &str, active: Option<NodeId>, selection: v8::Local<'_, v8::Value>, script: bool) -> (u32, Option<NodeId>) {
     let Some(&(_, text, _, action)) = command(name) else { return (TARGET_NONE, None) };
     let support = u32::from(text);
     let select_all = name.eq_ignore_ascii_case("selectall");
@@ -195,9 +197,14 @@ fn command_target(scope: &mut v8::PinScope<'_, '_>, cid: i32, name: &str, active
     if cut && collapsed {
         return (TARGET_NONE, None);
     }
+    let ends = crate::selection::document_ends(scope, cid, selection).filter(|_| script && !select_all && !cut);
     // (…the arena again: reading the selection needed the scope it was borrowed from)
     let arena = realm(scope, cid);
     let Some(host) = arena.editing_root(anchor) else { return page(scope) };
+    let island = |&n: &NodeId| arena.is_inclusive_ancestor(host, n) && arena.editing_root(n).is_none();
+    if ends.is_some_and(|ends| ends.iter().any(island)) {
+        return (TARGET_NONE, None);
+    }
     if support != 1 && arena.get(host).is_some_and(plaintext_only) { (TARGET_NONE, None) } else { (TARGET_HOST, Some(host)) }
 }
 pub(crate) fn plaintext_only(n: &crate::dom::NodeData) -> bool {
@@ -223,7 +230,7 @@ fn command_target_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     let cid = crate::dom::realm_id(scope);
     let partition = args.get(3).integer_value(scope).unwrap_or(0) as u64;
     let allowed = scripted(&name) && command(&name).is_some_and(|&(_, _, _, action)| clipboard_allowed(scope, cid, action, partition));
-    let (kind, node) = if allowed { command_target(scope, cid, &name, active, args.get(2)) } else { (TARGET_NONE, None) };
+    let (kind, node) = if allowed { command_target(scope, cid, &name, active, args.get(2), true) } else { (TARGET_NONE, None) };
     let items = [v8::Integer::new_from_unsigned(scope, kind).into(), crate::dom::node_value(scope, node)];
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
@@ -290,7 +297,7 @@ fn command_plan(scope: &mut v8::PinScope<'_, '_>, cid: i32, name: &str, action: 
     if action == Action::Copy {
         return (STEP_COPY, typed_control(realm(scope, cid), active));
     }
-    match command_target(scope, cid, name, active, selection) {
+    match command_target(scope, cid, name, active, selection, asked == ASKED_BY_SCRIPT) {
         (TARGET_NONE, _) => (STEP_NONE, None),
         (_, node) if action == Action::SelectAll => (STEP_SELECT_ALL, node),
         (TARGET_HOST, host) => (STEP_HOST, host),
@@ -456,7 +463,14 @@ fn carry_out(scope: &mut v8::PinScope<'_, '_>, cmd: &mut Command, now: &Now<'_>)
                 cmd.last = Some(Asks::Fragment(step, node));
             }
         }
-        _ => cmd.answer = Some(false),
+        // (…a script's cut at a caret where there is text to edit, done all the same: Chrome, Firefox, which takes none of a
+        // password's)
+        _ => {
+            let arena = realm(scope, cmd.cid);
+            let password = typed_control(arena, now.active).and_then(|c| arena.get(c)).is_some_and(|n| arena.is_password(n));
+            let empty = action == Action::Cut && asked == SCRIPT_AFTER_EVENT && !password;
+            cmd.answer = Some(empty && command_target(scope, cmd.cid, "delete", now.active, now.selection, true).0 != TARGET_NONE);
+        }
     }
 }
 // The selected contents written to the clipboard: what is selected in the text control (none of a password, and
