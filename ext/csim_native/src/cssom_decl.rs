@@ -22,8 +22,7 @@ use style::font_face::{parse_font_face_block, DescriptorId, Descriptors};
 use style::parser::ParserContext;
 use style::properties::{
     parse_one_declaration_into, parse_style_attribute, Importance, NonCustomPropertyId, PropertyDeclaration,
-    PropertyDeclarationBlock, PropertyDeclarationId, PropertyId, ShorthandId, SourcePropertyDeclaration,
-    SourcePropertyDeclarationUpdate,
+    PropertyDeclarationBlock, PropertyId, SourcePropertyDeclaration, SourcePropertyDeclarationUpdate,
 };
 use style::stylesheets::supports_rule::parse_condition_or_declaration;
 use style::stylesheets::{CssRuleType, Origin, UrlExtraData};
@@ -241,8 +240,7 @@ fn parse(key: &Key) -> Block {
 // The engine's internal properties — the UA sheet's and its own bookkeeping, which it parses wherever it parses
 // author CSS — are no page's to see: Gecko keeps them out of content, as Chrome has none of them.
 fn exposed(name: &str) -> bool {
-    !(name.starts_with("-moz-") || name.starts_with("-x-") || name.starts_with("-servo-") ||
-      matches!(name, "masonry-auto-flow" | "link-parameters"))
+    !(name.starts_with("-moz-") || name.starts_with("-x-") || name.starts_with("-servo-"))
 }
 
 // `name` as a property a block of the key's kind may declare (a keyframe takes no animation property, a page no
@@ -310,9 +308,6 @@ pub(crate) fn value(key: &Key, made: Option<Rc<Block>>, name: &str) -> String {
         Block::Properties(block) => {
             if let Some(id) = property(name, key) {
                 let _ = block.property_value_to_css(&id, &mut out);
-                if out.is_empty() && id.as_shorthand() == Ok(ShorthandId::All) {
-                    out.push_str(value_of_all(block).map_or("", |(keyword, _)| keyword));
-                }
             }
         }
         Block::Descriptors(descriptors) => {
@@ -324,24 +319,10 @@ pub(crate) fn value(key: &Key, made: Option<Rc<Block>>, name: &str) -> String {
     out
 }
 
-// …that of an `all` whose longhands a script set one by one, which can't set those no page sees (`exposed`): the CSS-wide keyword they
-// all are, of one priority, and that.
-fn value_of_all(block: &PropertyDeclarationBlock) -> Option<(&'static str, Importance)> {
-    let mut found = ShorthandId::All.longhands().filter(|id| exposed(id.name())).map(|id| {
-        let (declaration, importance) = block.get(PropertyDeclarationId::Longhand(id))?;
-        Some((declaration.get_css_wide_keyword()?, importance))
-    });
-    let first = found.next()??;
-    found.all(|other| other == Some(first)).then(|| (first.0.to_str(), first.1))
-}
-
 // `getPropertyPriority(name)` is `important` (a descriptor never is).
 pub(crate) fn important(key: &Key, made: Option<Rc<Block>>, name: &str) -> bool {
     match &*current(key, made) {
-        Block::Properties(block) => property(name, key).is_some_and(|id| {
-            let all = || id.as_shorthand() == Ok(ShorthandId::All) && value_of_all(block).is_some_and(|(_, importance)| importance.important());
-            block.property_priority(&id).important() || all()
-        }),
+        Block::Properties(block) => property(name, key).is_some_and(|id| block.property_priority(&id).important()),
         Block::Descriptors(_) => false,
     }
 }

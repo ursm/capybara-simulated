@@ -10,7 +10,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::close_watchers::{OrTerminated, Owner, Stop};
 use crate::toggle_tasks::Tracker;
-use crate::dom::{dom, NodeData, NodeId, RealmArena, STATE_FULLSCREEN, STATE_MODAL, STATE_POPOVER_OPEN};
+use crate::dom::{dom, NodeData, NodeId, RealmArena, STATE_FULLSCREEN, STATE_LEAVING_TOP_LAYER, STATE_MODAL, STATE_POPOVER_OPEN};
 
 // A `popover` attribute's state, of its value (none: no attribute): none, auto (empty, `auto`), hint, or manual (any other
 // value, `manual` an invalid one too) — ASCII case-insensitively. A showing popover's "opened in popover mode" is AUTO or
@@ -58,13 +58,14 @@ impl PopoverDoc {
 }
 
 // The popovers' state the arena keeps (`RealmArena::popovers`): each document's, by its slot; the document each showing
-// popover is in, and its popover trigger — the invoker or source that showed it, where one did; the popovers being
-// hidden ("popover hiding").
+// popover is in, and its popover trigger — the invoker or source that showed it, where one did — which anchors one hidden still
+// for as long as it is shown in the top layer (`anchor_of`); the popovers being hidden ("popover hiding").
 #[derive(Default)]
 pub(crate) struct Popovers {
     docs: FxHashMap<NodeId, PopoverDoc>,
     shown_in: FxHashMap<NodeId, NodeId>,
     triggers: FxHashMap<NodeId, NodeId>,
+    left: FxHashMap<NodeId, NodeId>,
     hiding: FxHashSet<NodeId>,
 }
 impl Popovers {
@@ -76,11 +77,12 @@ impl Popovers {
         });
         self.shown_in.retain(|p, doc| live(p) && live(doc));
         self.triggers.retain(|p, t| live(p) && live(t));
+        self.left.retain(|p, t| live(p) && live(t));
         self.hiding.retain(|p| live(p));
     }
     // …and what of it is node `id`'s, freed.
     pub(crate) fn forget(&mut self, id: NodeId) {
-        if self.docs.is_empty() && self.shown_in.is_empty() && self.triggers.is_empty() {
+        if self.docs.is_empty() && self.shown_in.is_empty() && self.triggers.is_empty() && self.left.is_empty() {
             return;
         }
         self.docs.remove(&id);
@@ -89,11 +91,8 @@ impl Popovers {
         }
         self.shown_in.remove(&id);
         self.triggers.retain(|&p, &mut t| p != id && t != id);
+        self.left.retain(|&p, &mut t| p != id && t != id);
         self.hiding.remove(&id);
-    }
-    // The trigger that showed popover `id`, where it is showing and one did.
-    pub(crate) fn trigger_of(&self, id: NodeId) -> Option<NodeId> {
-        self.triggers.get(&id).copied()
     }
     // The showing popovers that have a popover trigger, by their trigger (HTML: each such trigger a focus navigation scope
     // owner, the popovers in its scope — focus.rs).
@@ -107,6 +106,12 @@ impl Popovers {
 }
 
 impl RealmArena {
+    // The implicit anchor of popover `id`: the trigger that showed it, where one did and it is showing — or, hidden, is in the
+    // top layer still, where it would jump as it fades out (Chrome).
+    pub(crate) fn popover_anchor(&self, id: NodeId) -> Option<NodeId> {
+        let left = || self.popovers.left.get(&id).filter(|_| self.has_state(id, STATE_LEAVING_TOP_LAYER));
+        self.popovers.triggers.get(&id).or_else(left).copied()
+    }
     fn popover_doc(&mut self, doc: NodeId) -> &mut PopoverDoc {
         self.popovers.docs.entry(doc).or_default()
     }
@@ -184,6 +189,7 @@ impl RealmArena {
         d.top_layer.retain(|&(p, _)| p != el);
         d.top_layer.push((el, mode));
         self.popovers.shown_in.insert(el, doc);
+        self.popovers.left.remove(&el);
         if let Some(trigger) = trigger {
             self.popovers.triggers.insert(el, trigger);
         }
@@ -192,7 +198,9 @@ impl RealmArena {
     // …and one hidden: out of its document's top layer — the hint stack parent no more where it was one, or no hint is
     // left — its close watcher destroyed, and the element its showing kept to give focus back to taken.
     fn popover_out(&mut self, el: NodeId) -> Option<NodeId> {
-        self.popovers.triggers.remove(&el);
+        if let Some(trigger) = self.popovers.triggers.remove(&el) {
+            self.popovers.left.insert(el, trigger);
+        }
         if let Some(doc) = self.popovers.shown_in.remove(&el) {
             let d = self.popover_doc(doc);
             d.top_layer.retain(|&(p, _)| p != el);

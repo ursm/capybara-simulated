@@ -87,7 +87,7 @@ use web_atoms::{local_name, ns, LocalNameStaticSet, Namespace, NamespaceStaticSe
 use crate::animations as waapi;
 use crate::css_animations::{CssAnimationStyle, StyledTimeline};
 use crate::css_transitions::TransitionChange;
-use crate::dom::{NodeId, NodeKind, RealmArena, CHECKMARK, DETAILS_CONTENT, PICKER, PICKER_ICON};
+use crate::dom::{NodeId, NodeKind, RealmArena, CHECKMARK, DETAILS_CONTENT, PICKER, PICKER_ICON, STATE_LEAVING_TOP_LAYER};
 use crate::scroll_stirs::Restyled;
 use crate::scroll_timelines::{AttachmentRange, Follows, Scroller};
 use crate::walk::PSEUDOS;
@@ -2559,6 +2559,7 @@ impl StyleEngine {
         if !arena.event_loop.animates_another(arena.cur) {
             self.web_animations.complete_transitions();
         }
+        self.note_shown_by_animation(arena);
         // (…and what this made of its boxes that skip their contents)
         arena.settle_content();
     }
@@ -3505,6 +3506,16 @@ impl StyleEngine {
                     _ => Default::default(),
                 };
                 self.web_animations.update_css_transitions(&target, &listed, changes, &self.lock);
+                // (…shown for a transition of its `display` to `none`, which stylo's `show_until_hidden` saw coming, where none
+                // started: styled again)
+                let hidden = |style: &Arc<ComputedValues>| style.get_box().clone_display().is_none();
+                if target.pseudo.is_none()
+                    && task.after_change_style.as_ref().is_some_and(hidden)
+                    && !primary_style(arena, target.node).is_none_or(|style| hidden(&style))
+                    && !self.web_animations.transitioning_properties(&target).contains(&OwnedPropertyDeclarationId::Longhand(LonghandId::Display))
+                {
+                    self.web_animations.recompose(target.node);
+                }
             }
             if task.tasks.contains(UpdateAnimationsTasks::EFFECT_PROPERTIES) {
                 self.web_animations.target_restyled(task.node);
@@ -3582,6 +3593,7 @@ impl StyleEngine {
             let place = |id| owner(id).map(|owner| (tree_path(arena, owner.node), model.pseudo_rank(&owner.pseudo)));
             place(x).cmp(&place(y)).then_with(|| model.composite_order(*x, *y, &|a, b| tree_order(arena, a, b)))
         });
+        self.web_animations.finish_ended_transitions(&ids);
         for id in ids {
             self.web_animations.unrendered(id);
         }
@@ -4615,6 +4627,7 @@ fn element_state(arena: &RealmArena, id: NodeId, link: bool) -> ElementState {
     set(ElementState::FULLSCREEN, arena.is_fullscreen(id));
     set(ElementState::MODAL, arena.is_modal(id));
     set(ElementState::POPOVER_OPEN, arena.is_popover_open(id));
+    set(ElementState::SERVO_LEAVING_TOP_LAYER, arena.has_state(id, STATE_LEAVING_TOP_LAYER));
     let rtl = arena.is_rtl(id);
     set(ElementState::RTL, rtl);
     set(ElementState::LTR, !rtl);
@@ -4989,7 +5002,7 @@ fn generates_lazily(arena: &RealmArena, id: NodeId, pseudo: &PseudoElement, orig
     !display.is_none()
         && match pseudo {
             PseudoElement::Marker => display.is_list_item(),
-            PseudoElement::Backdrop => arena.is_modal(id) || arena.is_popover_open(id),
+            PseudoElement::Backdrop => arena.is_layered(id),
             PseudoElement::FileSelectorButton => html("input") && arena.get(id).is_some_and(|n| n.input_type() == "file"),
             PseudoElement::Placeholder => html("input") || html("textarea"),
             _ => false,
@@ -6223,6 +6236,7 @@ impl<'a> selectors::Element for StyleNode<'a> {
             NonTSPseudoClass::Buffering => arena.media_classes(id).is_some_and(|m| m.buffering),
             NonTSPseudoClass::Muted => arena.media_classes(id).is_some_and(|m| m.muted),
             NonTSPseudoClass::PopoverOpen => arena.is_popover_open(id),
+            NonTSPseudoClass::ServoLeavingTopLayer => arena.has_state(id, STATE_LEAVING_TOP_LAYER),
             NonTSPseudoClass::ServoListBox => arena.is_list_box(id),
             NonTSPseudoClass::ReadOnly => !arena.is_read_write(id),
             NonTSPseudoClass::ReadWrite => arena.is_read_write(id),

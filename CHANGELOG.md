@@ -243,7 +243,12 @@
 - `getPropertyValue('all')` is the CSS-wide keyword its longhands were each set to, where it was empty.
 - `&` outside a style rule is `:scope`: `querySelector('& > b')` and `matches('&')` threw a SyntaxError.
 - An attribute that only the fallback of a reference closing a cycle leads back to, through a custom property, keeps its value.
+- **A dialog or a popover fades out** where its `display` and `overlay` transition with `allow-discrete`: it stays over the page until they
+  end, inert, and an element, no `::before` or `::after`, whose `display` transitions to `none` is shown until then. They went at once.
+  `overlay` is a property.
+- A declaration block's text has `all: inherit` where each of its properties was set to `inherit`, or another CSS-wide keyword, by itself.
 - A `color-mix()` or a relative colour of `currentcolor` animates in Oklab.
+- A transition whose last frame falls on its end, but for a rounding error, ends in that frame, not the next.
 
 ### Canvas
 

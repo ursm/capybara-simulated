@@ -333,4 +333,16 @@ RSpec.describe 'CSSOM declaration blocks' do
     JS
     expect(got).to eq(['initial', '', '', 'inherit', 'important'])
   end
+
+  it 'has no property of a draft no browser ships' do
+    got = page.evaluate_script(<<~'JS')
+      (() => {
+        const { style } = document.body.appendChild(document.createElement('p')), names = ['masonry-auto-flow', 'link-parameters'];
+        style.cssText = 'all: initial; color: red';
+        const listed = [...style, ...getComputedStyle(document.body)];
+        return names.map((name) => [listed.includes(name), CSS.supports(name, 'initial'), name in style]);
+      })()
+    JS
+    expect(got).to eq([[false, false, false]] * 2)
+  end
 end

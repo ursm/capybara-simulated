@@ -378,6 +378,9 @@ pub(crate) const STATE_FULLSCREEN: u32 = 1 << 27;
 // …and what puts an element in its document's TOP LAYER (CSS Position 4 §3): a modal dialog, a showing popover, an
 // element made fullscreen — each rendered as the root's sibling, over everything (`RealmState::top_layer`).
 pub(crate) const STATE_TOP_LAYER: u32 = STATE_POPOVER_OPEN | STATE_MODAL | STATE_FULLSCREEN;
+// …and what was one and leaves it, in its place there as long as its `overlay` is `auto`: as it transitions (§3.2's
+// "pending top layer removals"; `settle_top_layer`).
+pub(crate) const STATE_LEAVING_TOP_LAYER: u32 = 1 << 29;
 // …and a view transition's tree, by its root: rendered over that too, and in no list of it.
 pub(crate) const STATE_VIEW_TRANSITION: u32 = 1 << 28;
 pub(crate) const STATE_FILTERED: u32 = 1 << 8;
@@ -1683,6 +1686,8 @@ pub(crate) struct RealmState {
     // Its documents' TOP LAYER: the modal dialogs, showing popovers and fullscreen elements, in the order they went in
     // — the last rendered over the rest (hit_test.rs), the last modal one blocking its document (`is_inert`).
     pub(crate) top_layer: Vec<NodeId>,
+    // …and the elements that an animation or a transition alone shows, which are inert (top_layer.rs).
+    pub(crate) shown_by_animation: std::cell::RefCell<rustc_hash::FxHashSet<NodeId>>,
     // Its document's active view transition.
     pub(crate) view_transition: Option<Box<crate::view_transitions::ViewTransition>>,
     // Its document's list of pending fullscreen events: a `fullscreenchange` (true) or a `fullscreenerror`, and its
@@ -3052,12 +3057,17 @@ impl RealmArena {
         }
     }
     // `id`'s state bits become `bits`. The realm's focused and hovered element is whichever carries that bit last.
-    pub(crate) fn set_state(&mut self, id: NodeId, bits: u32) {
+    pub(crate) fn set_state(&mut self, id: NodeId, mut bits: u32) {
         self.state_epoch += 1;
         let Some(had) = self.get(id).map(|n| n.state) else { return };
+        if bits & STATE_TOP_LAYER != 0 {
+            bits &= !STATE_LEAVING_TOP_LAYER;
+        } else if had & STATE_TOP_LAYER != 0 && self.may_linger(id) {
+            bits |= STATE_LEAVING_TOP_LAYER;
+        }
         let pointed = (had ^ bits) & !POINTER_STATES == 0;
         let Some(node) = (if pointed { self.get_mut_styled(id) } else { self.get_mut(id) }) else { return };
-        let was_top = had & STATE_TOP_LAYER != 0;
+        let (entered, left) = (bits & !had, had & !bits);
         node.state = bits;
         self.editing_sources |= bits & STATE_DESIGN_MODE != 0;
         // (…what a dynamic pseudo-class reads moved: the style-state generation the memos of what it shows key on —
@@ -3092,8 +3102,11 @@ impl RealmArena {
             }
         }
         // (…and a dialog shown modally or a popover shown goes on top of the top layer, one closed or hidden out of it)
-        if was_top != (bits & STATE_TOP_LAYER != 0) {
-            state.top_layer.retain(|&m| m != id);
+        let was_top = had & STATE_TOP_LAYER != 0;
+        if was_top != (bits & STATE_TOP_LAYER != 0) || left & STATE_LEAVING_TOP_LAYER != 0 {
+            if bits & STATE_LEAVING_TOP_LAYER == 0 {
+                state.top_layer.retain(|&m| m != id);
+            }
             if bits & STATE_TOP_LAYER != 0 {
                 state.top_layer.push(id);
             }
@@ -3103,9 +3116,9 @@ impl RealmArena {
             self.anchors.moved();
         }
         // (…what it holds relevant to the user at once — but what left the top layer, at the next rendering update)
-        if focus_moved || bits & !had & STATE_TOP_LAYER != 0 {
+        if focus_moved || entered & STATE_TOP_LAYER != 0 {
             self.hold_content();
-        } else if had & !bits & STATE_TOP_LAYER != 0 {
+        } else if left & (STATE_TOP_LAYER | STATE_LEAVING_TOP_LAYER) != 0 {
             self.release_content(id);
         }
         let moved = had ^ bits;

@@ -61,15 +61,16 @@ fn scrollable_region(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, n
 }
 fn click_focusable(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, now: f64) -> bool {
     let Some(n) = arena.get(id).filter(|n| n.kind == NodeKind::Element) else { return false };
-    if arena.is_actually_disabled(id) || !candidate(arena, id, n) || arena.is_inert(id) {
+    if arena.is_actually_disabled(id) || !candidate(arena, id, n) {
         return false;
     }
     if !arena.document_fully_active(arena.shadow_including_root(id)) {
         return false;
     }
-    let rendered = |engine: &mut StyleEngine, id| crate::rendered::rendered(engine, arena, id, false, true, None, now);
+    // (…and not inert, as its style, which may have it shown by a transition alone, says by now)
+    let rendered = |engine: &mut StyleEngine, id| crate::rendered::rendered(engine, arena, id, false, true, None, now) && !arena.is_inert(id);
     if n.is_html_named("area") {
-        return area_image(arena, id).is_some_and(|img| rendered(engine, img) && !arena.is_inert(img));
+        return !arena.is_inert(id) && area_image(arena, id).is_some_and(|img| rendered(engine, img));
     }
     if rendered(engine, id) {
         return true;
@@ -79,6 +80,7 @@ fn click_focusable(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, now
     canvas.is_some_and(|canvas| {
         rendered(engine, canvas)
             && crate::rendered::rendered(engine, arena, id, true, true, Some(canvas), now)
+            && !arena.is_inert(id)
             && engine.shown(arena, id, now) == 1
             && crate::style::primary_style(arena, id).is_some_and(|s| !s.get_box().clone_display().is_contents())
     })

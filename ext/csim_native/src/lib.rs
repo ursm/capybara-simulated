@@ -337,6 +337,7 @@ mod referrer;
 mod font_feature_rule;
 mod font_files;
 mod token_list;
+mod top_layer;
 mod traversal;
 mod typed_om;
 mod unload_walks;
