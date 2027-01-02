@@ -193,6 +193,12 @@ RSpec.describe 'Clipboard bindings', engine_global: true do
     expect(poll_until { session.evaluate_script('window.got') }).to eq(['DataError', 'before'])
   end
 
+  # …which a string is never: the text's NotAllowedError, as the two differ (Chrome 159 has a DataError, Firefox 162 a TypeError).
+  it 'refuses a PNG given as a string' do
+    session.execute_script("navigator.clipboard.write([new ClipboardItem({'image/png': 'x'})]).catch((e) => { window.got = e.name; })")
+    expect(poll_until { session.evaluate_script('window.got') }).to eq('NotAllowedError')
+  end
+
   # Chrome 159, Firefox 162. The Clipboard API compares the two nowhere: it asks the Blob's alone ("If type is not in the
   # mandatory data types or optional data types list, then reject p"), and writes it as that.
   it "refuses a Blob of another type than its representation's" do

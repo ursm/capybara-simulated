@@ -410,4 +410,29 @@ RSpec.describe 'inline script with a hostile completion value' do
     expect(session.evaluate_script('window.__big')).to eq('ran')
     expect(session.evaluate_script('window.__errors')).to eq([])
   end
+
+  # (HTML's HostEnqueuePromiseJob runs a promise's job whatever has become of its realm's document; Chrome 159 and Firefox 162 drop that
+  # of a `then` of a document its frame has left, which is what an `await` of its promise waits for; 2027-01-02)
+  it "leaves an await of a promise unsettled, whose document's frame has gone on to another" do
+    session = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset=utf-8><body>']] })
+    session.visit '/'
+    got = session.evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      const settled = (promise) => Promise.race([promise, new Promise((resolve) => setTimeout(resolve, 50, 'never'))]);
+      const frame = () => new Promise((resolve) => {
+        const f = document.createElement('iframe');
+        f.srcdoc = 'one';
+        f.onload = () => resolve(f);
+        document.body.append(f);
+      });
+      (async () => {
+        const gone = await frame(), removed = await frame();
+        const [there, here] = [gone, removed].map((f) => f.contentWindow.Promise.resolve('settled'));
+        await new Promise((resolve) => { gone.onload = resolve; gone.srcdoc = 'two'; });
+        removed.remove();
+        done([await settled((async () => await there)()), await new Promise((resolve) => there.then(resolve)), await settled((async () => await here)())]);
+      })();
+    JS
+    expect(got).to eq(%w[never settled settled])
+  end
 end

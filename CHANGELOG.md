@@ -137,7 +137,8 @@
   wide; and an `<svg>` of a height alone is as wide as its `aspect-ratio` has it.
 - `zoom` on a canvas, a video, an image, an `<iframe>`, an `<object>` or an image a background, a mask or `content` shows zooms its
   natural size too, and the page in a zoomed frame keeps its own pixels (`innerWidth`, media queries, `elementFromPoint`), with a
-  `devicePixelRatio` of the zoom, which `(resolution)` and a `srcset` go by.
+  `devicePixelRatio` of the zoom, which `(resolution)` and a `srcset` go by, and is scrolled to where it is. The `innerWidth` and
+  `innerHeight` of a frame of a fraction of a pixel are whole numbers.
 - An `<object>` that names no resource, or whose resource failed, is its fallback: an inline box of what is in it, where it was 300x150.
 - A box whose ratio makes its width of its height asks that much of a float round it, whatever keyword its `min-width` or `max-width` is,
   and a canvas of one side 0 has the ratio it declares.
@@ -274,9 +275,9 @@
 - `movementX` and `movementY` of a `pointermove` and a `mousemove`; both were 0.
 - `<input type="color">` has the `colorspace` attribute, as HTML and Firefox have it: the value is a `color(display-p3 …)` in the
   Display P3 space, which Chrome 159 has not. `HTMLInputElement` has no `alpha`, as neither browser has one.
-- `navigator.clipboard.write()` refuses more than one item, a Blob of another type than it is given for, and a PNG that is none with
-  a `DataError`. The Blob of a `web` format has its type with the prefix, and `ClipboardItem.supports()` takes no type with
-  parameters or capitals.
+- `navigator.clipboard.write()` refuses more than one item, a Blob of another type than it is given for, and a PNG that is none with a
+  `DataError`, and a string for one with a `NotAllowedError`. The Blob of a `web` format has its type with the prefix, and
+  `ClipboardItem.supports()` takes no type with parameters or capitals.
 - **The pointer follows what is under it**: an element hidden, moved, covered, animated, removed or scrolled away under the pointer
   gives its `:hover` up, and the boundary events (`mouseout`, `mouseover`, …) come, with no move of the test's, as the page's next
   frame begins. A page at rest has one, as in Chrome, for a removal, a move of the focus (`showModal()` too), a fragment navigation, a
