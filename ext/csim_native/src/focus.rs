@@ -500,7 +500,7 @@ pub(crate) fn next(engine: &mut StyleEngine, arena: &RealmArena, doc: NodeId, cu
             let inside = at.sub.as_ref().filter(|_| into_popover || (!reverse && at.holds == Holds::Flow)).and_then(|sub| sub.edge(false));
             return inside.or_else(|| step_out(&chain, k, reverse));
         }
-        let scope = root.around(arena, &owned, point.anchor(), &mut chain);
+        let scope = root.around(arena, &owned, point.scope_node(arena), &mut chain);
         return scope.step_from_place(|s| point.order(arena, s), reverse).or_else(|| leave(&chain, reverse));
     }
     root.edge(reverse).or_else(|| {
@@ -534,11 +534,13 @@ fn leave(chain: &[&Scope], reverse: bool) -> Option<NodeId> {
 // A document's sequential focus navigation starting point: a node, or — that node, or a node holding it, removed —
 // the place in its parent's children it was taken out of, just after `after` (none: at their start). HTML leaves where
 // the point goes as its node is removed to the user agent; Chrome and Firefox keep it where the node was, so Tab goes on
-// to what came after it and Shift+Tab to what came before (WPT sequential-focus-navigation-starting-point).
+// to what came after it and Shift+Tab to what came before (WPT sequential-focus-navigation-starting-point). `within` is
+// what it was in of the flat tree, the slot or the host that has the order: of a host's child, its slot, where Firefox goes on
+// from among the rest of what that was given; Chrome goes on past the slot.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum StartingPoint {
     Node(NodeId),
-    Gap { parent: NodeId, after: Option<NodeId> },
+    Gap { parent: NodeId, after: Option<NodeId>, within: NodeId },
 }
 
 impl StartingPoint {
@@ -546,6 +548,13 @@ impl StartingPoint {
     pub(crate) fn anchor(self) -> NodeId {
         match self {
             StartingPoint::Node(n) | StartingPoint::Gap { parent: n, .. } => n,
+        }
+    }
+    // …and what the order has it in, where that is still in the document.
+    fn scope_node(self, arena: &RealmArena) -> NodeId {
+        match self {
+            StartingPoint::Gap { parent, within, .. } if arena.shadow_including_root(within) == arena.shadow_including_root(parent) => within,
+            _ => self.anchor(),
         }
     }
     // Whether `s` lies after the point (Less) or before it (Greater) in tree order: a gap after `after` has it and its
@@ -556,7 +565,7 @@ impl StartingPoint {
             StartingPoint::Gap { after: Some(a), .. } => {
                 if s == a || arena.shadow_including_ancestor(a, s) { Ordering::Greater } else { tree_order(arena, a, s) }
             },
-            StartingPoint::Gap { parent, after: None } => {
+            StartingPoint::Gap { parent, after: None, .. } => {
                 if s == parent { Ordering::Greater } else { tree_order(arena, parent, s) }
             },
         }
@@ -569,13 +578,17 @@ impl RealmArena {
     pub(crate) fn starting_point_removing(&mut self, parent: NodeId, child: NodeId) {
         let Some(point) = self.focus_start else { return };
         let gone = |n: NodeId| n == child || self.shadow_including_ancestor(child, n);
-        let moved = match point {
-            StartingPoint::Node(n) => gone(n),
-            StartingPoint::Gap { parent: p, after } => gone(p) || after == Some(child),
+        let within = match point {
+            StartingPoint::Gap { parent: p, after, within } if !gone(p) => {
+                if after != Some(child) {
+                    return;
+                }
+                within
+            },
+            _ if gone(point.anchor()) => flat_parent(self, child).unwrap_or(parent),
+            _ => return,
         };
-        if moved {
-            self.focus_start = Some(StartingPoint::Gap { parent, after: self.sibling(child, -1) });
-        }
+        self.focus_start = Some(StartingPoint::Gap { parent, after: self.sibling(child, -1), within });
     }
 }
 // Shadow-including tree order: a shadow root before its host's children. Nodes in no common tree compare equal.
