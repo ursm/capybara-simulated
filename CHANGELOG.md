@@ -243,6 +243,7 @@
 - `getPropertyValue('all')` is the CSS-wide keyword its longhands were each set to, where it was empty.
 - `&` outside a style rule is `:scope`: `querySelector('& > b')` and `matches('&')` threw a SyntaxError.
 - An attribute that only the fallback of a reference closing a cycle leads back to, through a custom property, keeps its value.
+- A `color-mix()` or a relative colour of `currentcolor` animates in Oklab.
 
 ### Canvas
 

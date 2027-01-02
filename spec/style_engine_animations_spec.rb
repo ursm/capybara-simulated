@@ -1205,4 +1205,21 @@ RSpec.describe 'style engine animations', engine_global: true do
     names = ->(options) { session.evaluate_script("a.getAnimations(#{options}).map((x) => x.animationName)") }
     expect([names.(''), names.("{pseudoElement: '::before'}"), names.("{pseudoElement: '::after'}")]).to eq([['fade'], ['widen'], []])
   end
+
+  # css-color-4 §12.1: a colour in no legacy syntax interpolates in Oklab, with a legacy one too — a `color-mix()` and a relative
+  # colour of `currentcolor` no less (Chrome 159; Firefox 162 goes by sRGB).
+  it 'interpolates a color-mix() of currentcolor in Oklab' do
+    s = page('<div id=d></div>', '#d { color: rgb(255, 0, 0) }')
+    halfway = s.evaluate_script(<<~JS)
+      ['color-mix(in srgb, currentcolor, currentcolor)', 'rgb(from currentcolor r g b)', 'hsl(from currentcolor h s l)', 'currentcolor'].map((from) => {
+        const animation = d.animate({backgroundColor: [from, 'rgb(0, 0, 255)']}, 1000);
+        animation.pause();
+        animation.currentTime = 500;
+        const color = getComputedStyle(d).backgroundColor;
+        animation.cancel();
+        return color.split('(')[0];
+      })
+    JS
+    expect(halfway).to eq(%w[oklab oklab oklab rgb])
+  end
 end
