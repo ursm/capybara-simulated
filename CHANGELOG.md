@@ -344,6 +344,9 @@
 - Backspace at the start of a line leaves the non-editable element that ends the line before (a mention, a tag) and joins the two
   lines beside it; it deleted the element too. Delete before a block that starts with one does likewise.
 - A `clip-path` of an SVG text takes a click away between characters that are placed apart.
+- `insertOrderedList`, `insertUnorderedList` and `outdent` leave a sublist in the `<li>` that holds it, where it was moved out to be
+  its sibling. `indent` with the caret in an item of several lines indents the item in its list, not the list in a `<blockquote>`.
+  An item taken out of a list keeps its `<br>` before the rest of the list, and `queryCommandIndeterm` is false for an item and its sublist.
 - `insertOrderedList` and `insertUnorderedList` in a list that holds no item (`<ul><p>`) make it one of the other kind.
 - `insertUnorderedList` and `outdent` keep the comments beside the items they take out in the list that stands, and drop them where none does;
   a selection of a comment alone changes nothing. A comment beside what they make a list of stays outside it.

@@ -344,6 +344,47 @@ RSpec.describe "execCommand's draft algorithms" do
     ['<ul><li>a<ul><li>b[]</li><li>c</li></ul></li></ul>', [['insertOrderedList']], '<ul><li>a<ol><li>b</li></ol><ul><li>c</li></ul></li></ul>', 'CF'],
     ['<ol><ol><li>[a]</li></ol></ol>', [['insertUnorderedList']], '<ol><ul><li>a</li></ul></ol>', 'CF']
   )
+  # (…over the draft, which moves every sublist out of its item first)
+  shapes(
+    'leaves a sublist in its item as that is made one of another list, and changes its kind where the selection reaches into it',
+    ['<ul><li>[a]<ul><li>b</li></ul></li><li>c</li></ul>', [['insertOrderedList']], '<ol><li>a<ul><li>b</li></ul></li></ol><ul><li>c</li></ul>', 'C'],
+    ['<ul><li>a<ul><li>b</li></ul>[x]</li><li>c</li></ul>', [['insertOrderedList']], '<ol><li>a<ul><li>b</li></ul>x</li></ol><ul><li>c</li></ul>', 'C'],
+    ['<ol><li>[a<ul><li>b]</li></ul></li><li>c</li></ol>', [['insertUnorderedList']], '<ul><li>a<ul><li>b</li></ul></li></ul><ol><li>c</li></ol>', 'CF'],
+    ['<ul><li>[a<ul><li>b]</li><li>c</li></ul></li><li>d</li></ul>', [['insertOrderedList']], '<ol><li>a<ol><li>b</li></ol><ul><li>c</li></ul></li></ol><ul><li>d</li></ul>', 'C'],
+    ['<ul><li>a<ul><li>[b</li></ul>c]</li><li>d</li></ul>', [['insertOrderedList']], '<ol><li>a<ol><li>b</li></ol>c</li></ol><ul><li>d</li></ul>', 'C'],
+    ['<ol><li>[a<ul><li>b</li></ul></li><li>c]</li></ol>', [['insertUnorderedList']], '<ul><li>a<ul><li>b</li></ul></li><li>c</li></ul>', 'CF'],
+    ['<ul><li>{<ul><li>b</li></ul>}x</li><li>c</li></ul>', [['insertOrderedList']], '<ul><li><ol><li>b</li></ol>x</li><li>c</li></ul>', 'CF']
+  )
+  shapes(
+    'outdents an item within the sublist it is in, which stays in its item',
+    ['<ul><li>x<ul><li>p</li><ul><li>[]a</li></ul></ul></li><li>c</li></ul>', [['outdent']], '<ul><li>x<ul><li>p</li><li>a</li></ul></li><li>c</li></ul>', 'CF'],
+    ['<ul><li>x<ul><li>p</li><ul><li>[]a</li><li>b</li></ul></ul>y</li></ul>', [['outdent']], '<ul><li>x<ul><li>p</li><li>a</li><ul><li>b</li></ul></ul>y</li></ul>', 'CF']
+  )
+  shapes(
+    'indents the item of a list whose lines are not all selected, or whose sublist it holds, in a list, and not the list in a quotation',
+    ['<ul><li>f<br>[]g</li></ul>', [['indent']], '<ul><ul><li>f<br>g</li></ul></ul>', 'CF'],
+    ['<ul><li>q<br>fo[o</li><li>g]h</li></ul>', [['indent']], '<ul><ul><li>q<br>foo</li><li>gh</li></ul></ul>', 'CF'],
+    ['<ul><li>[f</li><li>h]<ul><li>g</li></ul></li></ul>', [['indent']], '<ul><ul><li>f</li><li>h<ul><li>g</li></ul></li></ul></ul>', 'CF'],
+    ['<ul><li>k</li><li>[f<br>]g</li></ul>', [['indent']], '<ul><li>k</li><ul><li>f<br>g</li></ul></ul>', 'CF'],
+    ['<ul><li>[f<br>g]</li></ul>', [['indent']], '<blockquote><ul><li>f<br>g</li></ul></blockquote>', 'F']
+  )
+  shapes(
+    'keeps the `<br>` that ends the line of an item taken out of its list before the rest of it',
+    ['<ol><li>[]a<br></li><li>b</li></ol>', [['insertOrderedList']], 'a<br><ol><li>b</li></ol>', 'CF'],
+    ['<ol><li>b[c</li><li>e]<br></li><li>d</li></ol>', [['outdent']], 'bc<br>e<br><ol><li>d</li></ol>', 'CF']
+  )
+  shapes(
+    'makes a list of its own, and none of the one before it, of a list of one item the caret is in',
+    ['<ol><li>x</li></ol><ul><li>[]a</li></ul>', [['insertOrderedList']], '<ol><li>x</li></ol><ol><li>a</li></ol>', 'CF'],
+    ['<ol><li>x</li></ol><ul><li>[]a</li></ul><ol><li>y</li></ol>', [['insertOrderedList']], '<ol><li>x</li></ol><ol><li>a</li><li>y</li></ol>', 'C'],
+    ['<ol><li>x</li></ol><ul><li>[a]</li></ul>', [['insertOrderedList']], '<ol><li>x</li><li>a</li></ol>', 'C']
+  )
+  shapes(
+    'takes a caret after a `<br>` alone on its line to be on that line',
+    ['<br>{}', [['insertOrderedList']], '<ol><li><br></li></ol>', 'CF'],
+    ['<div><br>{}</div>', [['insertOrderedList']], '<div><ol><li><br></li></ol></div>', 'CF'],
+    ['<br>{}<p>x</p>', [['formatBlock', 'p']], '<p><br></p><p>x</p>', 'F']
+  )
   shapes(
     'indents an item without taking the one before it apart, and outdents it back',
     ['<ul><li>a<ul><li>b</li></ul></li><li>c[]</li></ul>', [['indent']], '<ul><li>a<ul><li>b</li></ul></li><ul><li>c</li></ul></ul>', 'CF'],
@@ -635,15 +676,15 @@ RSpec.describe "execCommand's draft algorithms" do
   )
   shapes(
     'keeps the selection on what it is round as a list beside one of its ends, or the items before one, go out of theirs',
-    ['<ul><li>a{<ul><li>b</li></ul>}<!--a--></li><li>d</li></ul>', [%w[insertOrderedList]], '<ul><li>a</li><ol><li>b</li></ol><!--a--><li>d</li></ul>'],
+    ['<ul><li>a{<ul><li>b</li></ul>}<!--a--></li><li>d</li></ul>', [%w[insertOrderedList]], '<ul><li>a<ol><li>b</li></ol><!--a--></li><li>d</li></ul>'],
     ['<ul><li>c<ul><li>d</li></ul>{<!--a--></li><li>e]</li></ul>', [%w[outdent], %w[insertText Q]], '<ul><li>c</li><ul><li>d</li></ul>Q</ul>'],
     ["<ul><li>c<ul><li>d</li></ul>{}\n</li><li>e</li></ul>", [%w[outdent], %w[insertText Q]], '<ul><li>c</li><ul><li>d</li></ul>Q<li>e</li></ul>'],
-    ["<ol><li>d<ol><li>e</li></ol>\n{</li><li>f]</li></ol>", [%w[insertUnorderedList], %w[insertUnorderedList]], "<ol><li>d</li><ol><li>e</li></ol>\n</ol>f"],
+    ["<ol><li>d<ol><li>e</li></ol>\n{</li><li>f]</li></ol>", [%w[insertUnorderedList], %w[insertUnorderedList]], "<ul><li>d<ol><li>e</li></ol>\n</li><li>f</li></ul>"],
     ["<ul><li>a<ul><li>b</li><li>[d</li></ul>\n}</li><li>c</li></ul>", [%w[insertUnorderedList], %w[insertText Q]], "<ul><li>a</li><ul><li>b</li></ul><li>Q</li>\n<li>c</li></ul>"],
     ['<ol><li>c[<ul><li>d</li></ul><!--a-->}</li><li>e</li></ol>', [%w[outdent], %w[insertText Q]], 'cQ<ol><!--a--><li>e</li></ol>'],
     ["<ol><li>[c<ul><li>d</li></ul>\n}</li><li>e</li></ol>", [%w[outdent], %w[delete]], "<br><ol>\n<li>e</li></ol>"],
     ["<ul><li>{a<ul><li>b<ul><li>c</li></ul>\n</li></ul>}</li><li>d</li></ul>", [%w[outdent]], "a<ul><li>b<ul><li>c</li></ul>\n</li><li>d</li></ul>"],
-    ['<ul><li>c<ol><li>d</li></ol><!--a-->{</li><li>]e</li></ul>', [%w[insertUnorderedList], %w[insertText Q]], '<ul><li>c</li><ol><li>d</li></ol><li>Qe</li></ul>'],
+    ['<ul><li>c<ol><li>d</li></ol><!--a-->{</li><li>]e</li></ul>', [%w[insertUnorderedList], %w[insertText Q]], '<ul><li>c<ol><li>d</li></ol><!--a-->Qe</li></ul>', 'F'],
     ['<ul><li>b</li>{<li>c</li>}</ul>', [%w[insertOrderedList], %w[insertText Q]], '<ul><li>b</li></ul><ol><li>Q</li></ol>', 'CF'],
     ['<ul><li>b</li>{<li>c</li></ul>}', [%w[insertOrderedList], %w[insertText Q]], '<ul><li>b</li></ul><ol><li>Q</li></ol>', 'CF'],
     ['<ul><li>b</li>{<li>c</li><!--a--></ul>}', [%w[outdent], %w[insertText Q]], '<ul><li>b</li><!--a--></ul>Q']
@@ -917,6 +958,22 @@ RSpec.describe "execCommand's draft algorithms" do
       })
     JS
     expect(got).to eq(['<ul><li><br></li></ul>', '<h1><br></h1>', '<p><b>z</b></p>'])
+  end
+
+  # …and the list: an item and the sublist of the other kind in it are in neither, and make neither mixed, where the draft
+  # has them mixed (Chrome 159, Firefox 162).
+  it 'is in no one list of an item and its sublist of the other kind' do
+    got = session.evaluate_script(<<~JS)
+      [[0, 1], [0, 3], [1, 2]].map(([from, to]) => {
+        const e = document.getElementById('e');
+        e.innerHTML = '<ol><li>a<ul><li>b</li></ul></li><li>c</li><li>d</li></ol>';
+        const texts = document.createTreeWalker(e, NodeFilter.SHOW_TEXT), all = [];
+        while (texts.nextNode()) all.push(texts.currentNode);
+        getSelection().setBaseAndExtent(all[from], 0, all[to - 1], 1);
+        return ['insertOrderedList', 'insertUnorderedList'].map((list) => [document.queryCommandState(list), document.queryCommandIndeterm(list)]);
+      })
+    JS
+    expect(got).to eq([[[false, false], [false, false]], [[false, false], [false, false]], [[false, false], [true, false]]])
   end
 
   # …and the block `queryCommandValue` says a selection is in: terms and descriptions of one list in that list, an item in

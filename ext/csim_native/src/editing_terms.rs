@@ -699,7 +699,10 @@ impl Terms<'_> {
             let (before, after) = (beside(self, offset.checked_sub(1)), beside(self, Some(offset)));
             let mut block = |n: Option<NodeId>| n.filter(|&n| self.is_block(n) && self.is_editable(n) && self.is_visible(n));
             let (above, below) = (block(before), block(after));
+            // (…a `<br>` alone on its line, before nothing else that line has: Chrome, Firefox)
+            let alone = before.filter(|&n| self.is_html(n, &["br"]) && self.block_start((node, offset - 1)) | (offset == 1)).is_some();
             (node, offset) = match (above, below) {
+                _ if alone && (after.is_none() || below.is_some()) => return (node, offset - 1),
                 (_, Some(below)) if before.is_none() => (below, 0),
                 (Some(above), None) if after.is_none() => (above, self.length(above)),
                 _ => break,
@@ -728,16 +731,39 @@ impl Terms<'_> {
         }
         (crate::ranges::compare_points(self.arena, start, at) == Some(std::cmp::Ordering::Less)).then_some(at)
     }
+    // A selection without the line it ends at the start of.
+    pub(crate) fn without_line_start(&mut self, (start, end): Range) -> Range {
+        let last = if start == end { None } else { self.line_before(start, end) };
+        (start, last.unwrap_or(end))
+    }
+    // A selection within an item that ends at the start of one of its lines, ending with the item: what a list, or an
+    // indentation, takes of it (Chrome, Firefox).
+    pub(crate) fn with_item(&mut self, range: Range) -> Range {
+        let (start, end) = range;
+        let item = |q: &Self, node: NodeId| std::iter::once(node).chain(q.ancestors(node)).find(|&n| q.is_html(n, &["li"]));
+        let last = self.without_line_start(range).1;
+        match item(self, end.0) {
+            Some(li) if last != end && [start, last].iter().all(|at| item(self, at.0) == Some(li)) => (start, (li, self.length(li))),
+            _ => range,
+        }
+    }
     // "Block-extend a range": out to the block boundary points round it — the `li` holding an end taken whole — short of its
     // editing host's edges, which end its lines whatever holds it. (…the innermost, where the draft, which has moved every
     // sublist out of its item, takes the outermost; the line it ends at the start of none of it: Chrome,
     // Firefox and web-platform-tests' insertunorderedlist, where the draft takes that too; and no list whose items have
     // white space beside them, where the draft goes on past it: Chrome, Firefox)
-    pub(crate) fn block_extend(&mut self, (start, end): Range) -> Range {
+    pub(crate) fn block_extend(&mut self, range: Range) -> Range {
+        self.extend(range, true)
+    }
+    // …to the edges of its lines, in an item or not.
+    pub(crate) fn line_extend(&mut self, range: Range) -> Range {
+        self.extend(range, false)
+    }
+    fn extend(&mut self, (start, end): Range, items: bool) -> Range {
         let host = self.host_of(start.0);
         let last = if start == end { None } else { self.line_before(start, end) };
         let (start, end) = if start == end { (self.on_line(start), self.on_line(end)) } else { (start, end) };
-        let li_of = |q: &Self, node: NodeId| std::iter::successors(Some(node), |&n| q.arena.parent_of(n)).take_while(|&n| Some(n) != host).find(|&n| q.is_html(n, &["li"]));
+        let li_of = |q: &Self, node: NodeId| std::iter::successors(Some(node), |&n| q.arena.parent_of(n)).take_while(|&n| items && Some(n) != host).find(|&n| q.is_html(n, &["li"]));
         let before = |q: &Self, node: NodeId| q.arena.parent_of(node).filter(|_| Some(node) != host).map(|p| (p, q.arena.child_index(node) as u32));
         let item = li_of(self, start.0).and_then(|li| before(self, li));
         let mut s = item.unwrap_or(start);
@@ -836,16 +862,12 @@ impl Terms<'_> {
         let of = |q: &Self, n: NodeId, list: &str| {
             q.is_html(n, &[list]) || q.parent_is_html(n, &[list]) || (q.parent_is_html(n, &["li"]) && q.arena.parent_of(n).is_some_and(|li| q.parent_is_html(li, &[list])))
         };
+        // (…a sublist the selection starts right after, at the end of its item, among what it takes)
+        let (start, end) = self.without_line_start(range);
+        let selected = (self.end_of_last_item(start).filter(|_| start != end).unwrap_or(start), end);
         let holds = |q: &Self, n: NodeId, list: &str| {
             let stop = q.next_after(n);
-            let mut at = q.next(n).filter(|&d| Some(d) != stop);
-            while let Some(d) = at {
-                if q.is_html(d, &[list]) {
-                    return true;
-                }
-                at = q.next(d).filter(|&d| Some(d) != stop);
-            }
-            false
+            std::iter::successors(q.next(n), |&d| q.next(d)).take_while(|&d| Some(d) != stop).any(|d| q.is_html(d, &[list]) && q.reaches_into(selected, d))
         };
         for (list, other) in [("ol", "ul"), ("ul", "ol")] {
             if nodes.iter().all(|&n| of(self, n, list)) && !nodes.iter().any(|&n| self.is_html(n, &[other]) || holds(self, n, other)) {
@@ -859,6 +881,16 @@ impl Terms<'_> {
             (false, true) => "mixed ul",
             _ => "none",
         }
+    }
+    // The list state a page is told of: none of items of one kind of list with one of the other in them, which the draft has
+    // mixed (Chrome, Firefox).
+    pub(crate) fn reported_list_state(&mut self, range: Range) -> &'static str {
+        let (extended, host) = (self.block_extend(range), self.host_of(range.0.0));
+        let nodes = self.contained_in(extended, |q, n| host.is_some_and(|h| q.is_listed_in(n, h)), true);
+        let is_mixed = [("ol", "ul"), ("ul", "ol")].into_iter().any(|(list, other)| {
+            nodes.iter().all(|&n| self.is_html(n, &["li"]) && self.parent_is_html(n, &[list])) && nodes.iter().any(|&n| self.has_descendant(n, |q, d| q.is_html(d, &[other])))
+        });
+        if is_mixed { "none" } else { self.list_state(range) }
     }
     // `id`, or the lists it holds where it is a list of nothing else.
     fn lists_of(&self, id: NodeId) -> Vec<NodeId> {
