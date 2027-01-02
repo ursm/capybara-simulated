@@ -310,7 +310,18 @@ rusty_racer's to give (`window_indices.rs`); and `'use strict'; el = 5`, where
 only an element has the name `el`, is a ReferenceError, as in Chrome, where the
 text and Firefox make it the window's own: V8 resolves no strict assignment by an
 interceptor on the global's prototype chain, and a Proxy there instead lets one to
-a name declared nowhere define it (`named_properties_object`, legacy.rs). List and
+a name declared nowhere define it (`named_properties_object`, legacy.rs); and a
+response body its app writes for good is cut, for a `fetch()` or an asynchronous
+XMLHttpRequest, at a minute of the app's sleeps, 4,000,000 writes or 256 MiB, all of it
+written before the page has its head, where a browser has each chunk as it is sent and the
+app hears of the page's abort: the app's next write raises `Errno::EPIPE` then, whatever
+the page does, a warning names the URL and the bound, and the page's stream stays open
+after what came; a synchronous, navigation, subresource or keepalive one is read for ever,
+and so in effect is one a thread of the app's own writes as it sleeps
+(ActionController::Live). Going on with one as the page does takes a fiber, in which a
+finite body loses its caller's locks, its database connection under
+`isolation_level = :fiber` and most of its stack (`read_rack_body`, browser.rb;
+`streamed_response_spec.rb`). List and
 justify these explicitly; don't let them multiply.
 
 ### When the spec and the engines disagree
@@ -949,6 +960,10 @@ Firefox 162, but for those that give a date:
   2027-01-02).
 - `execCommand('cut')` at a caret in something editable, where a user's gesture allows one, returns true, where Clipboard API §8.2 has false
   (`clipboard_actions_spec.rb`; 2027-01-02).
+- No reaction of a promise runs for a document that has been left, in its own realm, where HTML runs the job (`frame_realm_spec.rb`;
+  2027-01-02).
+- `innerWidth` and `innerHeight` of a frame a fraction of a pixel wide or high are whole numbers, where CSSOM View has the viewport's
+  size (`zoomed_natural_size_spec.rb`; 2027-01-02).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.
