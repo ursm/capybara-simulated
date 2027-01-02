@@ -235,17 +235,15 @@ impl Navigator<'_> {
         if holds == Holds::Popovers && popovers.is_empty() {
             return stop(self).then_some(Item { el, kind: Kind::Stop, sub: None, holds, included: true, group, tree_pos: 0 });
         }
-        let triggers = !popovers.is_empty();
         let mut nodes = if holds == Holds::Popovers { Vec::new() } else { flat_children(arena, n).to_vec() };
         nodes.extend(popovers);
         let sub = match own.as_ref().or(flow.filter(|_| is_boxless(arena, el))) {
             Some(places) => self.flow_scope(el, &nodes, places),
             None => self.scope(Some(el), &nodes),
         };
-        // (…an item of a reading flow that is out of the order has what is in it there all the same, but for a popover's trigger,
-        // whose popover is out with it: Chrome, Firefox; a container has not, where it is its `tabindex` that has it out)
-        let keeps = if own.is_none() { !triggers } else { tabindex.is_none_or(|t| t >= 0) };
-        let included = !negative || holds == Holds::Flow && keeps;
+        // (…what is in an element of a reading flow is out of the order with it where it is its `tabindex` that has it out, not
+        // where it is a control or an editing host that is no stop itself: Chrome, whatwg/html#10613)
+        let included = !negative || holds == Holds::Flow && tabindex.is_none_or(|t| t >= 0);
         let kind = if !slot && !delegates && stop(self) { Kind::Both } else { Kind::Owner };
         Some(Item { el, kind, sub: Some(sub), holds, included, group, tree_pos: 0 })
     }

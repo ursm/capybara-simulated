@@ -978,7 +978,8 @@ removed from the page fires no `pagehide`, `visibilitychange` or `unload`
 the reactions of form-associated custom elements to `moveBefore()` come in HTML's order (whatwg/html#13242, crbug.com/584647624,
 bugzil.la/2091800; `custom_element_parser_spec.rb`; 2026-12-30); and a `TextDecoder` starts afresh after a `decode()` that threw
 (whatwg/encoding#369, bugzil.la/2094779; `encoding_api_surface_spec.rb`; 2026-12-30); and an SVG timeline set back to before a `beginElement()` forgets
-that begin (crbug.com/40957718, bugzil.la/2098601; WPT `backwards-seek-resets-dynamic-begin-times.html`; 2027-01-01).
+that begin (crbug.com/40957718, bugzil.la/2098601; WPT `backwards-seek-resets-dynamic-begin-times.html`; 2027-01-01); and an element of `display: contents`
+takes focus (whatwg/html#9425, crbug.com/1366037; `focus_spec.rb`; 2027-01-02).
 By the second, determinism: no page the HTTP cache has from before a session's
 `reset!` answers a navigation after it, where both show it again
 (`navigation_http_cache_spec.rb`; 2026-12-26).
@@ -991,6 +992,12 @@ is to say (measured in Chrome 159; 2027-01-01): a NUL in a processing instructio
 root (whatwg/html#13075; `template_for_spec.rb`, `html_processing_instructions_spec.rb`), and a processing instruction's
 `setAttribute()` and `toggleAttribute()` refuse a name or a value XML has none of, which Chrome 159 still takes (whatwg/dom#1524;
 `processing_instruction_spec.rb`).
+And of `reading-flow` (whatwg/html#10613; `reading_flow_spec.rb`; 2027-01-02): what is in an item or a container of `tabindex=-1` is out of Tab's
+order with it, as in Chrome, where HTML's text, which has no reading flow yet, leaves it in; but what is slotted into an item that is a host stays in
+it, where Chrome's Tab never comes to it.
+
+**Where one engine alone has the feature, and does what the text doesn't say:** a dialog whose `overlay` transitions keeps its modal layout until that
+ends, as in Chrome, where HTML's sheet gives it to `dialog:modal` alone (`overlay_transitions_spec.rb`; 2027-01-02).
 
 ## 2. No library-shaped hacks
 

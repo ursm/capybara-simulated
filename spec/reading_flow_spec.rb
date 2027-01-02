@@ -73,6 +73,19 @@ RSpec.describe 'reading-flow' do
     expect(tab_order(html, from: 't')).to eq('c i b a -')
   end
 
+  # (…which Chrome's Tab never comes to; HTML has it in the scope of its slot)
+  it 'visits what is slotted into an item that is a host' do
+    host = '<div><template shadowrootmode=open><slot></slot></template><a href=# id=a>a</a></div>'
+    expect(tab_order("<div style='display:flex;flex-direction:row-reverse;reading-flow:flex-visual'>#{host}#{links('b')}</div>#{links('z')}")).to eq('b a z -')
+  end
+
+  # (…as the HTML to come has it: an item is a scope owner, whose negative tabindex leaves its scope out, whatwg/html#10613)
+  it 'leaves out what is in an item of tabindex=-1, but from in it' do
+    html = "<div style='display:flex;reading-flow:flex-visual'><div tabindex=-1><a href=# id=a>a</a><a href=# id=b>b</a></div>#{links('c')}</div>"
+    expect(tab_order(html)).to eq('c -')
+    expect(tab_order(html, from: 'a')).to eq('b c -')
+  end
+
   it 'looks through display: contents and slots, and keeps a popover by its button' do
     contents = "<div style='display:contents'>#{links('ab', a: 'order:4', b: 'order:1')}</div>#{links('c', c: 'order:2')}"
     expect(tab_order("<div style='display:grid;reading-flow:grid-order'>#{contents}</div>")).to eq('b a c -')
