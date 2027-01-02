@@ -939,6 +939,16 @@ Firefox 162, but for those that give a date:
   draft makes new `<blockquote>`s in them, and takes the `<br>` that ends the line out with it; and the white space beside a block that
   is indented stays out of the quotation, as that between blocks and round a list's items stays where it is written under any of these
   commands.
+- And more (`exec_command_draft_spec.rb`; 2027-01-02): a list command makes an item of each `<br>` line of a paragraph, leaves a sublist in
+  the item it changes, as `indent` and `outdent` do, and toggled at a caret makes a list apart from the one before it; its state is false of
+  a selection that ends at the start of the block after the list, and of an item and its sublist of the other kind; `formatBlock` leaves the
+  comments before a bare line out of the block it makes; a line joined to a list item's brings no style, nor a colour for its links; a
+  selection that ends after a non-editable element stays there; and Enter in the empty item of a list that is its own editing host leaves
+  it, is a `<br>` in a `<form>`, and splits no `<div>` round a `<section>` or the like.
+- A key that deletes nothing fires `beforeinput` and no `input`, which WPT's `input-events-typing.html` has (`editing_lines_spec.rb`;
+  2027-01-02).
+- `execCommand('cut')` at a caret in something editable, where a user's gesture allows one, returns true, where Clipboard API §8.2 has false
+  (`clipboard_actions_spec.rb`; 2027-01-02).
 - A navigation that began as a POST, and a page's refresh to its own URL, go past a
   fresh response the HTTP cache has; going back to a POST's page shows the response it
   had, with no request, but one sent with `no-store` or `Vary: *`.
