@@ -142,8 +142,8 @@ RSpec.describe 'a subresource request', :https do
     expect(poll_until { session.evaluate_script('events.length') == 6 && session.evaluate_script('events.at(-1)') }).to eq('load again')
   end
 
-  # (…an `<object>` whose resource failed showing its fallback — whose plugins are processed then — sized by none it has
-  # no more, and one in a media element's children no content of its)
+  # (…an `<object>` whose resource failed showing its fallback — whose plugins are processed then — as one that names none any
+  # more does, and one in a media element's children no content of its)
   it "processes an object's fallback as it fails, and sizes a plugin by the resource it has" do
     session.visit '/'
     session.execute_script(<<~JS)
@@ -164,7 +164,7 @@ RSpec.describe 'a subresource request', :https do
     expect(poll_until { session.evaluate_script('events.length') >= 1 && seen.key?('/i.svg') && session.evaluate_script('events.sort()') }).to eq(['load sized'])
     expect(session.evaluate_script('[sized.offsetWidth, sized.offsetHeight]')).to eq([100, 50])
     session.execute_script("sized.removeAttribute('data')")
-    expect(session.evaluate_script('[sized.offsetWidth, sized.offsetHeight]')).to eq([300, 150])
+    expect(session.evaluate_script('sized.offsetWidth')).to eq(0)
     # (…a fallback's plugin processed once as the object it is in fails again, no more)
     session.execute_script(<<~JS)
       document.body.insertAdjacentHTML('beforeend', '<object id=o1 data="/gone"><object id=o2><embed id=leaf src="/e.svg"></object></object>');

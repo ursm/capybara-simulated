@@ -17,9 +17,9 @@ pub(crate) type Hint = (&'static str, String);
 // The hints an element's own attributes give it, appended to `out` — and a body's, those of the frame it sits in, where
 // it declares none (`container`: the frame's `marginwidth` / `marginheight`). An SVG element's are its presentation
 // attributes, a MathML one's MathML Core's.
-pub(crate) fn own_hints(node: &NodeData, container: &[Option<String>; 2], out: &mut Vec<Hint>) {
+pub(crate) fn own_hints(arena: &RealmArena, node: &NodeData, container: &[Option<String>; 2], out: &mut Vec<Hint>) {
     if node.ns == ns!(svg) {
-        return svg_presentation_attributes(node, out);
+        return svg_presentation_attributes(arena, node, out);
     }
     if node.ns == ns!(mathml) {
         return mathml_presentation_attributes(node, out);
@@ -431,27 +431,31 @@ const SVG_PROPERTIES: &[&str] = &[
     "stroke-width", "text-anchor", "text-decoration", "text-overflow", "text-rendering", "transform-origin",
     "unicode-bidi", "vector-effect", "visibility", "white-space", "word-spacing", "writing-mode",
 ];
-fn geometry_attributes(tag: &str) -> &'static [&'static str] {
-    match tag {
+// The attributes of a shape or a viewport that are its geometry properties' — but the size of an inner `<svg>` or a `<use>`, whose
+// properties stay `auto` (Chrome and Firefox).
+fn geometry_attributes(arena: &RealmArena, node: &NodeData) -> &'static [&'static str] {
+    match &*node.local_name {
         "circle" => &["cx", "cy", "r"],
         "ellipse" => &["cx", "cy", "rx", "ry"],
         "rect" => &["x", "y", "width", "height", "rx", "ry"],
-        "image" | "foreignObject" | "svg" | "symbol" | "use" => &["x", "y", "width", "height"],
+        "use" => &["x", "y"],
+        "svg" if !crate::svg_geometry::is_outermost(arena, node) => &["x", "y"],
+        "image" | "foreignObject" | "svg" | "symbol" => &["x", "y", "width", "height"],
         "path" => &["d"],
         _ => &[],
     }
 }
-// The property the geometry attribute `name` of an element `tag` is.
-pub(crate) fn geometry_property(tag: &str, name: &str) -> Option<&'static str> {
-    geometry_attributes(tag).iter().find(|p| **p == name).copied()
+// The property the geometry attribute `name` of an element is.
+pub(crate) fn geometry_property(arena: &RealmArena, node: &NodeData, name: &str) -> Option<&'static str> {
+    geometry_attributes(arena, node).iter().find(|p| **p == name).copied()
 }
 // The property a presentation attribute is, where an animation element may animate it (SVG Animations §4.2; SVG 2's property index,
 // where the first three are "Animatable: no" — and the others Chrome and Firefox animate none of, whatever their own specs say).
-pub(crate) fn animated_property(tag: &str, name: &str) -> Option<&'static str> {
+pub(crate) fn animated_property(arena: &RealmArena, node: &NodeData, name: &str) -> Option<&'static str> {
     const STILL: [&str; 6] = ["direction", "unicode-bidi", "writing-mode", "text-overflow", "transform-origin", "white-space"];
-    SVG_PROPERTIES.iter().find(|p| **p == name && !STILL.contains(p)).copied().or_else(|| geometry_property(tag, name))
+    SVG_PROPERTIES.iter().find(|p| **p == name && !STILL.contains(p)).copied().or_else(|| geometry_property(arena, node, name))
 }
-fn svg_presentation_attributes(node: &NodeData, out: &mut Vec<Hint>) {
+fn svg_presentation_attributes(arena: &RealmArena, node: &NodeData, out: &mut Vec<Hint>) {
     let tag: &str = &node.local_name;
     // (…`transform`, by the name the element has it under, its grammar the attribute's own and not the property's)
     if let Some(functions) = crate::svg_geometry::transform_attribute(tag).and_then(|name| node.plain_attr(name)).and_then(crate::svg_geometry::transform_functions) {
@@ -463,7 +467,7 @@ fn svg_presentation_attributes(node: &NodeData, out: &mut Vec<Hint>) {
         if node.attr_ns.iter().any(|(k, _, _)| k == key) {
             continue;
         }
-        let name = SVG_PROPERTIES.iter().chain(geometry_attributes(tag)).find(|p| **p == key.as_str());
+        let name = SVG_PROPERTIES.iter().chain(geometry_attributes(arena, node)).find(|p| **p == key.as_str());
         if name == Some(&"d") {
             // (…which is for what the attribute has, read where it is drawn and not once more as a style: `svg_geometry::own_data`)
             out.push(("d", String::new()));

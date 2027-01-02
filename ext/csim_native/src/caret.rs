@@ -12,7 +12,14 @@ pub(crate) const CARET_VOID_TAGS: [&str; 11] = ["audio", "br", "canvas", "embed"
 // Whether an element is one of them: an `<object>` that shows its fallback is its content instead (`<object>abc</object>`,
 // taken back from after it, is `<object>ab</object>`: Chrome, Firefox).
 pub(crate) fn caret_void(arena: &RealmArena, n: &NodeData) -> bool {
-    CARET_VOID_TAGS.contains(&&*n.local_name) && !(n.is_html_named("object") && crate::rendered::renders_object_fallback(arena, n))
+    CARET_VOID_TAGS.contains(&&*n.local_name) && !(n.is_html_named("object") && shows_fallback_content(arena, n))
+}
+// …any element, or text that is not CSS white space (an NBSP or an em space is content): one of nothing a caret goes beside.
+fn shows_fallback_content(arena: &RealmArena, object: &NodeData) -> bool {
+    crate::rendered::object_shows_fallback(object)
+        && object.children.iter().filter_map(|&c| arena.get(c)).any(|c| {
+            c.kind == NodeKind::Element || (c.kind == NodeKind::Text && c.data.iter().any(|&u| !matches!(u, 0x20 | 0x09 | 0x0A | 0x0D | 0x0C)))
+        })
 }
 
 // Whether a caret goes beside it, never in it: one of them, or a control.
@@ -90,7 +97,7 @@ impl RealmArena {
             "br" => false,
             // (…one showing its fallback is its content, of which a `<param>` is none)
             "object" => {
-                !crate::rendered::renders_object_fallback(self, n)
+                !crate::rendered::object_shows_fallback(n)
                     || n.children.iter().filter_map(|&c| self.get(c)).all(|c| c.is_html_named("param") || (is_text(c) && c.data.iter().all(|&u| matches!(u, 0x20 | 0x09..=0x0D))))
             }
             "button" => n.children.is_empty(),

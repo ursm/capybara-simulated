@@ -1704,7 +1704,8 @@ fn click_point(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, from: Opt
         // (…a frame's document's viewport is its content box: the point past its border and padding)
         Some([dx, dy]) => {
             let [vx, vy, ..] = crate::geometry::frame_viewport(arena, id).unwrap_or(laid);
-            [bx + (vx - laid[0]) + dx, by + (vy - laid[1]) + dy]
+            let zoom = crate::geometry::zoom_of(arena, id);
+            [bx + (vx - laid[0]) + dx * zoom, by + (vy - laid[1]) + dy * zoom]
         }
     };
     let [vw, vh] = crate::viewport::of(scope, cid);

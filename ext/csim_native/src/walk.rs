@@ -134,7 +134,7 @@ pub(crate) fn legacy_inline_child(own: &ComputedValues) -> bool {
         && !matches!(b.clone_position(), Position::Absolute | Position::Fixed)
 }
 
-use crate::dom::{NaturalSize, NodeId, NodeKind, RealmArena, BEFORE, CHECKMARK, DETAILS_CONTENT, FIRST_LETTER, IMAGE, MARKER, PICKER};
+use crate::dom::{DEFAULT_OBJECT_SIZE, NaturalSize, NodeId, NodeKind, RealmArena, BEFORE, CHECKMARK, DETAILS_CONTENT, FIRST_LETTER, IMAGE, MARKER, PICKER};
 use crate::content_images::{Contents, ImageBox, Item};
 use crate::anchors::Toward;
 use crate::style::StyleEngine;
@@ -1839,12 +1839,14 @@ impl Intrinsic {
         Intrinsic { ratio: true, ratio_only: true, ..Intrinsic::sized(ratio, 1.0) }
     }
     // An image's — an `<img>`'s decoded one, an inline `<svg>` — from its natural size: its dimensions, a missing one
-    // through the view box's ratio else the default object size's; with no dimension, the view box as a ratio only.
-    fn of(n: NaturalSize) -> Intrinsic {
+    // through the view box's ratio else the default object size's, by the box's `zoom`; with no dimension, the view box as a
+    // ratio only.
+    fn of(n: NaturalSize, zoom: f64) -> Intrinsic {
         let i = |w: f64, h: f64, ratio: bool, ratio_only: bool| Intrinsic { ratio, ratio_only, ..Intrinsic::sized(w, h) };
-        let (w, h) = n.concrete();
+        let [w, h] = n.sized_in(DEFAULT_OBJECT_SIZE.map(|v| v * zoom));
         match (n.width, n.height, n.view_box) {
-            (Some(_), Some(_), _) => i(w, h, true, false),
+            // (…none of a dimension of 0: its `aspect-ratio` stands in, an `auto && <ratio>` too, in Chrome and Firefox)
+            (Some(_), Some(_), _) => i(w, h, n.ratio().is_some(), false),
             (None, None, Some((vw, vh))) => i(vw, vh, true, true),
             (_, _, vb) => i(w, h, vb.is_some(), false),
         }
@@ -2525,7 +2527,7 @@ const OWN_CONTEXT_TAGS: &[&str] = &[
 // what makes a box replaced: by its tag, but an `<object>` showing its fallback content is no replaced element at all.
 pub(crate) fn replaced_or_control(arena: &RealmArena, id: NodeId, node: &crate::dom::NodeData) -> bool {
     match node.rendering_tag() {
-        "object" => !crate::rendered::renders_object_fallback(arena, node),
+        "object" => !crate::rendered::object_shows_fallback(node),
         "img" | "input" => fallback_text(arena, id, node).is_none() && !plain_toggle(arena, id, node),
         tag => matches!(
             tag,
@@ -4132,11 +4134,14 @@ impl<'a> Walk<'a> {
         // (…an axis an image or an `<svg>` gives no size has the default object size's, its view box giving it none)
         let natural = match self.node(id).rendering_tag() {
             "svg" => Some(self.svg_natural(id)?),
-            crate::content_images::TAG => self.arena.content_image_size(id),
-            _ => self.node(id).natural_size,
+            crate::content_images::TAG => self.arena.content_image_box(id),
+            _ => self.node(id).natural_size.map(|n| n.zoomed(crate::geometry::zoom_of(self.arena, id))),
         };
         let natural = match natural {
-            Some(n) => self.physical_in_frame(id, NaturalSize { view_box: None, ..n }.concrete().into()),
+            Some(n) => {
+                let zoom = crate::geometry::zoom_of(self.arena, id);
+                self.physical_in_frame(id, NaturalSize { view_box: None, ..n }.sized_in(DEFAULT_OBJECT_SIZE.map(|v| v * zoom)))
+            }
             None => [content.w, content.h],
         };
         let [w, h] = [0, 1].map(|axis| if contained[axis].is_nan() { natural[axis] } else { contained[axis] });
@@ -4263,63 +4268,62 @@ impl<'a> Walk<'a> {
     fn content_along_lines(&mut self, id: NodeId) -> Result<Option<Intrinsic>, &'static str> {
         let sized = Intrinsic::sized;
         let node = self.node(id);
-        // (…a control's own size with its text's)
-        let zoomed = |w: f64, h: f64| -> Result<Intrinsic, &'static str> {
-            let zoom = f64::from(self.style(id)?.effective_zoom.value());
-            Ok(sized(w * zoom, h * zoom))
-        };
+        let zoom = f64::from(self.style(id)?.effective_zoom.value());
+        // (…a control's own size with its text's; the default object size too, where nothing gives a replaced element one:
+        // Chrome's of any, Firefox's of a frame's, a canvas's, a video's)
+        let zoomed = |w: f64, h: f64| sized(w * zoom, h * zoom);
+        let natural = |n: NaturalSize| Intrinsic::of(n.zoomed(zoom), zoom);
         Ok(Some(match node.rendering_tag() {
             // (…one that has not come of no size, nor a gradient, which has none: Firefox, and Chrome's of an element)
             crate::content_images::TAG => match self.arena.list_image_size(id) {
                 Some([w, h]) => Intrinsic { ratio: true, ..sized(w, h) },
-                None => self.arena.content_image(id, |image| crate::paint::content_size(self.arena, image)).map_or(sized(0.0, 0.0), Intrinsic::of),
+                None => self.arena.content_image_box(id).map_or(sized(0.0, 0.0), |n| Intrinsic::of(n, zoom)),
             },
             // (…a view transition's image that of the box it was captured of)
-            crate::view_transitions::TAG => node.natural_size.map_or(sized(0.0, 0.0), Intrinsic::of),
-            "iframe" => sized(300.0, 150.0),
+            crate::view_transitions::TAG => node.natural_size.map_or(sized(0.0, 0.0), |n| Intrinsic::of(n, 1.0)),
+            "iframe" => zoomed(300.0, 150.0),
             // (…one in a `<frameset>` its size, `frameset`: one anywhere else renders nothing, its viewport 0x0)
             "frame" => sized(0.0, 0.0),
             // (…a video's playback area its resource's natural size, its ratio too, once known — else its
             // `aspect-ratio`'s alone, that of its `width` and `height` attributes: as wide as the room there is, in Chrome and
             // Firefox — and with none, the default object size: HTML §4.8.12)
             "video" => match (self.arena.video_natural_size(id), preferred_ratio(&*self.style(id)?)) {
-                (Some([w, h]), _) => Intrinsic { ratio: true, ..sized(w, h) },
+                (Some([w, h]), _) => Intrinsic { ratio: true, ..zoomed(w, h) },
                 (None, Some((ratio, _))) => Intrinsic::of_ratio(ratio),
-                (None, None) => sized(300.0, 150.0),
+                (None, None) => zoomed(300.0, 150.0),
             },
             // (…the default object size, as an `<iframe>`'s — unless it shows its fallback, and is no replaced element;
             // an image's, an SVG document's root's, where its resource is one: plugins.rs `shows`)
-            "object" if crate::rendered::renders_object_fallback(self.arena, node) => return Ok(None),
-            "object" | "embed" => node.natural_size.map_or(sized(300.0, 150.0), Intrinsic::of),
+            "object" if crate::rendered::object_shows_fallback(node) => return Ok(None),
+            "object" | "embed" => node.natural_size.map_or(zoomed(300.0, 150.0), natural),
             // (…as large as the bitmap a script transferred to it)
-            "canvas" if node.natural_size.is_some() => node.natural_size.map_or(sized(0.0, 0.0), Intrinsic::of),
-            "canvas" => {
+            "canvas" => natural(node.natural_size.unwrap_or_else(|| {
                 let dim = |name: &str, default: f64| node.get_attr(name).and_then(crate::validity::parse_non_negative).map_or(default, |n| n as f64);
-                Intrinsic { ratio: true, ..sized(dim("width", 300.0), dim("height", 150.0)) }
-            }
+                NaturalSize::sized(dim("width", 300.0), dim("height", 150.0))
+            })),
             // (…none where it renders its alt text, and is no replaced element)
             "img" | "input" if !replaced_or_control(self.arena, id, node) => return Ok(None),
             "img" => match node.natural_size {
-                Some(natural) => Intrinsic::of(natural),
+                Some(size) => natural(size),
                 // (…one that represents nothing, or whose image is coming, of no natural size: Chrome and Firefox)
                 None if img_represents_nothing(node) || self.arena.image_pending(id) => sized(0.0, 0.0),
-                None => sized(16.0, 16.0),
+                None => zoomed(16.0, 16.0),
             },
             "input" => {
                 let ty = node.get_attr("type").map(|t| t.to_ascii_lowercase()).filter(|t| !t.is_empty()).unwrap_or_else(|| "text".into());
                 match ty.as_str() {
-                    "checkbox" | "radio" => zoomed(13.0, 13.0)?,
+                    "checkbox" | "radio" => zoomed(13.0, 13.0),
                     "file" => {
                         let (w, line) = self.file_line(id)?;
                         sized(w, line[0] + line[1])
                     }
                     // (…taller where its `list` names a `<datalist>`, empty or not, by the room of the tick marks it draws:
                     // Chrome's 22, Firefox's as tall either way)
-                    "range" => zoomed(129.0, if self.arena.list_attribute(id).is_some() { 22.0 } else { 16.0 })?,
+                    "range" => zoomed(129.0, if self.arena.list_attribute(id).is_some() { 22.0 } else { 16.0 }),
                     // (…its size the UA style's, ua.css, and of its content the room round its swatch: Chrome)
-                    "color" => zoomed(6.0, 10.0)?,
+                    "color" => zoomed(6.0, 10.0),
                     // (…an image button's its decoded image's, as an `<img>`'s: Chrome and Firefox, a 100x50 one 100x50)
-                    "image" => node.natural_size.map_or(sized(0.0, 0.0), Intrinsic::of),
+                    "image" => node.natural_size.map_or(sized(0.0, 0.0), natural),
                     "date" | "time" | "datetime-local" | "month" | "week" => self.temporal_size(id)?,
                     "submit" | "reset" | "button" => {
                         let default = match ty.as_str() {
@@ -4356,7 +4360,7 @@ impl<'a> Walk<'a> {
                         (NaturalSize { width: None, height: Some(height), view_box }, Some((ratio, auto))) if !(auto && view_box.is_some()) => {
                             sized(height * ratio, height)
                         }
-                        (natural, _) => Intrinsic::of(natural),
+                        (natural, _) => Intrinsic::of(natural, zoom),
                     },
                 }
             }
@@ -4388,9 +4392,9 @@ impl<'a> Walk<'a> {
                 let ([avg, _], line) = self.char_widths(id)?;
                 sized((cols * avg).ceil() + SCROLL_BAR, rows * line)
             }
-            "audio" => sized(300.0, 54.0),
-            "meter" => zoomed(80.0, 16.0)?,
-            "progress" => zoomed(160.0, 16.0)?,
+            "audio" => zoomed(300.0, 54.0),
+            "meter" => zoomed(80.0, 16.0),
+            "progress" => zoomed(160.0, 16.0),
             _ => return Ok(None),
         }))
     }
@@ -4642,7 +4646,7 @@ impl<'a> Walk<'a> {
             (given >= 0.0 || node.is_written_negative(name)).then_some(given.max(0.0))
         };
         let natural = NaturalSize { width: length("width"), height: length("height"), view_box: node.get_attr("viewBox").and_then(view_box) };
-        Ok(natural.by_view_box(crate::writing_modes::is_vertical(self.wm(id))))
+        Ok(natural.zoomed(f64::from(style.effective_zoom.value())).by_view_box(crate::writing_modes::is_vertical(self.wm(id))))
     }
     // The root element's font size, which an `rem` resolves against.
     fn root_font_size(&self) -> Result<f64, &'static str> {

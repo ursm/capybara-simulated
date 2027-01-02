@@ -213,14 +213,14 @@ impl Styled {
         // (…its animations at the time 0 of its timeline: an image is a still one here, and Chrome's and Firefox's begin there)
         arena.loaded_at = Some(0.0);
         crate::smil::sync(&mut arena, None);
-        let screen = Screen { viewport: (viewport[0] as f32, viewport[1] as f32), touch: false };
+        let screen = Screen { viewport: (viewport[0] as f32, viewport[1] as f32), ratio: 1.0, touch: false };
         let mut shown = rustc_hash::FxHashMap::default();
         for id in found.images {
             let Some(n) = arena.get(id) else { continue };
             let (href, density) = if n.is_html() {
                 let media = |media: &str| crate::style::media_matches(None, &arena, screen, media);
                 let size = |sizes: &str| crate::style::source_size(None, &arena, screen, sizes);
-                crate::image_source::select(&arena, id, &media, &size).unzip()
+                crate::image_source::select(&arena, id, f64::from(screen.ratio), &media, &size).unzip()
             } else {
                 (n.shown_href().map(str::to_owned), None)
             };

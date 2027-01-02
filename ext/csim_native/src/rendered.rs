@@ -19,7 +19,7 @@ use style::values::specified::box_::{Display, DisplayInside, DisplayOutside};
 // Elements whose child content is FALLBACK, shown only by a browser that cannot render the element itself, which this
 // one can: their children generate no boxes and contribute no text — the element is all of it, drawing its own bitmap
 // or widget (the layout walk lays each out as a leaf: walk.rs `replaced_or_control`). `<object>` joins them only while it
-// is not showing its fallback (`renders_object_fallback`).
+// is not showing its fallback (`object_shows_fallback`).
 // (…and the children a script put in an `<img>`, an `<input>` or a `<wbr>`)
 const FALLBACK_ONLY_TAGS: [&str; 11] = ["canvas", "iframe", "frame", "embed", "video", "audio", "progress", "meter", "img", "input", "wbr"];
 // Block-shaped tags, which the caret and the editing commands ask about (the rendered text asks an element's display).
@@ -44,26 +44,17 @@ pub(crate) fn is_block_tag(t: &str) -> bool {
 
 // …an element whose content is fallback: one of `FALLBACK_ONLY_TAGS`, or an `<object>` not showing its own — or replaced by
 // the image its `content` is (content_images.rs).
-fn has_fallback_only_content(arena: &RealmArena, n: &NodeData) -> bool {
-    FALLBACK_ONLY_TAGS.contains(&tag(n)) || (tag(n) == "object" && !renders_object_fallback(arena, n)) || n.shows_image.get()
+fn has_fallback_only_content(n: &NodeData) -> bool {
+    FALLBACK_ONLY_TAGS.contains(&tag(n)) || (tag(n) == "object" && !object_shows_fallback(n)) || n.shows_image.get()
 }
 fn is_replaced_inline(n: &NodeData) -> bool {
     REPLACED_INLINE_TAGS.contains(&tag(n)) || n.shows_image.get()
 }
-// Whether an `<object>` shows its fallback content (HTML's object processing model): it has no resource of its own —
-// no `data`, or an empty one — or its resource failed to load (`STATE_OBJECT_FALLBACK`).
+// Whether an `<object>` shows its fallback content (HTML's object processing model), and is an element like any other — an
+// empty one too, which Chrome lays out as a replaced one of the default object size where it names no resource: it has no
+// resource of its own — no `data`, or an empty one — or its resource failed to load (`STATE_OBJECT_FALLBACK`).
 pub(crate) fn object_shows_fallback(n: &NodeData) -> bool {
     n.plain_attr("data").is_none_or(str::is_empty) || n.state & crate::dom::STATE_OBJECT_FALLBACK != 0
-}
-// …and renders its CHILDREN — any element, or text that is not CSS white space (an NBSP or an em space is fallback
-// content): one with no fallback content to show is a replaced box still.
-pub(crate) fn renders_object_fallback(arena: &RealmArena, n: &NodeData) -> bool {
-    if !object_shows_fallback(n) {
-        return false;
-    }
-    n.children.iter().filter_map(|&c| arena.get(c)).any(|c| {
-        c.kind == NodeKind::Element || (c.kind == NodeKind::Text && c.data.iter().any(|&u| !matches!(u, 0x20 | 0x09 | 0x0A | 0x0D | 0x0C)))
-    })
 }
 // Elements no UA renders, whatever the page declares: a hidden `<input>`, an `<audio>` with no controls, and an `<embed>`
 // of nothing (dom.rs `embeds_nothing`).
@@ -172,7 +163,7 @@ fn rendered_in_document(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId
         match n.kind {
             NodeKind::Document => break true,
             NodeKind::Element => {
-                if cur != id && has_fallback_only_content(arena, n) {
+                if cur != id && has_fallback_only_content(n) {
                     return false;
                 }
                 // (…nor in SVG content its conditional processing excludes, an `<svg>` whose `display` computes to `none`, or
@@ -213,7 +204,7 @@ fn rendered_in_document(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId
 // shown by the engine and not skipping its contents — whose text renders nothing, not even the breaks around it
 // (Chrome: "A||" for `A|<div hidden=until-found>uf</div>|`). `visibility` is the walk's own, per node.
 pub(crate) fn generates_text_box(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, n: &NodeData, now: f64) -> bool {
-    if has_fallback_only_content(arena, n) || ua_not_rendered(n) || crate::svg_geometry::unrendered(arena, n) {
+    if has_fallback_only_content(n) || ua_not_rendered(n) || crate::svg_geometry::unrendered(arena, n) {
         return false;
     }
     engine.shown(arena, id, now) != 0 && !hides_contents(arena, id)
@@ -813,7 +804,7 @@ impl Walk<'_> {
             // (…as a replaced element does, but as a block, which ends the line before it)
             let replaced_box = is_element
                 && is_replaced_inline(cn)
-                && !(tag(cn) == "object" && renders_object_fallback(arena, cn))
+                && !(tag(cn) == "object" && object_shows_fallback(cn))
                 && !ua_not_rendered(cn)
                 && generates_frame_box(self.engine, arena, c, self.now);
             let replaced = replaced_box && (!block_display(arena, c) || out_of_flow(arena, c) || floated(arena, c));

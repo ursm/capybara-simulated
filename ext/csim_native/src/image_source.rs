@@ -145,15 +145,15 @@ fn with_auto(sizes: &str, width: f64) -> String {
 
 // The URL `img` fetches ("select an image source", in brief): its picture's selected source's candidates, else its
 // own `srcset`'s, over its `src`. Where its own srcset has only densities and no `1x`, `src` joins it as `1x`
-// (`srcset="big 99x"` still fetches `src` at a device pixel ratio of 1). Width-described candidates (`Nw`) take their
+// (`srcset="big 99x"` still fetches `src` on a display of one pixel a CSS pixel). Width-described candidates (`Nw`) take their
 // density from the source size its `sizes` gives (`source_size`), one of a density beside them keeping it (HTML "normalize
-// the source densities"). The candidate chosen is the smallest density at or above 1 (the display's ratio), else the
+// the source densities"). The candidate chosen is the smallest density at or above `ratio` (the document's: viewport.rs `pixel_ratio`), else the
 // largest — with its density. None where it names nothing.
-pub(crate) fn select(arena: &RealmArena, img: NodeId, media_matches: &dyn Fn(&str) -> bool, source_size: &dyn Fn(&str) -> f64) -> Option<(String, f64)> {
+pub(crate) fn select(arena: &RealmArena, img: NodeId, ratio: f64, media_matches: &dyn Fn(&str) -> bool, source_size: &dyn Fn(&str) -> f64) -> Option<(String, f64)> {
     let node = arena.get(img)?;
     // (…a preload's `<link>`: its `imagesrcset`'s and `imagesizes`', over its `href` — HTML "create link options from element")
     if node.is_html_named("link") {
-        return choose(node.plain_attr("href"), node.plain_attr("imagesrcset"), true, &|| source_size(node.plain_attr("imagesizes").unwrap_or("")));
+        return choose(node.plain_attr("href"), node.plain_attr("imagesrcset"), true, ratio, &|| source_size(node.plain_attr("imagesizes").unwrap_or("")));
     }
     let picked = picture_source(arena, img, media_matches);
     let (srcset, sizes) = match picked.and_then(|s| arena.get(s)) {
@@ -162,7 +162,7 @@ pub(crate) fn select(arena: &RealmArena, img: NodeId, media_matches: &dyn Fn(&st
     };
     // (…`auto` the image's laid-out width where it has had a box — HTML: "the concrete object size's width" — which only a
     // resumed lazy load is chosen after: image_requests.rs `resume`)
-    choose(node.plain_attr("src"), srcset, picked.is_none(), &|| {
+    choose(node.plain_attr("src"), srcset, picked.is_none(), ratio, &|| {
         let auto = allows_auto_sizes(arena, img);
         let laid = auto.then(|| arena.auto_width(img)).flatten().filter(|w| *w > 0.0);
         let sizes = sizes.unwrap_or(if auto { "auto" } else { "" });
@@ -170,7 +170,7 @@ pub(crate) fn select(arena: &RealmArena, img: NodeId, media_matches: &dyn Fn(&st
     })
 }
 // …of the candidates of `srcset`, `size` their source size, and `src`, which joins those of its own element's (`joins`).
-fn choose(src: Option<&str>, srcset: Option<&str>, joins: bool, size: &dyn Fn() -> f64) -> Option<(String, f64)> {
+fn choose(src: Option<&str>, srcset: Option<&str>, joins: bool, ratio: f64, size: &dyn Fn() -> f64) -> Option<(String, f64)> {
     let mut candidates = parse_srcset(srcset.unwrap_or(""));
     if candidates.is_empty() {
         return src.map(|s| (s.to_owned(), 1.0));
@@ -188,7 +188,7 @@ fn choose(src: Option<&str>, srcset: Option<&str>, joins: bool, size: &dyn Fn() 
     // (…of those of one density the first, as of a source size of 0, which makes every width infinitely dense)
     candidates.sort_by(|a, b| a.density.total_cmp(&b.density));
     candidates.dedup_by(|b, a| a.density == b.density);
-    let chosen = candidates.iter().find(|c| c.density >= 1.0).or(candidates.last())?;
+    let chosen = candidates.iter().find(|c| c.density >= ratio).or(candidates.last())?;
     Some((chosen.url.to_owned(), chosen.density))
 }
 

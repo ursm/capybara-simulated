@@ -245,15 +245,14 @@ fn gather(scope: &mut v8::PinScope<'_, '_>, cid: i32, depth: f64) -> Vec<u32> {
     with_active
 }
 // Every observation's target measured, in the order the gather visits them, in the layout of its document — each realm
-// laid out first (`geometry::lay_out_realms_of`: a frame's target is its document's): its sizes at the display's device
-// pixel ratio (viewport.rs `DEVICE_PIXEL_RATIO`; all 0 for one not laid out) and its depth (resize_observation.rs) — none for
+// laid out first (`geometry::lay_out_realms_of`: a frame's target is its document's): its sizes at its document's
+// device pixel ratio (viewport.rs `pixel_ratio`; all 0 for one not laid out) and its depth (resize_observation.rs) — none for
 // one in skipped contents, whose size is as it was until they are shown (CSS Contain 2 §4; Chrome, Firefox).
 fn measure(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Vec<Option<([f64; 10], f64)>> {
     let targets = crate::dom::realm(scope, cid).resize_observers.targets();
     crate::geometry::lay_out_realms_of(scope, cid, &targets);
     // (…the targets as they stand once the layouts ran, whose bindings' steps the gather pairs them with by place)
     let targets = crate::dom::realm(scope, cid).resize_observers.targets();
-    let ratio = crate::viewport::DEVICE_PIXEL_RATIO;
     let kept = crate::clip_path::Clips::default();
     targets
         .into_iter()
@@ -262,6 +261,7 @@ fn measure(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Vec<Option<([f64; 10],
             if crate::dom::realm(scope, realm).in_skipped_contents(t, &kept) {
                 return None;
             }
+            let ratio = crate::viewport::pixel_ratio(scope, realm);
             let svg = crate::dom::dom(scope).arena.get(t).is_some_and(crate::svg_geometry::is_svg);
             // (…an SVG element's box in a `<defs>` one too, as `checkVisibility()` has it: Chrome and Firefox)
             let mut rendered = |honour_skips| crate::rendered::rendered_in(scope, realm, t, true, honour_skips) == Some(true);

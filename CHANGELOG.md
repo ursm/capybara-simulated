@@ -135,6 +135,14 @@
   Firefox; and an `<svg>` of a `width` or `height` of 0 and a `viewBox` goes by the ratio of that where CSS says `auto`.
 - A replaced element of `width: 0` and a `min-width` is as tall as its ratio makes it of that, and one of `height: 0` and a `min-height` as
   wide; and an `<svg>` of a height alone is as wide as its `aspect-ratio` has it.
+- `zoom` on a canvas, a video, an image, an `<iframe>`, an `<object>` or an image a background, a mask or `content` shows zooms its
+  natural size too, and the page in a zoomed frame keeps its own pixels (`innerWidth`, media queries, `elementFromPoint`), with a
+  `devicePixelRatio` of the zoom, which `(resolution)` and a `srcset` go by.
+- An `<object>` that names no resource, or whose resource failed, is its fallback: an inline box of what is in it, where it was 300x150.
+- A box whose ratio makes its width of its height asks that much of a float round it, whatever keyword its `min-width` or `max-width` is,
+  and a canvas of one side 0 has the ratio it declares.
+- An inner `<svg>`'s and a `<use>`'s computed `width` and `height` are `auto` whatever their attributes, and an SVG element has its matrix in
+  a viewport of no size.
 
 ### Styles
 

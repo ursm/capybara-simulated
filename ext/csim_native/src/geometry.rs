@@ -2831,12 +2831,18 @@ pub(crate) fn border_area(arena: &RealmArena, id: NodeId, border: [f64; 4]) -> B
     BorderArea { rect, edges, gap: Some(gap), above: offset }
 }
 // __dom.clientBox(nid, out) / frameViewport(nid, out) -> whether `nid` has one: its client box (`client_box`), and the
-// viewport a frame element gives the document inside it (`frame_viewport`) — written to the Float64Array `out`.
+// size of the viewport a frame element gives the document inside it (`frame_viewport`) in the pixels of that document, with the
+// element's `zoom`, which scales them (CSS Viewport 1: "nested frames"; Chrome and Firefox) — written to the Float64Array `out`.
 fn client_box_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
     answer_into(scope, &args, rv, client_box);
 }
 fn frame_viewport_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
-    answer_into(scope, &args, rv, frame_viewport);
+    answer_into(scope, &args, rv, |arena, id| {
+        let ([.., w, h], zoom) = (frame_viewport(arena, id)?, zoom_of(arena, id));
+        // (…in the precision of the zoom: a 200px frame of `zoom: .8` is 200 wide to its page)
+        let unzoomed = |v: f64| if zoom == 1.0 { v } else { f64::from(v as f32 / zoom as f32) };
+        Some([unzoomed(w), unzoomed(h), zoom])
+    });
 }
 // __dom.pointInFrame(nid, x, y) -> `[x, y]`, the viewport point in the document the frame element shows (`point_in_frame`),
 // undefined for none — nor for a pointer that is captured (pointer.rs `goes_into_frames`). (…one making a drag is in that

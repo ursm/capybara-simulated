@@ -367,10 +367,14 @@ pub(crate) fn fit_valid(value: &str) -> bool {
     align && matches!(words.next(), None | Some("meet" | "slice")) && words.next().is_none()
 }
 // The map a viewport — its size `w` x `h` — makes of the user space its `viewBox` gives (`preserveAspectRatio`'s align
-// and meet or slice), the identity where it has none; and the size of that user space.
+// and meet or slice), the identity where it has none, or has no size itself, which renders nothing (Chrome and Firefox); and
+// the size of that user space.
 pub(crate) fn viewbox_map(n: &NodeData, w: f64, h: f64) -> (Affine, [f64; 2]) {
     let vb = n.shown_attr("viewBox").map(numbers).filter(|v| v.len() == 4 && v[2] > 0.0 && v[3] > 0.0);
     let Some(vb) = vb else { return (IDENTITY, [w, h]) };
+    if w <= 0.0 || h <= 0.0 {
+        return (IDENTITY, [vb[2], vb[3]]);
+    }
     let (sx, sy) = (w / vb[2], h / vb[3]);
     let par = n.shown_attr("preserveAspectRatio").unwrap_or("xMidYMid meet");
     let mut words = par.split_ascii_whitespace();
@@ -3269,13 +3273,15 @@ pub(crate) fn numbers_value<'s>(scope: &mut v8::PinScope<'s, '_>, values: &[f64]
     v8::Array::new_with_elements(scope, &elements).into()
 }
 
-// __dom.svgIsOutermost(svgNid) -> whether the `<svg>` is an outermost one, whose zoom and pan are the page's: its
-// parent no SVG element, or a `<foreignObject>` (Chrome).
+// Whether the `<svg>` `n` is an outermost one, a box of the page's: its parent no SVG element, or a `<foreignObject>` (Chrome).
+pub(crate) fn is_outermost(arena: &RealmArena, n: &NodeData) -> bool {
+    n.parent.and_then(|p| arena.get(p)).is_none_or(|p| !is_svg(p) || is_foreign_object(p))
+}
+// __dom.svgIsOutermost(svgNid) -> whether its zoom and pan are the page's: whether it is an outermost one.
 fn is_outermost_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(svg) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let arena = &crate::dom::dom(scope).arena;
-    let parent = arena.parent_of(svg).and_then(|p| arena.get(p));
-    rv.set_bool(parent.is_none_or(|p| p.ns != web_atoms::ns!(svg) || &*p.local_name == "foreignObject"));
+    rv.set_bool(arena.get(svg).is_none_or(|n| is_outermost(arena, n)));
 }
 
 // __dom.svgSetView(svgNid, scale, x, y): the document's magnification and panning transform (SVG 2 §5.13.2), which its content has

@@ -656,9 +656,8 @@ pub(crate) fn select_source(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: Node
 }
 // …an `<img>`'s, by the faces told so far, and whether its source size may be a stand-in's for one that is not.
 fn select_as_told(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> Option<(Option<(String, f64)>, bool)> {
-    let viewport = crate::viewport::of(scope, cid).map(|v| v as f32);
+    let screen = crate::viewport::screen(scope, cid);
     let d = crate::dom::dom(scope);
-    let screen = crate::style::Screen { viewport: (viewport[0], viewport[1]), touch: d.touch_input };
     let arena = d.arena.enter_known(cid)?;
     let engine = d.styles.get(&cid);
     let stood_in = std::cell::Cell::new(false);
@@ -667,7 +666,7 @@ fn select_as_told(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> Opt
         stood_in.set(arena.faces.with(|faces| !faces.metrics_missing().is_empty()));
         size
     };
-    let selected = crate::image_source::select(arena, id, &|media| crate::style::media_matches(engine, arena, screen, media), &source_size);
+    let selected = crate::image_source::select(arena, id, f64::from(screen.ratio), &|media| crate::style::media_matches(engine, arena, screen, media), &source_size);
     Some((selected, stood_in.get()))
 }
 

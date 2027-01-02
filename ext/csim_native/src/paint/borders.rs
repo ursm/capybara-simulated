@@ -361,7 +361,7 @@ impl Painter<'_> {
         let mut width: [f64; 4] = std::array::from_fn(|k| match widths[k] {
             GenericBorderImageSideWidth::Number(n) => f64::from(n.0) * border[k],
             GenericBorderImageSideWidth::LengthPercentage(lp) => f64::from(lp.0.resolve(Length::new(area[2 + along(k)] as f32)).px()),
-            GenericBorderImageSideWidth::Auto => if natural.width.is_some() || natural.height.is_some() { slice[k] } else { border[k] },
+            GenericBorderImageSideWidth::Auto => if natural.width.is_some() || natural.height.is_some() { slice[k] * f64::from(s.effective_zoom.value()) } else { border[k] },
         });
         let fits = (area[2] / (width[1] + width[3])).min(area[3] / (width[0] + width[2]));
         if fits < 1.0 {

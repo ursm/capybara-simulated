@@ -182,7 +182,7 @@ impl Painter<'_> {
     // One layer in one piece of a box, inside its edge `shown`.
     pub(super) fn paint_layer(&mut self, s: &ComputedValues, layer: &Layer<'_>, piece: &Piece, shown: &Rounded, m: Option<[f64; 6]>) {
         let Some((source, density)) = source(layer.image, layer.mode) else { return };
-        let Some(natural) = source.natural(self.arena, density) else { return };
+        let Some(natural) = source.natural(self.arena, density).map(|n| n.zoomed(f64::from(s.effective_zoom.value()))) else { return };
         let map = m.map_or(self.view.map, |m| affine_product(&self.view.map, &m));
         let whole = Rounded::square(piece.whole);
         let [border, padding] = piece.sides;

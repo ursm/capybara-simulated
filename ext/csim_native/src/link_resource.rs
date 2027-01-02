@@ -161,8 +161,7 @@ pub(crate) fn link_blocks_scripts(scope: &mut v8::PinScope<'_, '_>, cid: i32, id
 // Whether the element's `media` attribute, where it has one, matches the environment now.
 pub(crate) fn media_matches(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> bool {
     let Some(media) = realm(scope, cid).get(id).and_then(|n| n.plain_attr("media").map(str::to_owned)) else { return true };
-    let [w, h] = crate::viewport::of(scope, cid);
-    crate::media_query_lists::matches(scope, cid, &media, (w as f32, h as f32))
+    crate::media_query_lists::matches(scope, cid, &media)
 }
 
 // __dom.linkSkipped(nid) -> whether the link's last plan obtained nothing for its `media` or its `type` (a change of

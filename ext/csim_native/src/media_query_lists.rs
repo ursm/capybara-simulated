@@ -62,17 +62,12 @@ fn id_arg(scope: &mut v8::PinScope<'_, '_>, v: v8::Local<'_, v8::Value>) -> u64 
     v.number_value(scope).map_or(0, |n| n as u64)
 }
 
-// Whether `media` matches in realm `cid` on a `width` x `height` viewport (and dom.rs `mediaMatches`'s answer).
-pub(crate) fn matches(scope: &mut v8::PinScope<'_, '_>, cid: i32, media: &str, viewport: (f32, f32)) -> bool {
+// Whether `media` matches in realm `cid` (and dom.rs `mediaMatches`'s answer).
+pub(crate) fn matches(scope: &mut v8::PinScope<'_, '_>, cid: i32, media: &str) -> bool {
+    let screen = crate::viewport::screen(scope, cid);
     let d = dom(scope);
-    let screen = crate::style::Screen { viewport, touch: d.touch_input };
     let Some(arena) = d.arena.enter_known(cid) else { return false };
     crate::style::media_matches(d.styles.get(&cid), arena, screen, media)
-}
-
-pub(crate) fn viewport_here(scope: &mut v8::PinScope<'_, '_>) -> (f32, f32) {
-    let [w, h] = crate::viewport::here(scope);
-    (w as f32, h as f32)
 }
 
 // __dom.mqlNew(list, media) -> the number of `list`, a new one of the calling realm's for the serialized media query list
@@ -81,8 +76,7 @@ fn new_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
     let object = v8::Weak::new(scope, args.get(0));
     let realm = realm_id(scope);
     let media = args.get(1).to_rust_string_lossy(scope);
-    let viewport = viewport_here(scope);
-    let matches = matches(scope, realm, &media, viewport);
+    let matches = matches(scope, realm, &media);
     let lists = &mut dom(scope).media_query_lists;
     if lists.of.len() >= lists.sweep_at.max(64) {
         lists.of.retain(|_, l| l.held.is_some() || !l.object.is_empty());
@@ -113,14 +107,13 @@ fn listened_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 // evaluation, oldest first, each with its new one — [list, matches, list, matches, …] — their matches states updated.
 fn changes_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let realm = realm_id(scope);
-    let viewport = viewport_here(scope);
     let media = crate::dom::realm(scope, realm).generations.get(crate::dom::GEN_MEDIA);
     let mut lists = std::mem::take(&mut dom(scope).media_query_lists);
     lists.evaluated.insert(realm, media);
     let mut flips = Vec::new();
     for l in lists.of.values_mut().filter(|l| l.realm == realm) {
         let Some(object) = l.object.to_local(scope) else { continue };
-        let now = matches(scope, realm, &l.media, viewport);
+        let now = matches(scope, realm, &l.media);
         if now != l.matches {
             l.matches = now;
             flips.push(object);
