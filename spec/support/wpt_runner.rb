@@ -222,6 +222,7 @@ module WptRunner
   # File-backed request.server.stash for the .py shim (each request runs as a process of its own would, so
   # cross-request state must live on disk). One dir for the process,
   # cleared per file (run_one) for the same run-order independence the session reset gives.
+  require 'digest'
   require 'tmpdir'
   require 'fileutils'
   module_function
@@ -280,6 +281,35 @@ module WptRunner
       end
     end
   }
+
+  # fetch/api/resources/infinite-slow-response.py, which writes until its client is gone — what no handler that answers once
+  # can: 2 KB, then a byte each 10 ms, its state the stash's, `open` until it is over. A fetch's is cut by the driver
+  # (`Browser::ENDLESS_SLEPT_MS`); past HORIZON_SECONDS it ends, as the shim's do, for a client that reads all of it.
+  class EndlessBody
+    HORIZON_SECONDS = 120
+
+    def initialize(state_file)
+      @state_file = state_file
+      stash 'open'
+    end
+
+    def each
+      yield '.' * 2048
+      (HORIZON_SECONDS * 100).times do
+        yield '.'
+        Capybara::Simulated::SleepHook.slept(0.01)
+      end
+    end
+
+    def close = stash('closed')
+
+    private
+
+    # (…as Python pickles a string, protocol 0)
+    def stash(state) = (File.binwrite(@state_file, "V#{state}\n.") if @state_file)
+  end
+  # …the file the shim's stash keeps `key` of `path` in.
+  def stash_file(path, key) = File.join(stash_dir, Digest::SHA1.hexdigest("#{path}\0#{key}"))
 
   # Run a vendored WPT `.py` request handler through script/wpt_py_handler.py (a
   # minimal wptserve shim), returning a Rack `[status, headers, [body]]` — or nil to
@@ -1116,6 +1146,9 @@ module WptRunner
         end
         if path == WptRunner::WORKER_GLOBAL_PROBE
           next [200, {'content-type' => 'text/javascript'}, [WptRunner.global_probe(false)]]
+        end
+        if path.end_with?('/infinite-slow-response.py')
+          next [200, {'content-type' => 'text/plain'}, WptRunner::EndlessBody.new(req.GET['stateKey'] && WptRunner.stash_file("#{File.dirname(path)}/", req.GET['stateKey']))]
         end
         # Any other vendored `.py` handler: run it under the minimal wptserve shim
         # (script/wpt_py_handler.py) via python3 instead of serving its source as

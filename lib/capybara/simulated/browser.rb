@@ -3953,7 +3953,7 @@ module Capybara
       # where the server slept as it sent the body, `'paced'`, what of it had come when (`read_rack_body`).
       def server_timed
         result, slept, paced = server_timed_sleeps { yield }
-        return result unless result.is_a?(Hash) && slept.positive?
+        return result unless result.is_a?(Hash) && (paced || slept.positive?)
 
         result.merge('slept' => slept, 'paced' => paced)
       end
@@ -5260,7 +5260,7 @@ module Capybara
         begin
           # (…a CORS request as an XHR's is, by its client — its server's sleeps counted, as a realm's fetch's are:
           # `realm_fetch_request`)
-          resp = server_timed { rack_fetch_request(request, body, env_extras: env_extras) }
+          resp = server_timed { rack_fetch_request(request, body, env_extras: env_extras, in_parts: true) }
           # (…nil, a network error, as `rack_fetch` answers one)
           return resp unless hijacked
 
@@ -11038,10 +11038,11 @@ module Capybara
       # realm's own document, its frame's ancestors given — and `body` its bytes: the response, its server's sleeps
       # counted rather than run on the event loop (`server_timed`), as long as they came to its `'slept'` — the virtual
       # ms an XMLHttpRequest's lands after it was made, its timeout racing them.
-      def realm_fetch_request(request, body)
+      # (…`in_parts` whether it takes one whose body comes as its server sends it, without an end too: `rack_fetch`)
+      def realm_fetch_request(request, body, in_parts = false)
         request = request.to_h
         note_asked(request, body)
-        server_timed { rack_fetch_request(request, body) }
+        server_timed { rack_fetch_request(request, body, in_parts: in_parts) }
       end
       # A worker's import from the network (`importScripts`, subresource-host.js `H_IMPORT_NETWORK`), on its thread: its
       # server's sleeps counted, run on no event loop, and the worker's clock moved on by them as its script waits inside it
@@ -11053,7 +11054,7 @@ module Capybara
         response
       end
       # …the request made, as `rack_fetch` takes one (`importScriptRequest`'s too) — `transport` and `stream` as it does.
-      def rack_fetch_request(request, body, env_extras: nil, transport: nil, stream: false)
+      def rack_fetch_request(request, body, env_extras: nil, transport: nil, stream: false, in_parts: false)
         r = request.to_h
         rack_fetch(
           r['method'],
@@ -11084,7 +11085,8 @@ module Capybara
           ua_headers:            r['uaHeaders'],
           env_extras:            env_extras,
           transport:             transport,
-          stream:                stream
+          stream:                stream,
+          in_parts:              in_parts
         )
       end
 
@@ -11197,9 +11199,10 @@ module Capybara
       # (…`transport` what sends each hop where it is not the app's or Net::HTTP's — `dispatch_rack_or_http` — and
       # `stream` whether the response is answered with its body unread, `[status, headers, body, url]`, for a reader that
       # takes it as it comes: an event stream's)
+      # (…`in_parts` whether its body may be answered without its end, `'endless'`, where the app writes it for good)
       # (…a block given asked of each URL a redirect leads to whether to go on there: nil where it says no)
       def rack_fetch(method, url, body, headers, redirect_mode, cors_mode = nil, credentials: 'same-origin', env_extras: nil, referrer_policy: nil, referrer: nil, cache_mode: 'default', initiator: nil, site_seed: nil, redirect_taint: nil, redirected_from: nil, cors_preflight: false, body_streamed: false, origin_null: false, client_url: nil, cookie_cross_site: false, navigation_cross_site: false, nav_dest: nil, body_raw: false, client_origin: nil, client_realm: nil, csp: nil, dest: nil,
-                     ancestors: nil, ua_headers: nil, transport: nil, stream: false, redirects: nil)
+                     ancestors: nil, ua_headers: nil, transport: nil, stream: false, in_parts: false, redirects: nil)
         # NB: a relative fetch/XHR URL is resolved against the document's API base URL
         # at OPEN time (XHR open() / fetch()), in JS, NOT here — resolving at send time
         # would wrongly pick up a `<base href>` inserted after open() (open-url-base
@@ -11368,7 +11371,12 @@ module Capybara
           end
           # (…a body the wire cut short read as far as it came, and then fails — no response the cache keeps)
           cut_short = resp_body.is_a?(CutShortBody)
-          body_str  = read_rack_body(resp_body)
+          endless   = nil
+          body_str  = if in_parts && !cut_short && may_be_endless?(resp_body)
+                        read_rack_body(resp_body) {|bound| endless = bound }
+                      else
+                        read_rack_body(resp_body)
+                      end
           # A HEAD response, and a null-body status (204/205/304), have NO body — the UA
           # discards whatever the server sent and exposes response.body as null
           # (response-method HEAD; response-null-body).
@@ -11381,20 +11389,33 @@ module Capybara
           decoded      = decode_content_encoding(body_str, resp_headers)
           cut_short  ||= decoded.nil?
           body_str     = decoded || ''
+          if endless
+            outcome = cut_short ? 'nothing of what came decodes, and it fails as it is read' : 'the page has what came, and its stream stays open'
+            warn "[capybara-simulated] #{method} #{target}: the body was cut at #{endless}, its app told its client is gone (Errno::EPIPE); #{outcome}"
+
+            # (…one cut that came coded has no parts, which are its coded bytes': all it decodes to as its head comes)
+            if body_str.bytesize != encoded_size
+              counted         = Thread.current.thread_variable_get(:csim_server_slept)
+              counted[:paced] = [counted[:paced].first, body_str.bytesize]
+            end
+            endless = nil if cut_short
+          end
           # A cross-origin response only EXPOSES the CORS-safelisted response headers plus those its
           # Access-Control-Expose-Headers names (`*` all); trace, Set-Cookie and the cache see the full set.
           exposed_headers = expose.nil? ? resp_headers : cors_exposed_headers(resp_headers, expose)
           trace_network(method, target, status, hop_headers, body, resp_headers, body_str, t0, false)
-          @http_cache.store(target, status.to_i, reason, resp_headers, body_str, encoded_size, presented, embedded_request?(env), resets) if store && !cut_short
+          @http_cache.store(target, status.to_i, reason, resp_headers, body_str, encoded_size, presented, embedded_request?(env), resets) if store && !cut_short && !endless
           # A no-cors cross-origin response is OPAQUE: status 0, empty body, no exposed headers, empty URL (cors-basic
           # "Opaque filter") — what its load's own steps read past the filter beside it (response_wire.rs).
           if kind == 'opaque'
             out = Native.opaque_response_wire(status.to_i, resp_headers, body_str, target, encoded_size, body_raw) or return nil
             out['body_error'] = true if cut_short
+            out['endless']    = true if endless
             return out.merge!('timing' => timing)
           end
 
           out = Native.response_wire(status.to_i, exposed_headers, body_str, target, redirected: plan.redirected?, type: kind, body_null: null_body, body_cut_short: cut_short, body_raw: body_raw, encoded: encoded_size, status_text: reason, raw_headers: resp_headers)
+          out['endless'] = true if endless && out
           return chain_response(out, plan, tainted, timing)
         end
       rescue StandardError => e
@@ -11501,10 +11522,21 @@ module Capybara
       # (…its server's sleeps between its chunks noted where they are counted, `server_timed`: flat pairs, the ms it had slept
       # as the body began to be sent, then at each chunk that came after another sleep, and at its end, with the bytes that
       # had come by then)
+      # (…with a block, a body of no end is cut, and the block told at which bound: ENDLESS_SLEPT_MS of its app's sleeps,
+      # ENDLESS_WRITES or ENDLESS_BYTES. What the app writes next raises Errno::EPIPE, as a server's write does once its client
+      # is gone. One that rescues that and writes on is left at the WRITES_TO_NOBODY-th such write: the `each` it writes in is
+      # broken out of, which no `rescue` stops — in a fiber or a thread of the app's own a LocalJumpError, which one does)
       def read_rack_body(body, limit = nil)
-        counted = Thread.current.thread_variable_get(:csim_server_slept)
+        counted = Thread.current.thread_variable_get(:csim_server_slept) || {slept: 0}
         paced   = []
-        at      = counted[:slept] if counted
+        # (…what it had slept as the last chunk came: `seen` nil once the body is cut, one comparison a chunk telling of either)
+        at    = seen = counted[:slept]
+        bound = nil
+        # (…its writes, and those after the cut)
+        writes = unheard = 0
+        # (…at which of them its length is looked at, a call that costs as much as the rest: each, every so many, or none)
+        look_at = limit || block_given? ? 1 : Float::INFINITY
+        ends_at = block_given? ? at + ENDLESS_SLEPT_MS : Float::INFINITY
         in_app_call {
           begin
             path = body.to_path if limit && body.respond_to?(:to_path)
@@ -11512,33 +11544,79 @@ module Capybara
 
             first = buf = nil
             if body.respond_to?(:each)
-              body.each do |chunk|
-                if counted && counted[:slept] != at
-                  paced.push at, (buf || first).to_s.bytesize
-                  at = counted[:slept]
+              begin
+                body.each do |chunk|
+                  if counted[:slept] != seen
+                    if bound
+                      break if (unheard += 1) > WRITES_TO_NOBODY
+
+                      raise Errno::EPIPE
+                    end
+                    paced.push at, (buf || first).to_s.bytesize
+                    seen = at = counted[:slept]
+                    bound, seen = "#{ENDLESS_SLEPT_MS / 1000} s of its app's sleeps", nil if at > ends_at
+                  end
+                  if buf
+                    buf << chunk.to_s
+                  elsif first
+                    buf = +'' << first << chunk.to_s
+                  else
+                    first = String.new(chunk.to_s)
+                  end
+                  next if (writes += 1) < look_at
+
+                  size = (buf || first).bytesize
+                  if limit
+                    break if size >= limit
+                  elsif writes >= ENDLESS_WRITES
+                    bound, seen = "#{ENDLESS_WRITES} writes", nil
+                  elsif size >= ENDLESS_BYTES
+                    bound, seen = "#{ENDLESS_BYTES >> 20} MiB", nil
+                  else
+                    # (…again where writes as long as these come to the bound, if that is sooner, and by twice as many as there
+                    # have been: a short one may come before long ones)
+                    look_at += (writes * (ENDLESS_BYTES - size)).ceildiv(size + 1).clamp(1, [WRITES_A_LOOK, writes, ENDLESS_WRITES - writes].min)
+                  end
                 end
-                if first.nil?
-                  first = String.new(chunk.to_s)
-                else
-                  buf ||= +'' << first
-                  buf << chunk.to_s
-                end
-                break if limit && (buf || first).bytesize >= limit
+              rescue StandardError
+                # (…told that its client is gone, whatever it makes of that is its own)
+                raise if unheard.zero?
               end
             end
             read = buf || first || +''
-            if counted && !(paced.empty? && counted[:slept] == at)
+            if unheard.positive?
+              counted[:paced] = paced.push(at, read.bytesize)
+              yield bound
+            elsif !(paced.empty? && counted[:slept] == at)
               paced.push at, read.bytesize if counted[:slept] != at
               counted[:paced] = paced.push(counted[:slept], read.bytesize)
             end
             read
           ensure
-            close_rack_body(body)
+            unheard.zero? ? close_rack_body(body) : close_cut_body(body)
           end
         }
       end
+      # How far a body is read that may have no end (`read_rack_body`): as far as no body with an end goes in practice, the page
+      # waiting meanwhile. An app's `sleep` takes its real time, so a minute of them is one of the test's, twice what a script
+      # may take (`SCRIPT_TIMEOUT`); a writer that never sleeps comes to the other two within about two seconds.
+      ENDLESS_SLEPT_MS = 60_000
+      ENDLESS_WRITES   = 4_000_000
+      ENDLESS_BYTES    = 256 * 1024 * 1024
+      WRITES_A_LOOK    = 64
+      # …and how often one cut may write to nobody, its sleeps between still the test's real time.
+      WRITES_TO_NOBODY = 10
+      # …which an Array, what reads as one and a file's (Rack SPEC) may not — one of a length its head tells among them, read
+      # already (`framed_response`).
+      private def may_be_endless?(body) = body.respond_to?(:each) && !body.respond_to?(:to_ary) && !body.respond_to?(:to_path)
       # …and one let go unread (Rack: a body that responds to `close` is closed once its caller is done with it).
       def close_rack_body(body) = (body.close if body.respond_to?(:close))
+      # …and one the driver cut, whose response stands whatever its app raises of that.
+      private def close_cut_body(body)
+        close_rack_body(body)
+      rescue StandardError => e
+        warn "[capybara-simulated] a body cut short failed as it was closed: #{e.class}: #{e.message[0, 200]}"
+      end
 
       # A response body with its content codings undone (content_coding.rs: gzip, deflate, br, zstd, stacked last first;
       # one no browser takes left as it came) — nil where it fails to decode, which its fetch takes as a network error.

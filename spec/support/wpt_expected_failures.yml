@@ -3240,7 +3240,6 @@ fetch/api/abort/general.any.js:
 - Fetch aborted & connection closed when aborted after calling response.formData()
 - Fetch aborted & connection closed when aborted after calling response.json()
 - Fetch aborted & connection closed when aborted after calling response.text()
-- Stream errors once aborted, after reading. Underlying connection closed.
 - Underlying connection is closed when aborting after receiving response
 - Underlying connection is closed when aborting after receiving response - no-cors
 - "[dedicatedworker] Fetch aborted & connection closed when aborted after calling
@@ -3255,8 +3254,6 @@ fetch/api/abort/general.any.js:
   response.json()"
 - "[dedicatedworker] Fetch aborted & connection closed when aborted after calling
   response.text()"
-- "[dedicatedworker] Stream errors once aborted, after reading. Underlying connection
-  closed."
 - "[dedicatedworker] Underlying connection is closed when aborting after receiving
   response"
 - "[dedicatedworker] Underlying connection is closed when aborting after receiving
@@ -3267,8 +3264,6 @@ fetch/api/abort/general.any.js:
 - "[serviceworker] Fetch aborted & connection closed when aborted after calling response.formData()"
 - "[serviceworker] Fetch aborted & connection closed when aborted after calling response.json()"
 - "[serviceworker] Fetch aborted & connection closed when aborted after calling response.text()"
-- "[serviceworker] Stream errors once aborted, after reading. Underlying connection
-  closed."
 - "[serviceworker] Underlying connection is closed when aborting after receiving response"
 - "[serviceworker] Underlying connection is closed when aborting after receiving response
   - no-cors"

@@ -583,6 +583,11 @@
   `workerFinalSourceType`, `workerRouterEvaluationStart` and `workerCacheLookupStart`, and no `workerStart` where it ran no fetch event.
 - The progress events of an XMLHttpRequest compute no total of a compressed response, as in Chrome.
 - `clients.matchAll()` gives a service worker the windows by when they last had the focus, and the workers last.
+- **A `fetch()` or an asynchronous XMLHttpRequest of a body its app writes for good is answered**: the body is cut at a minute of its
+  app's sleeps, 4,000,000 writes or 256 MiB, which a warning tells of, the app's next write raises `Errno::EPIPE`, as a server's does of a
+  closed connection, and the body is closed. The page has what came, as late as it was written, and the stream stays open until it aborts
+  or cancels it. The page waited for ever for the last of one. A body that ends before that is read whole, as it was.
+- A BYOB reader of a body whose app slept as it wrote it comes to its end, where it waited for good.
 
 ### Images
 
