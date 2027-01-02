@@ -174,4 +174,27 @@ RSpec.describe 'an invalid selector' do
       })()
     JS
   end
+
+  # (css-conditional-4: no support of a selector that holds an unknown `-webkit-` pseudo-element, which a sheet takes all the same:
+  # Chrome 159 and Firefox 162. Of `::-webkit-scrollbar` and the like the two part, Chrome styling them and Firefox not: the driver,
+  # which styles none of them, supports none)
+  it 'supports no -webkit- pseudo-element it does not know, and takes one in a sheet' do
+    expect(session_at_page.evaluate_script(<<~JS)).to eq([[false, '::-webkit-foo'], [false, '::-webkit-scrollbar'], [false, '::part(x)::-webkit-foo'], [true, '::placeholder'], [true, '::before']])
+      ['::-webkit-foo', '::-webkit-scrollbar', '::part(x)::-webkit-foo', '::-webkit-input-placeholder', '::before'].map((selector) => {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(`${selector} { color: red }`);
+        return [CSS.supports(`selector(${selector})`), sheet.cssRules[0].selectorText];
+      })
+    JS
+  end
+
+  # (CSS Nesting 1 §4: outside a style rule `&` is `:scope`; Chrome 159 and Firefox 162)
+  it 'takes the nesting selector for the scope' do
+    expect(session_at_page.evaluate_script(<<~JS)).to eq([1, 0, true, 'list', true, nil])
+      [
+        list.querySelectorAll('& > li').length, list.querySelectorAll('& > ul').length, list.matches('&'), list.closest('&').id,
+        document.documentElement.matches(':not(& *)'), document.querySelector('::cue(&)')
+      ]
+    JS
+  end
 end

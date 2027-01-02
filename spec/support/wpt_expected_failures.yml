@@ -2470,8 +2470,6 @@ css/css-view-transitions/window-resize-aborts-transition.html:
 css/cssom/adoptedstylesheets-observablearray.html:
 - adoptedStyleSheets defineProperty should reject accessors that become non-callable
   during descriptor conversion
-css/cssom/cssom-getPropertyValue-common-checks.html:
-- All shorthands can serialize their longhands set to 'initial'
 css/cssom/cssstyledeclaration-custom-properties.html:
 - Guaranteed-invalid custom properties are excluded with 0 additional properties
 - Guaranteed-invalid custom properties are excluded with 10 additional properties

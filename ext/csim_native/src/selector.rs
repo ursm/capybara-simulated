@@ -195,6 +195,10 @@ impl<'i> Parser<'i> for CsimParser<'_> {
     fn parse_part(&self) -> bool {
         true
     }
+    // (`&`, which outside a style rule is what `:scope` is: CSS Nesting 1 §4)
+    fn parse_parent_selector(&self) -> bool {
+        true
+    }
     fn parse_slotted(&self) -> bool {
         true
     }

@@ -229,6 +229,11 @@
   `::cue(b)` was dropped.
 - An `attr(class)`, `attr(id)` or `attr(style)` follows the element as its classes, its `id` or its style changes, in the `content` of a
   pseudo-element too: it kept the value it was first drawn with.
+- `CSS.supports('selector(::-webkit-foo)')` is false of a pseudo-element the driver does not know, which a style sheet takes all the same, and
+  `::-webkit-input-placeholder` styles the placeholder.
+- `getPropertyValue('all')` is the CSS-wide keyword its longhands were each set to, where it was empty.
+- `&` outside a style rule is `:scope`: `querySelector('& > b')` and `matches('&')` threw a SyntaxError.
+- An attribute that only the fallback of a reference closing a cycle leads back to, through a custom property, keeps its value.
 
 ### Canvas
 
