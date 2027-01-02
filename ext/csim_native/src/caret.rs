@@ -116,7 +116,7 @@ impl RealmArena {
         let (at, index, text) = if is_text(n) { (node, 0, Some((node, offset))) } else { (node, offset as usize, None) };
         // (…a page the engine styles — one it does not, a DOMParser's, taken by its tags)
         let styled = element.is_some_and(|e| crate::style::primary_style(self, e).is_some());
-        let mut walk = Walk { arena: self, engine, now, styled, host, forward, at, index, text, space_seen: false, ahead: None, islands: false, entered: None, leaving: false };
+        let mut walk = Walk { arena: self, engine, now, styled, host, forward, at, index, text, space_seen: false, ahead: None, into_atom: false, out: false, left_host: false, step: Step::Delete, entered: None, leaving: false };
         walk.entered = walk.beside();
         // (…a space just passed where the place is in white space: what comes of it collapses)
         let behind = is_text(n).then(|| if forward { offset.checked_sub(1) } else { Some(offset) }).flatten();
@@ -130,12 +130,23 @@ impl RealmArena {
     // empty leaf none at all), across a line's end it stops at the stop's edge; an atom (an image) is a stop it passes,
     // and an empty line — a `<br>` ending a line with nothing on it — one it stops on, before that `<br>`: on, the line
     // passed ended just before it; back, the next thing back ends one too (or there is none).
-    // (…`islands`: an inline non-editable island in the host one stop, as a caret moves; else stepped into, as a deletion
-    // takes it — editing_delete.rs, which deletes it whole or not at all — a character one code point of what a user sees)
-    pub(crate) fn caret_step(&self, engine: &mut StyleEngine, now: f64, node: NodeId, offset: u32, forward: bool, islands: bool) -> Option<(NodeId, u32)> {
-        let mut line_end = false;
+    // (…an inline non-editable island in the host one stop, as a caret moves; stepped into, as a deletion takes it —
+    // editing_delete.rs, which deletes it whole or not at all — a character one code point of what a user sees)
+    pub(crate) fn caret_step(&self, engine: &mut StyleEngine, now: f64, node: NodeId, offset: u32, forward: bool, step: Step) -> Option<(NodeId, u32)> {
         let mut walk = self.walk(engine, now, node, offset, forward)?;
-        walk.islands = islands;
+        walk.step = step;
+        self.step_of(walk)
+    }
+    // …where a deletion steps from a line in a box on another line (an `inline-block`), over the space beside the box: to what
+    // is past it.
+    pub(crate) fn caret_step_out(&self, engine: &mut StyleEngine, now: f64, node: NodeId, offset: u32, forward: bool) -> Option<(NodeId, u32)> {
+        let mut walk = self.walk(engine, now, node, offset, forward)?;
+        walk.out = true;
+        self.step_of(walk)
+    }
+    fn step_of(&self, walk: Walk<'_>) -> Option<(NodeId, u32)> {
+        let (forward, islands) = (walk.forward, walk.step != Step::Delete);
+        let mut line_end = false;
         let mut walk = walk.peekable();
         while let Some(pass) = walk.next() {
             match pass {
@@ -148,6 +159,7 @@ impl RealmArena {
                 Pass::Char { leaf, from, to, .. } if islands => return Some((leaf, self.cluster_step(leaf, from, to))),
                 Pass::Char { leaf, to, .. } => return Some((leaf, to)),
                 Pass::Atom { parent, from, to, island } => return Some(self.atom_stop(parent, if line_end { from } else { to }, island && !line_end)),
+                Pass::Out { parent, at } => return Some(self.atom_stop(parent, at, true)),
             }
         }
         None
@@ -187,7 +199,7 @@ impl RealmArena {
             walk.find_map(|pass| match pass {
                 Pass::Char { leaf, from, .. } => Some((leaf, from)),
                 Pass::Br { parent, from, .. } | Pass::Atom { parent, from, .. } => Some((parent, from)),
-                Pass::LineEnd | Pass::Editable => None,
+                Pass::LineEnd | Pass::Editable | Pass::Out { .. } => None,
             }).map(Ok)
         };
         match (near(true), near(false)) {
@@ -234,7 +246,7 @@ impl RealmArena {
                     }
                     float.get_or_insert((parent, from));
                 }
-                Pass::LineEnd | Pass::Editable => {}
+                Pass::LineEnd | Pass::Editable | Pass::Out { .. } => {}
             }
         }
         float.unwrap_or((root, edge))
@@ -246,9 +258,9 @@ impl RealmArena {
     // after the other are one stop (`ab|<img><img>`); back, in the text before them, and a line that is empty is one, before
     // its `<br>` — but the `<br>` that ends the line the place is on is none, the place past it (`ab<br>|` to `|ab<br>`):
     // Chrome, Firefox.
-    pub(crate) fn caret_word_step(&self, engine: &mut StyleEngine, now: f64, node: NodeId, offset: u32, forward: bool, islands: bool) -> Option<(NodeId, u32)> {
+    pub(crate) fn caret_word_step(&self, engine: &mut StyleEngine, now: f64, node: NodeId, offset: u32, forward: bool, step: Step) -> Option<(NodeId, u32)> {
         let mut walk = self.walk(engine, now, node, offset, forward)?;
-        walk.islands = islands;
+        walk.step = step;
         let (mut line_end, mut starts, mut emptied, mut behind) = (false, true, None, false);
         let first = loop {
             let Some(pass) = walk.next() else { return emptied };
@@ -256,6 +268,7 @@ impl RealmArena {
             match pass {
                 Pass::Char { ch, .. } if is_space(ch) => {}
                 Pass::LineEnd => line_end = true,
+                Pass::Out { .. } => {}
                 Pass::Br { parent, from, to } => {
                     let br = self.get(parent).and_then(|n| n.children.get(from.min(to) as usize).copied());
                     let own = !forward && from_start && br.is_some_and(|br| crate::editing::line_edge(self, br, true) == crate::editing::Edge::Block);
@@ -383,8 +396,18 @@ enum Pass {
     Br { parent: NodeId, from: u32, to: u32 },
     // (…an element no caret goes into: an atom, or a non-editable `island`)
     Atom { parent: NodeId, from: u32, to: u32, island: bool },
+    // (…the edge of an inline island of `parent`'s, left from an editing host in it: a caret's stop, and no word's)
+    Out { parent: NodeId, at: u32 },
     // …and, outside any editing host, one met: a caret outside goes over it, not into it.
     Editable,
+}
+// What a step is for: a deletion, which goes into the non-editable islands in the host (it deletes one whole, or not at all:
+// editing_delete.rs); or a caret, which passes them, extending a selection or moving.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Step {
+    Delete,
+    Extend,
+    Move,
 }
 struct Walk<'a> {
     arena: &'a RealmArena,
@@ -401,8 +424,14 @@ struct Walk<'a> {
     // what it found looking past a space, to be passed next.
     space_seen: bool,
     ahead: Option<Pass>,
-    // Whether an inline non-editable island in the host is passed whole (`caret_step`).
-    islands: bool,
+    // Whether it has gone into an atomic inline since it last passed a space: a line's end in there is none of the line the
+    // space is on, which the box is on too.
+    into_atom: bool,
+    // Whether the space after a box it leaves is none it passes (`caret_step_out`).
+    out: bool,
+    // Whether it has left the editing host it set out in, and is in the island that is in.
+    left_host: bool,
+    step: Step,
     // The atom laid out as a block whose near edge it has passed, or that the place it starts from is right beside; and
     // whether one's far edge is next.
     entered: Option<NodeId>,
@@ -426,10 +455,11 @@ impl Iterator for Walk<'_> {
             if self.space_seen {
                 continue;
             }
+            self.into_atom = false;
             loop {
                 match self.pass()? {
                     (_, true) => {}
-                    (end, _) if end.ends_line() => {
+                    (end, _) if end.ends_line() && !self.into_atom => {
                         self.space_seen = true;
                         return Some(end);
                     }
@@ -451,7 +481,7 @@ impl Pass {
 }
 
 impl Walk<'_> {
-    // What it asks of the page: whether an element renders — its text, its children — whether one is block-level,
+    // What it asks of the page: whether an element renders — its text, its children — whether its edges end a line,
     // whether a `<br>` breaks a line, whether a text child of `parent` is hidden by its `visibility`, and whether one
     // collapses its white space; by the style engine's values, or by the tags of a page it does not style.
     fn renders(&mut self, id: NodeId, n: &NodeData) -> bool {
@@ -465,10 +495,13 @@ impl Walk<'_> {
     }
     fn block(&self, id: NodeId) -> bool {
         if self.styled {
-            crate::rendered::is_block_level(self.arena, id)
+            crate::rendered::is_line_apart(self.arena, id)
         } else {
             self.arena.get(id).is_some_and(|n| n.kind == NodeKind::Element && crate::rendered::is_block_tag(&n.local_name))
         }
+    }
+    fn atomic(&self, id: NodeId) -> bool {
+        self.styled && crate::rendered::is_atomic_inline(self.arena, id)
     }
     fn breaks(&self, br: NodeId) -> bool {
         !self.styled || crate::rendered::is_line_break(self.arena, br)
@@ -480,6 +513,17 @@ impl Walk<'_> {
         !self.styled || crate::rendered::collapses_white_space(self.arena, parent)
     }
 
+    // The editing host that the one it is in is in an island of, as a caret moves: an element's `contenteditable`
+    // (a document in design mode has no host that takes the focus as the caret goes there).
+    fn host_round(&self) -> Option<NodeId> {
+        let round = std::iter::successors(self.arena.parent_of(self.at), |&n| self.arena.parent_of(n));
+        let editable = |&n: &NodeId| self.arena.get(n).is_some_and(|d| d.contenteditable_state() == Some(true));
+        round.filter(|_| self.step == Step::Move).find(editable).and_then(|n| self.arena.editing_host(n))
+    }
+    // Whether it is in a non-editable island of the host's, whose own content a caret passes.
+    fn in_island(&self) -> bool {
+        self.step != Step::Delete && self.host.is_some() && !self.arena.is_editable(self.at)
+    }
     // The child right on from its place, where that is one between children.
     fn beside(&self) -> Option<NodeId> {
         let kids = &self.arena.get(self.at).filter(|_| self.text.is_none())?.children;
@@ -521,15 +565,27 @@ impl Walk<'_> {
             }
             let container = arena.get(self.at)?;
             let Some(child) = self.beside() else {
-                // (…out of the container, to the place after (before) it in its parent)
+                // (…out of the container, to the place after (before) it in its parent — out of the host too, as a caret
+                // moves, where that is in an island of another: to what goes on in that one, Chrome, where Firefox stays;
+                // both stay as one extends a selection)
                 if Some(self.at) == self.host {
-                    return None;
+                    self.host = Some(self.host_round()?);
+                    self.left_host = true;
                 }
                 let left = self.at;
                 self.at = container.parent?;
                 self.index = arena.child_index(left) + usize::from(forward);
+                let apart = self.left_host && arena.is_editable(self.at);
+                self.left_host &= !apart;
                 if self.block(left) {
                     return Some((Pass::LineEnd, false));
+                }
+                if apart {
+                    return Some((Pass::Out { parent: self.at, at: self.index as u32 }, false));
+                }
+                // (…back on the line the box is on, the space after it shown)
+                if !self.out && self.atomic(left) {
+                    self.space_seen = false;
                 }
                 continue;
             };
@@ -537,7 +593,13 @@ impl Walk<'_> {
             let past = if forward { self.index + 1 } else { self.index - 1 };
             let (before, after) = (self.index.min(past) as u32, self.index.max(past) as u32);
             let (from, to) = if forward { (before, after) } else { (after, before) };
+            let island = self.in_island();
             match c.kind {
+                // (…what is in a block island, or a table's non-editable cell, gone over, but for an editing host in it: to
+                // the line after it, as `Selection.modify` goes in both and an arrow in Chrome, where Firefox stays. A
+                // deletion joins lines across one: editing_delete.rs)
+                NodeKind::Text if island => {}
+                NodeKind::Element if island && (is_widget(arena, c) || c.is_html_named("br")) => {}
                 NodeKind::Text if !self.hidden(self.at) => {
                     self.text = Some((child, if forward { 0 } else { c.data.len() as u32 }));
                     continue;
@@ -557,10 +619,9 @@ impl Walk<'_> {
                 }
                 // (…an element no caret goes into — an atom, or an inline non-editable island in the editing host the walk
                 // is in: a `contenteditable=false` span — a stop the caret passes whole, before it or after it; Chrome
-                // and Firefox, WPT selection/caret/move-around-contenteditable-false. A block island stays lines a step
-                // crosses, as a deletion's joins take it: editing_delete.rs; and an atom laid out as a block is a line of its
-                // own, that both step to the near side of from the line before it)
-                NodeKind::Element if is_widget(arena, c) || (self.islands && self.host.is_some() && !arena.is_editable(child) && !self.block(child)) => {
+                // and Firefox, WPT selection/caret/move-around-contenteditable-false. An atom laid out as a block is a line of
+                // its own, that both step to the near side of from the line before it)
+                NodeKind::Element if is_widget(arena, c) || (!island && self.step != Step::Delete && self.host.is_some() && !arena.is_editable(child) && !self.block(child)) => {
                     let block = self.block(child);
                     if block && self.entered != Some(child) {
                         self.entered = Some(child);
@@ -575,9 +636,11 @@ impl Walk<'_> {
                 NodeKind::Element => {
                     self.at = child;
                     self.index = if forward { 0 } else { c.children.len() };
-                    if self.block(child) {
+                    // (…an editing host in the island, started as a line is)
+                    if self.block(child) || (island && c.contenteditable_state() == Some(true)) {
                         return Some((Pass::LineEnd, false));
                     }
+                    self.into_atom |= self.atomic(child);
                     continue;
                 }
                 _ => {}

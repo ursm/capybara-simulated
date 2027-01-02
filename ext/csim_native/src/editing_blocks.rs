@@ -262,7 +262,7 @@ impl Draft<'_, '_> {
                 // (…the list before it left alone at a caret in its one item: Chrome, Firefox)
                 let [before, after] = self.ask(scope, |t| [-1, 1].map(|side| t.arena.sibling(list, side).filter(|&s| t.is_html(s, &[tag]) && t.is_editable(s))));
                 let children = self.children(scope, list);
-                let apart = before.filter(|_| selected.0 == selected.1 && children.len() == 1);
+                let apart = before.filter(|&b| selected.0 == selected.1 && children.len() == 1 && self.ask(scope, |t| has_items(t, b)));
                 if (before != apart || after.is_some()) && !children.is_empty() {
                     let values = self.record_values(scope, &children);
                     self.split_parent(scope, &children)?;
@@ -633,9 +633,8 @@ impl Draft<'_, '_> {
     // The first item of a list, out of it: into the list that is in, or on a line of its own there.
     pub(crate) fn out_of_list(&mut self, scope: &mut Scope<'_, '_>, item: NodeId) -> Option<()> {
         let values = self.record_values(scope, &[item]);
-        let (first, _) = self.with_blank_edges(scope, item, item)?;
+        let (first, last) = self.with_blank_edges(scope, item, item)?;
         let list = self.parent(scope, item)?;
-        let (_, last) = self.with_blank_edges(scope, item, item)?;
         let last = if self.sibling(scope, last, 1).is_none() { last } else { item };
         let children = self.children(scope, list);
         let at = |node: NodeId| children.iter().position(|&c| c == node);
@@ -1275,7 +1274,7 @@ impl Terms<'_> {
     fn with_items(&self, nodes: Vec<NodeId>) -> Vec<NodeId> {
         let item = |n: NodeId| {
             let listed = self.is_html(n, &["li", "ol", "ul"]) || self.parent_is_html(n, &LISTS);
-            self.ancestors(n).find(|&a| self.is_html(a, &["li"])).filter(|&li| !listed && self.is_editable(li) && self.parent_is_html(li, &LISTS))
+            self.item_round(n).filter(|&li| !listed && self.is_editable(li) && self.parent_is_html(li, &LISTS))
         };
         let items: HashSet<NodeId> = nodes.iter().filter_map(|&n| item(n)).collect();
         if items.is_empty() {

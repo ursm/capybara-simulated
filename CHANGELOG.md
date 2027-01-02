@@ -355,9 +355,17 @@
 - **Backspace at the start of a line that is alone in a quotation or a nested list takes it out of that first**, and joins it to the line
   before when pressed again, as in Firefox.
 - **Enter in a `<blockquote>`, a `<section>` or another such block with bare text makes paragraphs in it**, where it broke the block in two;
-  and at the end of a line that ends in a link the new line has none of the elements round that link.
+  in a `<form>` it puts a `<br>`; and at the end of a line that ends in a link the new line has none of the elements round that link.
 - Shift + Enter at a link's edge breaks the line in the link, and what is typed next is out of it. One over a whole `<b>` stays in it.
 - Deleting the last of a bold line in a `contenteditable="plaintext-only"` host leaves its `<b>`, so that what is typed there later is bold.
+- The arrow keys and Control + Backspace stop at a table cell's edge, where they went past the first character of the next cell, or did
+  nothing; and Backspace takes back the empty line Enter made at the start of a cell.
+- The arrow keys pass over what is not editable in a non-editable block or table cell of an editing host, where they went into it and
+  what was typed next was lost; they go into an editing host in such a block and out of it again, the focus with the caret, as in Chrome.
+- A deletion across table cells leaves a non-editable one as it is; and a space beside an `inline-block` or an inline table that holds
+  blocks is one the arrow keys stop at, and Backspace and Delete delete.
+- Enter in a list item of several paragraphs leaves a line to type on in each part; bold taken off a line keeps the `<br>` that ends it; and
+  a command over a selection that ends after a mention leaves that selected.
 - A Backspace or a Delete that deletes nothing fires `beforeinput` alone, with no `input`.
 - `insertOrderedList` and `insertUnorderedList` make an item of each line of a `<p>` or a `<div>` broken by `<br>`s, and their state is
   false for a selection that ends at the start of the block after the list.

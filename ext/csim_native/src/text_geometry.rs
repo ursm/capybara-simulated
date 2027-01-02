@@ -3,6 +3,7 @@
 // ArrowUp / ArrowDown go) and a range's rects. The runs, their texts and their marks are the pass the walk keeps
 // (`walk::Prior`), read through a `TextView`; the rows are the layout's, kept here.
 
+use crate::caret::Step;
 use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
 use crate::layout::{text_row_point, text_row_rect, Run, RunText, TextRow, BESIDE_AFTER, BESIDE_BEFORE, BESIDE_PLAIN, RUN_ATOMIC, RUN_BR, RUN_CLOSE, RUN_FLOAT, RUN_OOF, RUN_OPEN, RUN_TEXT, TEXT_ROW_ROOM, TEXT_ROW_SPACES, TEXT_ROW_SPREAD, TEXT_ROW_WM};
@@ -2777,7 +2778,7 @@ mod tests {
 // the boundaries of a sentence or a paragraph, move nothing yet. None for a direction or a granularity the method does
 // not know; else whether it goes forward and where to, with the x a line-wise move went at and whether it is upstream.
 #[allow(clippy::type_complexity)]
-fn modify_target(scope: &mut v8::PinScope<'_, '_>, cid: i32, node: NodeId, offset: u32, direction: &str, granularity: &str) -> Option<(bool, Option<((NodeId, u32), Option<f64>, bool)>)> {
+fn modify_target(scope: &mut v8::PinScope<'_, '_>, cid: i32, node: NodeId, offset: u32, by: Step, direction: &str, granularity: &str) -> Option<(bool, Option<((NodeId, u32), Option<f64>, bool)>)> {
     const GRANULARITIES: [&str; 9] =
         ["character", "word", "sentence", "line", "paragraph", "lineboundary", "sentenceboundary", "paragraphboundary", "documentboundary"];
     if !["forward", "backward", "left", "right"].contains(&direction) || !GRANULARITIES.contains(&granularity) {
@@ -2797,7 +2798,7 @@ fn modify_target(scope: &mut v8::PinScope<'_, '_>, cid: i32, node: NodeId, offse
     });
     let step = |scope: &mut v8::PinScope<'_, '_>, word: bool| {
         crate::rendered::with_engine_in(scope, cid, |engine, arena, now| {
-            if word { arena.caret_word_step(engine, now, node, offset, forward, true) } else { arena.caret_step(engine, now, node, offset, forward, true) }
+            if word { arena.caret_word_step(engine, now, node, offset, forward, by) } else { arena.caret_step(engine, now, node, offset, forward, by) }
         })
         .flatten()
         .map(|at| (at, None, false))
@@ -2853,7 +2854,7 @@ fn visual_rtl(scope: &mut v8::PinScope<'_, '_>, cid: i32, node: NodeId, offset: 
     let Some(element) = element else { return false };
     crate::rendered::with_engine_in(scope, cid, |engine, arena, now| engine.value(arena, element, "direction", None, now)).flatten().as_deref() == Some("rtl")
 }
-// __dom.selectionModifyTarget(focusNode, focusOffset, direction, granularity) -> `[forward, node, offset, x,
+// __dom.selectionModifyTarget(focusNode, focusOffset, direction, granularity, extends) -> `[forward, node, offset, x,
 // upstream]` where `modify` moves the focus (`modify_target`, `direction` and `granularity` ASCII-lowercased), `[forward]`
 // where it moves it nowhere; undefined for a direction or a granularity it does not know.
 fn selection_modify_target(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -2861,8 +2862,9 @@ fn selection_modify_target(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
     let offset = args.get(1).uint32_value(scope).unwrap_or(0);
     let direction = args.get(2).to_rust_string_lossy(scope).to_ascii_lowercase();
     let granularity = args.get(3).to_rust_string_lossy(scope).to_ascii_lowercase();
+    let step = if args.get(4).is_true() { Step::Extend } else { Step::Move };
     let cid = crate::dom::realm_id(scope);
-    let Some((forward, to)) = modify_target(scope, cid, node, offset, &direction, &granularity) else { return };
+    let Some((forward, to)) = modify_target(scope, cid, node, offset, step, &direction, &granularity) else { return };
     let mut values: Vec<v8::Local<v8::Value>> = vec![v8::Boolean::new(scope, forward).into()];
     if let Some(((node, offset), x, upstream)) = to {
         values.push(crate::dom::nodes_value(scope, cid, &[node]));

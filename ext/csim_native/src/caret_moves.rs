@@ -5,6 +5,7 @@
 // they wrap, and in any other text control the edit that moves it (text_selection.rs `EDIT_*`). The bindings set the
 // selection to what it answers, which fires its `selectionchange` (form-fields.js).
 
+use crate::caret::Step;
 use crate::dom::{dom, realm, realm_id, register, NodeId, NodeKind, RealmArena};
 use crate::keys::{MOVE_CHAR, MOVE_EXTEND, MOVE_FORWARD, MOVE_LINE, MOVE_LINE_EDGE, MOVE_PAGE, MOVE_WHOLE, MOVE_WORD, SCROLL_FORWARD, SCROLL_PAGE};
 use crate::text_selection::{Direction, EDIT_AT_SELECTION};
@@ -196,15 +197,16 @@ fn key_move(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgumen
                 if let Some([start, end]) = held.filter(|_| !word) {
                     return Some(Move::Point(if forward { end } else { start }, None, false, REVEAL));
                 }
+                let step = if extend == 0 { Step::Move } else { Step::Extend };
                 return crate::rendered::with_engine_in(scope, cid, |engine, arena, now| {
                     let from = arena.between_blocks(engine, now, focus.0, focus.1).unwrap_or(focus);
                     // (…with no word to go to, a range collapsed to its focus, a caret between blocks where it is drawn:
                     // Chrome, Firefox)
                     if word {
                         let stay = if from == focus { held.map(|_| focus) } else { Some(crate::editing_insert::before_line_end(arena, from)) };
-                        arena.caret_word_step(engine, now, from.0, from.1, forward, true).or(stay)
+                        arena.caret_word_step(engine, now, from.0, from.1, forward, step).or(stay)
                     } else {
-                        arena.caret_step(engine, now, from.0, from.1, forward, true)
+                        arena.caret_step(engine, now, from.0, from.1, forward, step)
                     }
                 })?
                 .map(|to| Move::Point(to, None, false, REVEAL));

@@ -3199,11 +3199,6 @@ editing/run/strikethrough.html:
 - '[["stylewithcss","true"],["strikethrough",""]] "foo<u style=\"text-decoration:
   overline\">[bar]</u>baz" compare innerHTML'
 - '[["stylewithcss","true"],["strikethrough",""]] "foo<u>[bar]</u>baz" compare innerHTML'
-editing/run/superscript.html:
-- '[["stylewithcss","false"],["superscript",""]] "foo<sup>[bar]<br></sup>" compare
-  innerHTML'
-- '[["stylewithcss","true"],["superscript",""]] "foo<sup>[bar]<br></sup>" compare
-  innerHTML'
 editing/run/underline.html:
 - '[["stylewithcss","false"],["underline",""]] "foo<span style=\"text-decoration:
   underline line-through\">b[a]r</span>baz" compare innerHTML'

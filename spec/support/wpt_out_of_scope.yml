@@ -178091,11 +178091,13 @@ editing/run/bold.html:
     of the style, as the driver does: "foob<b>ar</b>baz". CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","true"],["bold",""]] "<p>[foo</p> <p>bar]</p>" queryCommandState("stylewithcss")
     before'
-  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
-    the test asks for the state, and the test expects false. The execCommand draft''s
-    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
-    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
-    CLAUDE.md rule 1, case 5.'
+  reason: 'The test runs `execCommand("styleWithCSS", false, "true")` while the page
+    has nothing editable, then asks for the state, and expects false. The execCommand
+    draft has the commands "listed in Miscellaneous commands" "always enabled", and
+    styleWithCSS''s "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 ignores the command where
+    nothing is editable, and answers false (true in a page with an editing host; measured
+    2027-01-02). CLAUDE.md rule 1, case 5.'
 - name: '[["stylewithcss","false"],["bold",""]] "ab[c<span contenteditable=\"false\">d]ef</span>":
     execCommand("bold", false, "") return value'
   reason: 'The test has a command run up to a point in a `contenteditable=false` element.
@@ -178553,18 +178555,23 @@ editing/run/delete.html:
     "<p style="color:rgb(0, 0, 255)">foobar</p>". CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","true"],["delete",""]] "foo<span style=display:none>bar</span>[]baz"
     queryCommandState("stylewithcss") before'
-  reason: 'The Editing draft (execCommand): "State: True if the CSS styling flag is
-    true, otherwise false", which the page has set to true before it asks. Chrome
-    159 says true, as the driver does; Firefox 162 false (measured 2027-01-02). Where
-    the two differ the text decides (CLAUDE.md rule 1, case 5).'
+  reason: 'The test runs `execCommand("styleWithCSS", false, "true")` while the page
+    has nothing editable, then asks for the state, and expects false. The execCommand
+    draft has the commands "listed in Miscellaneous commands" "always enabled", and
+    styleWithCSS''s "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 ignores the command where
+    nothing is editable, and answers false (true in a page with an editing host; measured
+    2027-01-02). CLAUDE.md rule 1, case 5.'
 editing/run/fontname.html:
 - name: '[["stylewithcss","true"],["fontname","sans-serif"]] "<p>[foo</p> <p>bar]</p>"
     queryCommandState("stylewithcss") before'
-  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
-    the test asks for the state, and the test expects false. The execCommand draft''s
-    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
-    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
-    CLAUDE.md rule 1, case 5.'
+  reason: 'The test runs `execCommand("styleWithCSS", false, "true")` while the page
+    has nothing editable, then asks for the state, and expects false. The execCommand
+    draft has the commands "listed in Miscellaneous commands" "always enabled", and
+    styleWithCSS''s "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 ignores the command where
+    nothing is editable, and answers false (true in a page with an editing host; measured
+    2027-01-02). CLAUDE.md rule 1, case 5.'
 editing/run/fontsize.html:
 - name: '[["fontsize","1."]] "foo[bar]baz" compare innerHTML'
   reason: 'The execCommand draft: "If value is not a valid floating point number,
@@ -178694,11 +178701,13 @@ editing/run/fontsize.html:
     it. CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","true"],["fontsize","4"]] "<p>[foo</p> <p>bar]</p>" queryCommandState("stylewithcss")
     before'
-  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
-    the test asks for the state, and the test expects false. The execCommand draft''s
-    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
-    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
-    CLAUDE.md rule 1, case 5.'
+  reason: 'The test runs `execCommand("styleWithCSS", false, "true")` while the page
+    has nothing editable, then asks for the state, and expects false. The execCommand
+    draft has the commands "listed in Miscellaneous commands" "always enabled", and
+    styleWithCSS''s "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 ignores the command where
+    nothing is editable, and answers false (true in a page with an editing host; measured
+    2027-01-02). CLAUDE.md rule 1, case 5.'
 editing/run/forecolor.html:
 - name: '[["forecolor","currentColor"]] "foo[bar]baz": execCommand("forecolor", false,
     "currentColor") return value'
@@ -178707,11 +178716,13 @@ editing/run/forecolor.html:
     take currentColor, as the driver does: true. CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","true"],["forecolor","#0000FF"]] "<p>[foo</p> <p>bar]</p>"
     queryCommandState("stylewithcss") before'
-  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
-    the test asks for the state, and the test expects false. The execCommand draft''s
-    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
-    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
-    CLAUDE.md rule 1, case 5.'
+  reason: 'The test runs `execCommand("styleWithCSS", false, "true")` while the page
+    has nothing editable, then asks for the state, and expects false. The execCommand
+    draft has the commands "listed in Miscellaneous commands" "always enabled", and
+    styleWithCSS''s "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 ignores the command where
+    nothing is editable, and answers false (true in a page with an editing host; measured
+    2027-01-02). CLAUDE.md rule 1, case 5.'
 editing/run/formatblock.html:
 - name: '[["defaultparagraphseparator","div"],["formatblock","<p>"]] "<dl><dt>[foo<dd>bar]</dl>"
     queryCommandIndeterm("formatblock") before'
@@ -178735,11 +178746,13 @@ editing/run/formatblock.html:
     what is expected rests on what an earlier test set.'
 - name: '[["stylewithcss","true"],["defaultparagraphseparator","div"],["formatblock","<p>"]]
     "<div style=color:blue>[foo]</div>" queryCommandState("stylewithcss") before'
-  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
-    the test asks for the state, and the test expects false. The execCommand draft''s
-    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
-    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
-    CLAUDE.md rule 1, case 5.'
+  reason: 'The test runs `execCommand("styleWithCSS", false, "true")` while the page
+    has nothing editable, then asks for the state, and expects false. The execCommand
+    draft has the commands "listed in Miscellaneous commands" "always enabled", and
+    styleWithCSS''s "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 ignores the command where
+    nothing is editable, and answers false (true in a page with an editing host; measured
+    2027-01-02). CLAUDE.md rule 1, case 5.'
 editing/run/forwarddelete.html:
 - name: '[["defaultparagraphseparator","div"],["forwarddelete",""]] "<ol><li><p>foo[</ol><p>bar]<ol><li>baz</ol>"
     compare innerHTML'
@@ -178909,19 +178922,23 @@ editing/run/forwarddelete.html:
     "<p style="color:rgb(0, 0, 255)">foobar</p>". CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","true"],["forwarddelete",""]] "foo[]<span style=display:none>bar</span>baz"
     queryCommandState("stylewithcss") before'
-  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
-    the test asks for the state, and the test expects false. The execCommand draft''s
-    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
-    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
-    CLAUDE.md rule 1, case 5.'
+  reason: 'The test runs `execCommand("styleWithCSS", false, "true")` while the page
+    has nothing editable, then asks for the state, and expects false. The execCommand
+    draft has the commands "listed in Miscellaneous commands" "always enabled", and
+    styleWithCSS''s "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 ignores the command where
+    nothing is editable, and answers false (true in a page with an editing host; measured
+    2027-01-02). CLAUDE.md rule 1, case 5.'
 editing/run/hilitecolor.html:
 - name: '[["stylewithcss","true"],["hilitecolor","#00FFFF"]] "<p>[foo</p> <p>bar]</p>"
     queryCommandState("stylewithcss") before'
-  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
-    the test asks for the state, and the test expects false. The execCommand draft''s
-    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
-    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
-    CLAUDE.md rule 1, case 5.'
+  reason: 'The test runs `execCommand("styleWithCSS", false, "true")` while the page
+    has nothing editable, then asks for the state, and expects false. The execCommand
+    draft has the commands "listed in Miscellaneous commands" "always enabled", and
+    styleWithCSS''s "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 ignores the command where
+    nothing is editable, and answers false (true in a page with an editing host; measured
+    2027-01-02). CLAUDE.md rule 1, case 5.'
 editing/run/indent.html:
 - name: '[["indent",""]] "<blockquote><p>foo</blockquote><p>[bar]<blockquote><p>baz</blockquote><p>extra"
     compare innerHTML'
@@ -179096,11 +179113,13 @@ editing/run/indent.html:
 - name: '[["stylewithcss","true"],["indent",""]] "<blockquote style=\"margin-right:
     0\" dir=\"ltr\"><p>foo</blockquote><p>[bar]<blockquote style=\"margin-right: 0\"
     dir=\"ltr\"><p>baz</blockquote><p>extra" queryCommandState("stylewithcss") before'
-  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
-    the test asks for the state, and the test expects false. The execCommand draft''s
-    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
-    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
-    CLAUDE.md rule 1, case 5.'
+  reason: 'The test runs `execCommand("styleWithCSS", false, "true")` while the page
+    has nothing editable, then asks for the state, and expects false. The execCommand
+    draft has the commands "listed in Miscellaneous commands" "always enabled", and
+    styleWithCSS''s "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 ignores the command where
+    nothing is editable, and answers false (true in a page with an editing host; measured
+    2027-01-02). CLAUDE.md rule 1, case 5.'
 editing/run/insert-list-items-in-table-cell.html:
 - name: '[["insertOrderedList",""],["insertOrderedList","1"]] "<div contenteditable=\"true\"><table
     data-start=0 data-end=1><tr><td>fsdf</td><td>fsdf</td></tr><tr><td>gghfg</td><td>fsfg</td></tr></table></div>"
@@ -179292,11 +179311,13 @@ editing/run/inserthorizontalrule.html:
     as the driver does: "fo<hr>az". CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","true"],["inserthorizontalrule",""]] "<div><b>foo</b>{<b>bar</b>}<b>baz</b></div>"
     queryCommandState("stylewithcss") before'
-  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
-    the test asks for the state, and the test expects false. The execCommand draft''s
-    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
-    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
-    CLAUDE.md rule 1, case 5.'
+  reason: 'The test runs `execCommand("styleWithCSS", false, "true")` while the page
+    has nothing editable, then asks for the state, and expects false. The execCommand
+    draft has the commands "listed in Miscellaneous commands" "always enabled", and
+    styleWithCSS''s "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 ignores the command where
+    nothing is editable, and answers false (true in a page with an editing host; measured
+    2027-01-02). CLAUDE.md rule 1, case 5.'
 editing/run/inserthtml.html:
 - name: '[["inserthtml","<ol><li>abc</ol>"]] "<ol><li>f[o]o</ol>" compare innerHTML'
   reason: 'The execCommand draft: "Fix disallowed ancestors of each member of descendants".
@@ -179335,27 +179356,33 @@ editing/run/inserthtml.html:
     CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","true"],["inserthtml","ab<b>c</b>d"]] "foo[]bar" queryCommandState("stylewithcss")
     before'
-  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
-    the test asks for the state, and the test expects false. The execCommand draft''s
-    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
-    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
-    CLAUDE.md rule 1, case 5.'
+  reason: 'The test runs `execCommand("styleWithCSS", false, "true")` while the page
+    has nothing editable, then asks for the state, and expects false. The execCommand
+    draft has the commands "listed in Miscellaneous commands" "always enabled", and
+    styleWithCSS''s "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 ignores the command where
+    nothing is editable, and answers false (true in a page with an editing host; measured
+    2027-01-02). CLAUDE.md rule 1, case 5.'
 editing/run/insertimage.html:
 - name: '[["stylewithcss","true"],["insertimage","/img/lion.svg"]] "[foo<span style=color:#aBcDeF>bar]</span>baz"
     queryCommandState("stylewithcss") before'
-  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
-    the test asks for the state, and the test expects false. The execCommand draft''s
-    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
-    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
-    CLAUDE.md rule 1, case 5.'
+  reason: 'The test runs `execCommand("styleWithCSS", false, "true")` while the page
+    has nothing editable, then asks for the state, and expects false. The execCommand
+    draft has the commands "listed in Miscellaneous commands" "always enabled", and
+    styleWithCSS''s "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 ignores the command where
+    nothing is editable, and answers false (true in a page with an editing host; measured
+    2027-01-02). CLAUDE.md rule 1, case 5.'
 editing/run/insertlinebreak.html:
 - name: '[["stylewithcss","true"],["insertlinebreak",""]] "<p>[foo<span style=color:#aBcDeF>bar]</span>baz"
     queryCommandState("stylewithcss") before'
-  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
-    the test asks for the state, and the test expects false. The execCommand draft''s
-    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
-    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
-    CLAUDE.md rule 1, case 5.'
+  reason: 'The test runs `execCommand("styleWithCSS", false, "true")` while the page
+    has nothing editable, then asks for the state, and expects false. The execCommand
+    draft has the commands "listed in Miscellaneous commands" "always enabled", and
+    styleWithCSS''s "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 ignores the command where
+    nothing is editable, and answers false (true in a page with an editing host; measured
+    2027-01-02). CLAUDE.md rule 1, case 5.'
 editing/run/insertorderedlist.html:
 - name: '[["defaultparagraphseparator","div"],["insertorderedlist",""]] "<ol><li><div>[foo]</div>bar<li>baz</ol>"
     compare innerHTML'
@@ -179829,10 +179856,13 @@ editing/run/insertorderedlist.html:
     does: "foo<br><ol><li>bar</li></ol>". CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","true"],["insertorderedlist",""]] "<ul style=color:blue><li>foo<li>[bar]<li>baz</ul>"
     queryCommandState("stylewithcss") before'
-  reason: 'The Editing draft (execCommand): "State: True if the CSS styling flag is
-    true, otherwise false", which the page has set to true before it asks. Chrome
-    159 says true, as the driver does; Firefox 162 false (measured 2027-01-02). Where
-    the two differ the text decides (CLAUDE.md rule 1, case 5).'
+  reason: 'The test runs `execCommand("styleWithCSS", false, "true")` while the page
+    has nothing editable, then asks for the state, and expects false. The execCommand
+    draft has the commands "listed in Miscellaneous commands" "always enabled", and
+    styleWithCSS''s "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 ignores the command where
+    nothing is editable, and answers false (true in a page with an editing host; measured
+    2027-01-02). CLAUDE.md rule 1, case 5.'
 editing/run/insertparagraph.html:
 - name: '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<div contenteditable=false><h1
     contenteditable>ab[]cd</h1></div>" compare innerHTML'
@@ -180009,10 +180039,13 @@ editing/run/insertparagraph.html:
 - name: '[["stylewithcss","true"],["defaultparagraphseparator","div"],["insertparagraph",""]]
     "<div style=display:none>foo[]bar</div>baz" queryCommandState("stylewithcss")
     before'
-  reason: 'The Editing draft (execCommand): "State: True if the CSS styling flag is
-    true, otherwise false", which the page has set to true before it asks. Chrome
-    159 says true, as the driver does; Firefox 162 false (measured 2027-01-02). Where
-    the two differ the text decides (CLAUDE.md rule 1, case 5).'
+  reason: 'The test runs `execCommand("styleWithCSS", false, "true")` while the page
+    has nothing editable, then asks for the state, and expects false. The execCommand
+    draft has the commands "listed in Miscellaneous commands" "always enabled", and
+    styleWithCSS''s "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 ignores the command where
+    nothing is editable, and answers false (true in a page with an editing host; measured
+    2027-01-02). CLAUDE.md rule 1, case 5.'
 - name: '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<p><b><a href=foo>foo[]</a></b></p>"
     compare innerHTML'
   reason: 'The test has the new paragraph keep the `<b>` round the link that ended
@@ -180053,10 +180086,13 @@ editing/run/inserttext.html:
     rule 1, case 4.'
 - name: '[["stylewithcss","true"],["inserttext","a"]] "<p>[foo<span style=color:#aBcDeF>bar]</span>baz"
     queryCommandState("stylewithcss") before'
-  reason: 'The Editing draft (execCommand): "State: True if the CSS styling flag is
-    true, otherwise false", which the page has set to true before it asks. Chrome
-    159 says true, as the driver does; Firefox 162 false (measured 2027-01-02). Where
-    the two differ the text decides (CLAUDE.md rule 1, case 5).'
+  reason: 'The test runs `execCommand("styleWithCSS", false, "true")` while the page
+    has nothing editable, then asks for the state, and expects false. The execCommand
+    draft has the commands "listed in Miscellaneous commands" "always enabled", and
+    styleWithCSS''s "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 ignores the command where
+    nothing is editable, and answers false (true in a page with an editing host; measured
+    2027-01-02). CLAUDE.md rule 1, case 5.'
 editing/run/insertunorderedlist.html:
 - name: '[["defaultparagraphseparator","div"],["insertunorderedlist",""]] "<ul id=abc><li>[foo]<li>bar<li>baz</ul>"
     compare innerHTML'
@@ -180668,10 +180704,13 @@ editing/run/insertunorderedlist.html:
 - name: '[["stylewithcss","true"],["defaultparagraphseparator","div"],["insertunorderedlist",""]]
     "<ul style=color:blue><li>foo<li>[bar]<li>baz</ul>" queryCommandState("stylewithcss")
     before'
-  reason: 'The Editing draft (execCommand): "State: True if the CSS styling flag is
-    true, otherwise false", which the page has set to true before it asks. Chrome
-    159 says true, as the driver does; Firefox 162 false (measured 2027-01-02). Where
-    the two differ the text decides (CLAUDE.md rule 1, case 5).'
+  reason: 'The test runs `execCommand("styleWithCSS", false, "true")` while the page
+    has nothing editable, then asks for the state, and expects false. The execCommand
+    draft has the commands "listed in Miscellaneous commands" "always enabled", and
+    styleWithCSS''s "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 ignores the command where
+    nothing is editable, and answers false (true in a page with an editing host; measured
+    2027-01-02). CLAUDE.md rule 1, case 5.'
 - name: '[["stylewithcss","true"],["defaultparagraphseparator","div"],["insertunorderedlist",""]]
     "<ul style=text-indent:1em><li>foo<li>[bar]<li>baz</ul>" compare innerHTML'
   reason: 'The execCommand draft: "If node is not a prohibited paragraph child, abort
@@ -180728,11 +180767,13 @@ editing/run/italic.html:
     of the style, as the driver does: "foob<i>ar</i>baz". CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","true"],["italic",""]] "<p>[foo</p> <p>bar]</p>" queryCommandState("stylewithcss")
     before'
-  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
-    the test asks for the state, and the test expects false. The execCommand draft''s
-    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
-    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
-    CLAUDE.md rule 1, case 5.'
+  reason: 'The test runs `execCommand("styleWithCSS", false, "true")` while the page
+    has nothing editable, then asks for the state, and expects false. The execCommand
+    draft has the commands "listed in Miscellaneous commands" "always enabled", and
+    styleWithCSS''s "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 ignores the command where
+    nothing is editable, and answers false (true in a page with an editing host; measured
+    2027-01-02). CLAUDE.md rule 1, case 5.'
 editing/run/justifycenter.html:
 - name: '[["defaultparagraphseparator","div"],["justifycenter",""]] "<div align=center><p>foo</div>
     <p>[bar]</p> <div align=center><p>baz</div>" compare innerHTML'
@@ -182968,11 +183009,13 @@ editing/run/justifycenter.html:
     style="text-align:center">bar</div><p>extra</p>"). CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
     "foo[]bar<p>extra" queryCommandState("stylewithcss") before'
-  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
-    the test asks for the state, and the test expects false. The execCommand draft''s
-    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
-    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
-    CLAUDE.md rule 1, case 5.'
+  reason: 'The test runs `execCommand("styleWithCSS", false, "true")` while the page
+    has nothing editable, then asks for the state, and expects false. The execCommand
+    draft has the commands "listed in Miscellaneous commands" "always enabled", and
+    styleWithCSS''s "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 ignores the command where
+    nothing is editable, and answers false (true in a page with an editing host; measured
+    2027-01-02). CLAUDE.md rule 1, case 5.'
 editing/run/justifyfull.html:
 - name: '[["defaultparagraphseparator","div"],["justifyfull",""]] "<div align=justify><p>foo</div>
     <p>[bar]</p> <div align=justify><p>baz</div>" compare innerHTML'
@@ -184789,11 +184832,13 @@ editing/run/justifyfull.html:
     style="text-align:justify">bar</div><p>extra</p>"). CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyfull",""]]
     "foo[]bar<p>extra" queryCommandState("stylewithcss") before'
-  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
-    the test asks for the state, and the test expects false. The execCommand draft''s
-    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
-    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
-    CLAUDE.md rule 1, case 5.'
+  reason: 'The test runs `execCommand("styleWithCSS", false, "true")` while the page
+    has nothing editable, then asks for the state, and expects false. The execCommand
+    draft has the commands "listed in Miscellaneous commands" "always enabled", and
+    styleWithCSS''s "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 ignores the command where
+    nothing is editable, and answers false (true in a page with an editing host; measured
+    2027-01-02). CLAUDE.md rule 1, case 5.'
 editing/run/justifyleft.html:
 - name: '[["defaultparagraphseparator","div"],["justifyleft",""]] "<div align=center><p>[foo<p>bar}</div><p>extra"
     compare innerHTML'
@@ -185708,11 +185753,13 @@ editing/run/justifyleft.html:
     CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyleft",""]]
     "<center><p>[foo]<p>bar</center><p>extra" queryCommandState("stylewithcss") before'
-  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
-    the test asks for the state, and the test expects false. The execCommand draft''s
-    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
-    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
-    CLAUDE.md rule 1, case 5.'
+  reason: 'The test runs `execCommand("styleWithCSS", false, "true")` while the page
+    has nothing editable, then asks for the state, and expects false. The execCommand
+    draft has the commands "listed in Miscellaneous commands" "always enabled", and
+    styleWithCSS''s "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 ignores the command where
+    nothing is editable, and answers false (true in a page with an editing host; measured
+    2027-01-02). CLAUDE.md rule 1, case 5.'
 editing/run/justifyright.html:
 - name: '[["defaultparagraphseparator","div"],["justifyright",""]] "<div align=right><p>foo</div>
     <p>[bar]</p> <div align=right><p>baz</div>" compare innerHTML'
@@ -187508,19 +187555,23 @@ editing/run/justifyright.html:
     rule 1, case 4.'
 - name: '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyright",""]]
     "foo[]bar<p>extra" queryCommandState("stylewithcss") before'
-  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
-    the test asks for the state, and the test expects false. The execCommand draft''s
-    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
-    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
-    CLAUDE.md rule 1, case 5.'
+  reason: 'The test runs `execCommand("styleWithCSS", false, "true")` while the page
+    has nothing editable, then asks for the state, and expects false. The execCommand
+    draft has the commands "listed in Miscellaneous commands" "always enabled", and
+    styleWithCSS''s "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 ignores the command where
+    nothing is editable, and answers false (true in a page with an editing host; measured
+    2027-01-02). CLAUDE.md rule 1, case 5.'
 editing/run/misc.html:
 - name: '[["stylewithcss","true"]] "foo[bar]baz" queryCommandState("stylewithcss")
     before'
-  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
-    the test asks for the state, and the test expects false. The execCommand draft''s
-    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
-    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
-    CLAUDE.md rule 1, case 5.'
+  reason: 'The test runs `execCommand("styleWithCSS", false, "true")` while the page
+    has nothing editable, then asks for the state, and expects false. The execCommand
+    draft has the commands "listed in Miscellaneous commands" "always enabled", and
+    styleWithCSS''s "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 ignores the command where
+    nothing is editable, and answers false (true in a page with an editing host; measured
+    2027-01-02). CLAUDE.md rule 1, case 5.'
 editing/run/multitest.html:
 - name: '[["backcolor","#00FFFF"],["indent",""],["inserttext","a"]] "foo[]bar" compare
     innerHTML'
@@ -190458,19 +190509,23 @@ editing/run/outdent.html:
 - name: '[["stylewithcss","true"],["outdent",""]] "<blockquote style=\"margin-right:
     0px;\" dir=\"ltr\"><p>foo[bar]</p><p>baz</p></blockquote><p>extra" queryCommandState("stylewithcss")
     before'
-  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
-    the test asks for the state, and the test expects false. The execCommand draft''s
-    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
-    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
-    CLAUDE.md rule 1, case 5.'
+  reason: 'The test runs `execCommand("styleWithCSS", false, "true")` while the page
+    has nothing editable, then asks for the state, and expects false. The execCommand
+    draft has the commands "listed in Miscellaneous commands" "always enabled", and
+    styleWithCSS''s "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 ignores the command where
+    nothing is editable, and answers false (true in a page with an editing host; measured
+    2027-01-02). CLAUDE.md rule 1, case 5.'
 editing/run/removeformat.html:
 - name: '[["stylewithcss","true"],["removeformat",""]] "[foo<b>bar</b>baz]" queryCommandState("stylewithcss")
     before'
-  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
-    the test asks for the state, and the test expects false. The execCommand draft''s
-    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
-    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
-    CLAUDE.md rule 1, case 5.'
+  reason: 'The test runs `execCommand("styleWithCSS", false, "true")` while the page
+    has nothing editable, then asks for the state, and expects false. The execCommand
+    draft has the commands "listed in Miscellaneous commands" "always enabled", and
+    styleWithCSS''s "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 ignores the command where
+    nothing is editable, and answers false (true in a page with an editing host; measured
+    2027-01-02). CLAUDE.md rule 1, case 5.'
 editing/run/strikethrough.html:
 - name: '[["stylewithcss","false"],["strikethrough",""]] "foo<u style=\"text-decoration:
     line-through\">b[a]r</u>baz" compare innerHTML'
@@ -190603,27 +190658,33 @@ editing/run/strikethrough.html:
     style="text-decoration:line-through">r</u>baz"). CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","true"],["strikethrough",""]] "<p>[foo</p> <p>bar]</p>"
     queryCommandState("stylewithcss") before'
-  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
-    the test asks for the state, and the test expects false. The execCommand draft''s
-    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
-    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
-    CLAUDE.md rule 1, case 5.'
+  reason: 'The test runs `execCommand("styleWithCSS", false, "true")` while the page
+    has nothing editable, then asks for the state, and expects false. The execCommand
+    draft has the commands "listed in Miscellaneous commands" "always enabled", and
+    styleWithCSS''s "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 ignores the command where
+    nothing is editable, and answers false (true in a page with an editing host; measured
+    2027-01-02). CLAUDE.md rule 1, case 5.'
 editing/run/subscript.html:
 - name: '[["stylewithcss","true"],["subscript",""]] "<p>[foo</p> <p>bar]</p>" queryCommandState("stylewithcss")
     before'
-  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
-    the test asks for the state, and the test expects false. The execCommand draft''s
-    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
-    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
-    CLAUDE.md rule 1, case 5.'
+  reason: 'The test runs `execCommand("styleWithCSS", false, "true")` while the page
+    has nothing editable, then asks for the state, and expects false. The execCommand
+    draft has the commands "listed in Miscellaneous commands" "always enabled", and
+    styleWithCSS''s "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 ignores the command where
+    nothing is editable, and answers false (true in a page with an editing host; measured
+    2027-01-02). CLAUDE.md rule 1, case 5.'
 editing/run/superscript.html:
 - name: '[["stylewithcss","true"],["superscript",""]] "<p>[foo</p> <p>bar]</p>" queryCommandState("stylewithcss")
     before'
-  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
-    the test asks for the state, and the test expects false. The execCommand draft''s
-    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
-    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
-    CLAUDE.md rule 1, case 5.'
+  reason: 'The test runs `execCommand("styleWithCSS", false, "true")` while the page
+    has nothing editable, then asks for the state, and expects false. The execCommand
+    draft has the commands "listed in Miscellaneous commands" "always enabled", and
+    styleWithCSS''s "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 ignores the command where
+    nothing is editable, and answers false (true in a page with an editing host; measured
+    2027-01-02). CLAUDE.md rule 1, case 5.'
 editing/run/underline.html:
 - name: '[["stylewithcss","false"],["underline",""]] "foo<s style=\"text-decoration:
     underline\">b[a]r</s>baz" compare innerHTML'
@@ -190724,11 +190785,13 @@ editing/run/underline.html:
     of the style, as the driver does: "foob<u>ar</u>baz". CLAUDE.md rule 1, case 4.'
 - name: '[["stylewithcss","true"],["underline",""]] "<p>[foo</p> <p>bar]</p>" queryCommandState("stylewithcss")
     before'
-  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
-    the test asks for the state, and the test expects false. The execCommand draft''s
-    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
-    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
-    CLAUDE.md rule 1, case 5.'
+  reason: 'The test runs `execCommand("styleWithCSS", false, "true")` while the page
+    has nothing editable, then asks for the state, and expects false. The execCommand
+    draft has the commands "listed in Miscellaneous commands" "always enabled", and
+    styleWithCSS''s "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 ignores the command where
+    nothing is editable, and answers false (true in a page with an editing host; measured
+    2027-01-02). CLAUDE.md rule 1, case 5.'
 editing/run/unlink.html:
 - name: '[["unlink",""]] "<a href=http://www.google.com/>foo[bar]baz</a>" compare
     innerHTML'

@@ -743,14 +743,17 @@ impl Terms<'_> {
         let last = if start == end { None } else { self.line_before(start, end) };
         (start, last.unwrap_or(end))
     }
+    // The list item `node` is, or is in.
+    pub(crate) fn item_round(&self, node: NodeId) -> Option<NodeId> {
+        std::iter::once(node).chain(self.ancestors(node)).find(|&n| self.is_html(n, &["li"]))
+    }
     // A selection within an item that ends at the start of one of its lines, ending with the item: what a list, or an
     // indentation, takes of it (Chrome, Firefox).
     pub(crate) fn with_item(&mut self, range: Range) -> Range {
         let (start, end) = range;
-        let item = |q: &Self, node: NodeId| std::iter::once(node).chain(q.ancestors(node)).find(|&n| q.is_html(n, &["li"]));
         let last = self.without_line_start(range).1;
-        match item(self, end.0) {
-            Some(li) if last != end && [start, last].iter().all(|at| item(self, at.0) == Some(li)) => (start, (li, self.length(li))),
+        match self.item_round(end.0) {
+            Some(li) if last != end && [start, last].iter().all(|at| self.item_round(at.0) == Some(li)) => (start, (li, self.length(li))),
             _ => range,
         }
     }

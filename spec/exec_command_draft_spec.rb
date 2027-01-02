@@ -377,7 +377,8 @@ RSpec.describe "execCommand's draft algorithms" do
     'makes a list of its own, and none of the one before it, of a list of one item the caret is in',
     ['<ol><li>x</li></ol><ul><li>[]a</li></ul>', [['insertOrderedList']], '<ol><li>x</li></ol><ol><li>a</li></ol>', 'CF'],
     ['<ol><li>x</li></ol><ul><li>[]a</li></ul><ol><li>y</li></ol>', [['insertOrderedList']], '<ol><li>x</li></ol><ol><li>a</li><li>y</li></ol>', 'C'],
-    ['<ol><li>x</li></ol><ul><li>[a]</li></ul>', [['insertOrderedList']], '<ol><li>x</li><li>a</li></ol>', 'C']
+    ['<ol><li>x</li></ol><ul><li>[a]</li></ul>', [['insertOrderedList']], '<ol><li>x</li><li>a</li></ol>', 'C'],
+    ['<ul> <li>b[]</li> <li>c</li> </ul>', [['insertOrderedList'], ['insertUnorderedList']], '<ul> <li>b</li> <li>c</li> </ul>', '']
   )
   shapes(
     'takes a caret after a `<br>` alone on its line to be on that line',
@@ -987,6 +988,13 @@ RSpec.describe "execCommand's draft algorithms" do
     ['<p>fo[o</p><p style="font-weight:bold">b]ar</p>', [['insertText', 'x']], '<p>fox<b>ar</b></p>', ''],
     ['<p>fo[o</p><p style="color:red">b]ar</p>', [['insertLineBreak']], '<p>fo<br><font color="#ff0000">ar</font></p>', '']
   )
+  shapes(
+    'keeps no style of what is joined to the line of a list item, nor the colour of a link in it',
+    ['<ul><li>a[b</li><li style="color:red">c]d</li></ul>', [['insertText', 'x']], '<ul><li>axd</li></ul>', 'CF'],
+    ['<ul><li>a</li></ul><p style="color:red">[]d</p>', [['delete']], '<ul><li>ad</li></ul>', 'CF'],
+    ['<p>a</p><p style="color:red">{}<a href="/u">l</a></p>', [['delete']], '<p>a<a href="/u">l</a></p>', 'CF'],
+    ['<p>a</p><p style="color:red">[]d<a href="/u">l</a></p>', [['delete']], '<p>a<font color="#ff0000">d</font><a href="/u">l</a></p>', '']
+  )
   # (…the draft, where Chrome goes up to it)
   shapes(
     'does nothing where the selection ends in a non-editable part of the host',
@@ -994,6 +1002,15 @@ RSpec.describe "execCommand's draft algorithms" do
     ['fo[o<span contenteditable=false>b]ar</span>baz', [['delete']], 'foo<span contenteditable="false">bar</span>baz', 'F'],
     ['fo[o<span contenteditable=false>b]ar</span>baz', [['insertText', 'Q']], 'foo<span contenteditable="false">bar</span>baz', 'F'],
     ['fo[o<span contenteditable=false>b]ar</span>baz', [['insertOrderedList']], 'foo<span contenteditable="false">bar</span>baz', 'F']
+  )
+  # (…the draft has an end in an editing host there editable: Chrome)
+  shapes(
+    'takes its selection up to a non-editable part whose own editing host it ends in',
+    ['ab[c<span contenteditable=false>d<b contenteditable>e]f</b></span>gh', [['insertText', 'x']], 'abx<span contenteditable="false">d<b contenteditable="">ef</b></span>gh', 'C']
+  )
+  shapes(
+    'keeps the selection past a mention it ends after',
+    ['<p>[b<span contenteditable=false>@m</span>]x</p>', [['bold'], ['insertText', 'q']], '<p><b>q</b>x</p>', 'CF']
   )
   # (…the draft)
   shapes(
@@ -1003,10 +1020,11 @@ RSpec.describe "execCommand's draft algorithms" do
     ['foo<span style="text-decoration: line-through">[bar]</span>baz', [['underline']], 'foo<u><span style="text-decoration: line-through">bar</span></u>baz', 'F'],
     ['foo<s style="text-decoration: overline">[bar]</s>baz', [['underline']], 'foo<u><s style="text-decoration: overline">bar</s></u>baz', 'F']
   )
-  # (…the draft: Chrome takes the `<br>` out too but where the element ends the block, Firefox leaves it in it)
+  # (…the draft, where Firefox leaves the `<br>` in it)
   shapes(
-    'takes a superscript off with the `<br>` at its end',
-    ['foo<sup>[bar]<br></sup>', [['superscript']], 'foobar', '']
+    'takes a style off with the `<br>` at its end',
+    ['foo<sup>[bar]<br></sup>', [['superscript']], 'foobar<br>', 'C'],
+    ['<p><b>[foo]<br></b></p>', [['bold']], '<p>foo<br></p>', 'C']
   )
   # (…over the draft, which makes one of them all; Chrome leaves the list in the paragraph)
   shapes(
@@ -1026,7 +1044,8 @@ RSpec.describe "execCommand's draft algorithms" do
     ['<p>x</p><!--c-->[a]', [['formatBlock', 'h1']], '<p>x</p><!--c--><h1>a</h1>', 'CF'],
     ['<p><!--c-->[a]</p>', [['formatBlock', 'h1']], '<h1><!--c-->a</h1>', 'F']
   )
-  # (…the draft, where Chrome breaks the block in two and Firefox puts a `<br>` in it)
+  # (…the draft, where Chrome breaks the block in two and Firefox puts a `<br>` in it — in a `<div>` too: the draft breaks that in two,
+  # which both engines leave whole; and both put a `<br>` in a `<form>`)
   shapes(
     'breaks a line right in a block that holds paragraphs into paragraphs in it',
     ['<blockquote>a[]b</blockquote>', [['insertParagraph'], ['insertText', 'Q'], ['insertParagraph']], '<blockquote><div>a</div><div>Q</div><div>b</div></blockquote>', ''],
@@ -1035,7 +1054,10 @@ RSpec.describe "execCommand's draft algorithms" do
     ['<blockquote>a[b</blockquote><p>c]d</p>', [['insertParagraph']], '<blockquote><div>a</div><div>d</div></blockquote>', ''],
     ['<blockquote><b>a[]b</b></blockquote>', [['insertParagraph']], '<blockquote><div><b>a</b></div><div><b>b</b></div></blockquote>', ''],
     ['<figure><img src=x><figcaption>a[]</figcaption></figure>', [['insertParagraph']], '<figure><img src="x"><figcaption><div>a</div><div><br></div></figcaption></figure>', ''],
-    ['<blockquote><p>a[]b</p></blockquote>', [['insertParagraph']], '<blockquote><p>a</p><p>b</p></blockquote>', 'CF']
+    ['<blockquote><p>a[]b</p></blockquote>', [['insertParagraph']], '<blockquote><p>a</p><p>b</p></blockquote>', 'CF'],
+    ['<div>x<section>a[]b</section></div>', [['insertParagraph']], '<div>x<section><div>a</div><div>b</div></section></div>', ''],
+    ['<table><tr><td><blockquote>a[]b</blockquote></td></tr></table>', [['insertParagraph']], '<table><tbody><tr><td><blockquote><div>a</div><div>b</div></blockquote></td></tr></tbody></table>', ''],
+    ['x<form>a[]b</form>', [['insertParagraph']], 'x<form>a<br>b</form>', 'CF']
   )
   # (…the draft, where Chrome types in the element)
   shapes(
@@ -1048,6 +1070,8 @@ RSpec.describe "execCommand's draft algorithms" do
     'gives a link whose text is all taken another URL, and one typed into the colour asked for',
     ['<p>k<a href=otherurl><b>[foobar]</b></a>k</p>', [['createLink', 'x']], '<p>k<a href="x"><b>foobar</b></a>k</p>', 'F'],
     ['<a href=otherurl class=k>[foo]</a>', [['createLink', 'x']], '<a href="x">foo</a>', 'C'],
+    ['<p><b><a href=otherurl>[ab</a></b> c]</p>', [['createLink', 'x']], '<p><a href="x"><b>ab</b> c</a></p>', 'CF'],
+    ['<p><i><a href=x>[ab</a></i><b><a href=v>cd]</a></b></p>', [['createLink', 'x']], '<p><a href="x"><i>ab</i><b>cd</b></a></p>', 'CF'],
     ['foo[]bar', [['foreColor', '#0000ff'], ['createLink', 'x'], ['insertText', 'a']], 'foo<a href="x"><font color="#0000ff">a</font></a>bar', '']
   )
 

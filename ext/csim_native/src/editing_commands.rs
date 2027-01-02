@@ -201,7 +201,7 @@ fn command_target(scope: &mut v8::PinScope<'_, '_>, cid: i32, name: &str, active
     // (…the arena again: reading the selection needed the scope it was borrowed from)
     let arena = realm(scope, cid);
     let Some(host) = arena.editing_root(anchor) else { return page(scope) };
-    let island = |&n: &NodeId| arena.is_inclusive_ancestor(host, n) && arena.editing_root(n) != Some(host);
+    let island = |&n: &NodeId| arena.is_inclusive_ancestor(host, n) && arena.editing_root(n).is_none();
     if ends.is_some_and(|ends| ends.iter().any(island)) {
         return (TARGET_NONE, None);
     }

@@ -8,9 +8,16 @@ use std::collections::HashSet;
 
 use crate::dom::NodeId;
 use crate::editing_draft::Draft;
-use crate::editing_terms::{Override, Overrides, Point, Style, Terms, FONT_SIZES, RECORDED};
+use crate::editing_terms::{Override, Overrides, Point, Range, Style, Terms, FONT_SIZES, RECORDED};
 
 type Scope<'s, 'i> = v8::PinScope<'s, 'i>;
+
+// Whether the selection is in `element` with all it takes, `shown`: what it is given then goes in the element rather than
+// round it (`<i>[foo]</i>`, made bold, is `<i><b>foo</b></i>`, Chrome, Firefox and the draft's tests).
+fn holds_selection(t: &Terms<'_>, element: NodeId, range: Range, shown: &[NodeId]) -> bool {
+    let holds = |n: NodeId| t.arena.is_inclusive_ancestor(element, n);
+    t.arena.is_element(element) && (holds(range.0 .0) || holds(range.1 .0)) && shown.iter().all(|&n| holds(n))
+}
 
 impl Terms<'_> {
     // The editable link `node` is in.
@@ -255,7 +262,8 @@ impl Draft<'_, '_> {
                         let (before, after) = (hidden(&children[..at]), hidden(&children[at + 1..]));
                         (if before { 0 } else { at })..(if after { children.len() } else { at + 1 })
                     });
-                    self.split_parent(scope, &children[out])?;
+                    // (…the `<br>` that ends the line out with the rest)
+                    self.split_lines_out(scope, &children[out])?;
                     continue;
                 }
                 self.clear_value(scope, ancestor, style)?;
@@ -439,9 +447,16 @@ impl Draft<'_, '_> {
         }
         self.split_ends(scope)?;
         let range = self.range();
-        // (…a link that goes there already, `create_link`, left as it is where it has nothing but its address)
-        let linked = |t: &mut Terms<'_>, n: NodeId| style == Style::Link && value.is_some() && t.is_simple_modifiable(n) && t.specified_value(n, style).as_deref() == value;
-        let elements = self.ask(scope, |t| t.effectively_in(range, |t, n| t.arena.is_element(n) && t.is_editable(n) && !linked(t, n)));
+        let elements = self.ask(scope, |t| {
+            let shown = if style == Style::Link { t.formattable_in(range) } else { Vec::new() };
+            // (…a link that goes there already, `create_link`, left as it is where it has nothing but its address, and is in
+            // nothing the new one goes round)
+            let linked = |t: &mut Terms<'_>, n: NodeId| {
+                let alike = style == Style::Link && value.is_some() && t.is_simple_modifiable(n) && t.specified_value(n, style).as_deref() == value;
+                alike && !t.ancestors(n).any(|a| t.is_effectively_contained(a, range) && !holds_selection(t, a, range, &shown))
+            };
+            t.effectively_in(range, |t, n| t.arena.is_element(n) && t.is_editable(n) && !linked(t, n))
+        });
         // (…all of it in `<font>`s that say the size left as it is, Chrome and Firefox — by its number: 4 over a `+1` is
         // written, the draft, Firefox)
         let sized = |t: &mut Terms<'_>, n: NodeId| {
@@ -460,14 +475,10 @@ impl Draft<'_, '_> {
         let css = self.css;
         let nodes = self.ask(scope, |t| {
             let formattable = t.formattable_in(range);
-            // (…in an element the selection is in, all of what it holds, rather than round it: `<i>[foo]</i>`, made bold, is
-            // `<i><b>foo</b></i>`, Chrome, Firefox and the draft's tests)
-            let inside = |t: &Terms<'_>, n: NodeId| t.arena.is_element(n) && [range.0 .0, range.1 .0].iter().any(|&end| t.arena.is_inclusive_ancestor(n, end));
-            let round = |t: &Terms<'_>, n: NodeId| formattable.iter().all(|&f| t.arena.is_inclusive_ancestor(n, f));
             // (…but a line under or through the text round an element whose style draws another: Firefox, the draft; where styles are
             // asked for, in it: both)
             let drawn = |t: &mut Terms<'_>, n: NodeId| !css && matches!(style, Style::Underline | Style::Strike) && !t.inline_value(n, "text-decoration-line").is_empty();
-            t.effectively_in(range, |t, n| t.is_editable(n) && !(value.is_some() && inside(t, n) && round(t, n) && !drawn(t, n)))
+            t.effectively_in(range, |t, n| t.is_editable(n) && !(value.is_some() && holds_selection(t, n, range, &formattable) && !drawn(t, n)))
         });
         let covered: HashSet<NodeId> = nodes.iter().copied().collect();
         // (…the elements coloured with what is beside them)
@@ -490,19 +501,24 @@ impl Draft<'_, '_> {
     }
     // The selection from the first of what it takes to the last, once a command has been over it, in the elements those are
     // in: `[<a>b</a>]`, bold, is `<b><a>[b]</a></b>`, where what is typed over it goes too (Chrome, Firefox; the draft leaves
-    // the selection where it is). An end of it stays where it is in a text of another block than the last it takes (`]` in
+    // the selection where it is). An end of it stays where it is past a non-editable element it takes (a mention: the draft,
+    // Chrome; Firefox too where text follows it), in a text of another block than the last it takes (`]` in
     // `[a<p>b</p>]c`: Chrome, Firefox), or in a block that is not round it (Firefox) — and, where a style
     // is taken off (`given` none), where that is in another block at all (Firefox).
     fn tighten(&mut self, scope: &mut Scope<'_, '_>, given: bool) {
         let (start, end) = self.range();
         let tight = self.ask(scope, |t| {
             let atom = |t: &Terms<'_>, n: NodeId| t.arena.get(n).is_some_and(|d| d.local_name.as_ref() != "br" && crate::caret::caret_atom(t.arena, d));
-            let taken = t.effectively_in((start, end), |t, n| t.is_formattable(n) || atom(t, n));
+            let island = |t: &Terms<'_>, n: NodeId| t.arena.is_element(n) && !t.is_editable(n) && !atom(t, n);
+            let taken = t.effectively_in((start, end), |t, n| {
+                let inside = t.arena.parent_of(n).is_some_and(|p| t.arena.is_element(p) && t.arena.editing_root(p).is_none());
+                !inside && (t.is_formattable(n) || atom(t, n) || island(t, n))
+            });
             let (Some(&first), Some(&last)) = (taken.first(), taken.last()) else { return None };
             let block = |n: NodeId| crate::editing::block_of(t.arena, n, t.host_of(n).unwrap_or(n));
             let into = |from: Point, node: NodeId, past: bool| {
                 let (round, of) = (block(from.0), block(node));
-                if round != of && !(given && !(t.is_text(from.0) && t.length(from.0) > 0) && t.arena.is_inclusive_ancestor(round, of)) {
+                if island(t, node) || round != of && !(given && !(t.is_text(from.0) && t.length(from.0) > 0) && t.arena.is_inclusive_ancestor(round, of)) {
                     from
                 } else if t.is_text(node) {
                     (node, if past { t.length(node) } else { 0 })
