@@ -673,6 +673,14 @@ RSpec.describe "execCommand's draft algorithms" do
     ["b[]<br>#{island}x", [['forwardDelete']], 'bx', 'CF']
   )
   shapes(
+    'takes the non-editable element at the near edge of the block beside a caret between blocks',
+    ["<p>a#{island}</p>{}", [['delete']], '<p>a</p>', 'C'],
+    ["<ul><li>a#{island}</li></ul>{}", [['delete']], '<ul><li>a</li></ul>', 'C'],
+    ["{}<p>#{island}a</p>", [['forwardDelete']], '<p>a</p>', 'C'],
+    ["<p>b</p>{}<p>#{island}a</p>", [['forwardDelete']], '<p>b</p><p>a</p>', 'C'],
+    ["<p>a#{island}</p><!--c-->{}", [['delete']], '<p>a</p>']
+  )
+  shapes(
     'leaves a quotation outdented in part its attributes',
     ['<blockquote id="q"><p>a[b]</p><p>c</p></blockquote>', [['outdent']], '<p>ab</p><blockquote id="q"><p>c</p></blockquote>', 'F'],
     ['<blockquote class="q" data-x="1"><p>a</p><p>[b]</p></blockquote>', [['outdent']], '<blockquote class="q" data-x="1"><p>a</p></blockquote><p>b</p>', 'F'],

@@ -137,7 +137,23 @@ fn islands_alone(arena: &RealmArena, first: NodeId) -> bool {
 }
 // Whether a place is between blocks, on no line.
 fn between_blocks(arena: &RealmArena, (node, offset): (NodeId, u32)) -> bool {
-    let mut sides = [false, true].into_iter().filter_map(|forward| nearest(arena, node, offset, forward)).peekable();
+    blocks_alone(arena, |forward| nearest(arena, node, offset, forward))
+}
+// …whatever comments are there too.
+fn between_blocks_and_comments(arena: &RealmArena, (node, offset): (NodeId, u32)) -> bool {
+    blocks_alone(arena, |forward| {
+        let mut at = offset;
+        loop {
+            let n = nearest(arena, node, at, forward)?;
+            if arena.get(n)?.kind != NodeKind::Comment {
+                return Some(n);
+            }
+            at = arena.child_index(n) as u32 + u32::from(forward);
+        }
+    })
+}
+fn blocks_alone(arena: &RealmArena, side: impl Fn(bool) -> Option<NodeId>) -> bool {
+    let mut sides = [false, true].into_iter().filter_map(side).peekable();
     sides.peek().is_some() && sides.all(|n| inline_level(arena, n) == Some(false))
 }
 // The child a place between children has on the side a step goes: the one after it (forward) or before it.
@@ -577,9 +593,11 @@ pub(crate) fn deletion_range(
                     to = line_past(arena, to, host, forward, (sc, so))?;
                     Took::Step
                 } else {
-                    // (…an inline one that ends the line before, or starts the block after, the two joined beside it)
+                    // (…an inline one that ends the line before, or starts the block after, the two joined beside it — but
+                    // from between blocks, which is no line to join)
                     let joins = match crate::editing::line_space(arena, (sc, so), forward).1 {
                         Edge::Content => false,
+                        _ if between_blocks_and_comments(arena, (sc, so)) => false,
                         _ if !arena.is_inclusive_ancestor(block_of(arena, whole, host), sc) => true,
                         met => met == Edge::Br && !forward,
                     };
