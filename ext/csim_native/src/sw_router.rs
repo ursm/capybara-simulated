@@ -10,6 +10,7 @@ use urlpattern::quirks::StringOrInit;
 // What Handle Fetch does with a request a rule's source routed (constants.js): dispatch its fetch event with the network
 // racing it ("race-network-and-fetch-handler"), leave it to the network, or answer it from the worker's caches
 // (`cacheName`'s, where the source names one). No rule, or a "fetch-event" source: the fetch event.
+const ROUTE_EVENT: u32 = 0;
 const ROUTE_RACE: u32 = 1;
 const ROUTE_NETWORK: u32 = 2;
 const ROUTE_CACHE: u32 = 3;
@@ -35,6 +36,33 @@ enum Source {
     Named(String),
     Cache(String),
 }
+
+// How a worker's rules routed a request it was asked, as its timing tells of it (Resource Timing `workerMatchedSourceType`
+// and `workerFinalSourceType`; Service Workers "service worker timing info"): the source of the rule it matched and the one
+// its response came of, both '' where it matched none — on the wire the two with a space between, nothing where the worker
+// has no rules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Routed {
+    pub(crate) matched: &'static str,
+    pub(crate) answered: &'static str,
+}
+impl Routed {
+    pub(crate) fn of(wire: &str) -> Option<Self> {
+        let (matched, answered) = wire.split_once(' ')?;
+        let [matched, answered] = [matched, answered].map(|name| ["cache", "fetch-event", "network", RACE].into_iter().find(|&source| source == name).unwrap_or_default());
+        Some(Routed { matched, answered })
+    }
+    // …of a raced request the network answered.
+    pub(crate) const RACED: Routed = Routed { matched: RACE, answered: "network" };
+    pub(crate) fn wire(self) -> String {
+        format!("{} {}", self.matched, self.answered)
+    }
+    // Whether its rule had it go to no fetch event, so that it waited for no worker.
+    pub(crate) fn past_event(self) -> bool {
+        matches!(self.matched, "network" | "cache")
+    }
+}
+const RACE: &str = "race-network-and-fetch-handler";
 
 pub(crate) struct Rule {
     condition: Condition,
@@ -218,34 +246,40 @@ fn add_routes_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
 
 impl Source {
     // What Handle Fetch makes of a request of `method` this source routes (Handle Fetch, its steps on `source`), and the
-    // name of the cache that answers it: none for the fetch event — a "fetch-event" source's, and that of a race of
-    // another method than GET, which only a GET's is ("Else if source is race-network-and-fetch-handler and request's
-    // method is `GET`").
-    fn route(&self, method: &str) -> Option<(u32, Option<&str>)> {
+    // name of the cache that answers it: the fetch event for a "fetch-event" source, and for a race of another method than
+    // GET, which only a GET's is ("Else if source is race-network-and-fetch-handler and request's method is `GET`").
+    fn route(&self, method: &str) -> (u32, Option<&str>) {
         match self {
-            Source::Cache(name) => Some((ROUTE_CACHE, Some(name))),
+            Source::Cache(name) => (ROUTE_CACHE, Some(name)),
             Source::Named(name) => match name.as_str() {
-                "network" => Some((ROUTE_NETWORK, None)),
-                "cache" => Some((ROUTE_CACHE, None)),
-                "race-network-and-fetch-handler" if method == "GET" => Some((ROUTE_RACE, None)),
-                _ => None,
+                "network" => (ROUTE_NETWORK, None),
+                "cache" => (ROUTE_CACHE, None),
+                RACE if method == "GET" => (ROUTE_RACE, None),
+                _ => (ROUTE_EVENT, None),
             },
+        }
+    }
+    // …as a rule names it: a RouterSourceDict's the cache it is.
+    fn name(&self) -> &str {
+        match self {
+            Source::Cache(_) => "cache",
+            Source::Named(name) => name,
         }
     }
 }
 
-// __dom.swFetchRoute(url, method, mode, destination) -> `[route, cache name]` (`Source::route`) of the realm's first rule
-// a request of these matches, null where the request goes to the fetch event as without a router.
+// __dom.swFetchRoute(url, method, mode, destination) -> `[route, cache name, source]` (`Source::route`) of the realm's first
+// rule a request of these matches — the fetch event's, of no source, where it matches none — null where the realm has no rule.
 fn fetch_route_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = crate::dom::realm_id(scope);
     let Some(rules) = crate::dom::dom(scope).sw_router_rules.remove(&cid) else { return rv.set_null() };
     let [url, method, mode, destination] = [0, 1, 2, 3].map(|i| text(scope, args.get(i)));
-    let found = rules.iter().find(|r| r.condition.matches(scope, &url, &method, &mode, &destination)).and_then(|r| r.source.route(&method));
-    let found = found.map(|(route, name)| (route, name.map(str::to_owned)));
+    let found = rules.iter().find(|r| r.condition.matches(scope, &url, &method, &mode, &destination)).map(|r| &r.source);
+    let ((route, cache), source) = found.map_or(((ROUTE_EVENT, None), ""), |source| (source.route(&method), source.name()));
+    let cache = cache.and_then(|name| v8::String::new(scope, name)).map_or_else(|| v8::undefined(scope).into(), Into::into);
+    let source = v8::String::new(scope, source).map_or_else(|| v8::String::empty(scope).into(), Into::into);
     crate::dom::dom(scope).sw_router_rules.insert(cid, rules);
-    let Some((route, name)) = found else { return rv.set_null() };
-    let name: v8::Local<'_, v8::Value> = name.and_then(|n| v8::String::new(scope, &n)).map_or_else(|| v8::undefined(scope).into(), Into::into);
-    let items = [v8::Integer::new_from_unsigned(scope, route).into(), name];
+    let items = [v8::Integer::new_from_unsigned(scope, route).into(), cache, source];
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
@@ -256,11 +290,19 @@ mod tests {
     #[test]
     fn a_source_routes_a_request_and_only_a_get_is_raced() {
         let named = |name: &str| Source::Named(name.to_owned());
-        assert_eq!(named("network").route("POST"), Some((ROUTE_NETWORK, None)));
-        assert_eq!(named("cache").route("GET"), Some((ROUTE_CACHE, None)));
-        assert_eq!(Source::Cache("v1".to_owned()).route("GET"), Some((ROUTE_CACHE, Some("v1"))));
-        assert_eq!(named("race-network-and-fetch-handler").route("GET"), Some((ROUTE_RACE, None)));
-        assert_eq!(named("race-network-and-fetch-handler").route("POST"), None);
-        assert_eq!(named("fetch-event").route("GET"), None);
+        assert_eq!(named("network").route("POST"), (ROUTE_NETWORK, None));
+        assert_eq!(named("cache").route("GET"), (ROUTE_CACHE, None));
+        assert_eq!(Source::Cache("v1".to_owned()).route("GET"), (ROUTE_CACHE, Some("v1")));
+        assert_eq!(named(RACE).route("GET"), (ROUTE_RACE, None));
+        assert_eq!(named(RACE).route("POST"), (ROUTE_EVENT, None));
+        assert_eq!(named("fetch-event").route("GET"), (ROUTE_EVENT, None));
+    }
+
+    #[test]
+    fn a_wire_tells_the_rule_a_request_matched_and_who_answered() {
+        assert_eq!(Routed::of("cache network"), Some(Routed { matched: "cache", answered: "network" }));
+        assert_eq!(Routed::of(" "), Some(Routed { matched: "", answered: "" }));
+        assert_eq!(Routed::of(""), None);
+        assert_eq!(Routed::of(&Routed::RACED.wire()), Some(Routed::RACED));
     }
 }

@@ -329,34 +329,38 @@ enum Stop {
     Threw,
 }
 
-// __dom.rangeInsertNode(range, node, steps) -> [refusal, changes…] — the changes made, as `[parent, added, removed, flags]`,
+// __dom.rangeInsertNode(range, node, steps) -> [refusal, parent, end, changes…] — the changes made, as `[parent, added, removed, flags]`,
 // for the bindings to finish in order (mutation.rs `changes_value`), and why the insertion was refused (mutation.rs
-// `Refusal`), theirs to throw then, or null: Range `insertNode(node)` (DOM §5.5), the engine's whole. `steps` the bindings' steps of
-// a change of children (mutation.rs `change_children`).
+// `Refusal`), theirs to throw then, or null; and the point after what went in, a collapsed range's end once what they finish has
+// run its scripts: Range `insertNode(node)` (DOM §5.5). `steps` the bindings' steps of a change of children (mutation.rs
+// `change_children`).
 fn range_insert_node(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let range = args.get(0);
     let node = crate::node_handle::nid_of(scope, args.get(1));
     let Ok(steps) = v8::Local::<v8::Array>::try_from(args.get(2)) else { return };
     let cid = crate::dom::realm_id(scope);
     let mut changes = Vec::new();
-    let refusal = match insert_node(scope, cid, range, node, steps, &mut changes) {
-        Ok(()) => v8::null(scope).into(),
-        Err(Stop::Refused(refusal)) => {
-            let Some(exception) = refusal.exception(scope) else { return };
-            exception
-        }
-        Err(Stop::Threw) => return,
-    };
-    let mut out = vec![refusal];
+    let inserted = insert_node(scope, cid, range, node, steps, &mut changes);
+    let Some(answer) = insertion_value(scope, inserted) else { return };
+    let mut out = answer.to_vec();
     out.extend(crate::mutation::changes_value(scope, cid, &changes));
     if crate::dom::factory_threw(scope) {
         return;
     }
     rv.set(v8::Array::new_with_elements(scope, &out).into());
 }
+// …what the bindings are told of the insertion: its refusal, then the parent and the offset there after what went in.
+fn insertion_value<'s>(scope: &mut v8::PinScope<'s, '_>, inserted: Result<(NodeId, u32), Stop>) -> Option<[v8::Local<'s, v8::Value>; 3]> {
+    let null = v8::null(scope).into();
+    match inserted {
+        Ok((parent, end)) => Some([null, object_of(scope, parent).ok()?.into(), v8::Integer::new_from_unsigned(scope, end).into()]),
+        Err(Stop::Refused(refusal)) => Some([refusal.exception(scope)?, null, null]),
+        Err(Stop::Threw) => None,
+    }
+}
 // …the node (None: an Attr) inserted at the range's start — before the second half of a Text start node split at its
 // offset, else before the start node's child at it — out of its parent first, a fragment's children in its place, each
-// adopted into the parent's node document; a collapsed range's end after what went in. The changes it made in
+// adopted into the parent's node document; the parent, and the offset there after what went in. The changes it made in
 // `changes`; a refusal comes before any, but that of a node whose own removal left it nowhere to go.
 fn insert_node(
     scope: &mut v8::PinScope<'_, '_>,
@@ -365,7 +369,7 @@ fn insert_node(
     node: Option<NodeId>,
     steps: v8::Local<'_, v8::Array>,
     changes: &mut Vec<Change>,
-) -> Result<(), Stop> {
+) -> Result<(NodeId, u32), Stop> {
     let Some([(sc, so), _]) = crate::ranges::points(scope, range) else { return Err(Stop::Threw) };
     let arena = realm(scope, cid);
     let Some(start) = arena.get(sc) else { return Err(Stop::Threw) };
@@ -420,11 +424,7 @@ fn insert_node(
     if !nodes.is_empty() {
         changes.push(crate::mutation::insert(scope, cid, cid, parent, &nodes, reference, steps).ok_or(Stop::Threw)?);
     }
-    if crate::ranges::points(scope, range).is_some_and(|[a, b]| a == b) {
-        let parent_object = object_of(scope, parent)?;
-        crate::ranges::set_end(scope, range, (parent_object, parent, end));
-    }
-    Ok(())
+    Ok((parent, end))
 }
 // The object of the node in slot `id` — none where its node factory threw.
 fn object_of<'s>(scope: &mut v8::PinScope<'s, '_>, id: NodeId) -> Result<v8::Local<'s, v8::Object>, Stop> {
@@ -435,12 +435,12 @@ fn object_of<'s>(scope: &mut v8::PinScope<'s, '_>, id: NodeId) -> Result<v8::Loc
     v8::Local::<v8::Object>::try_from(value).map_err(|_| Stop::Threw)
 }
 
-// __dom.rangeSurroundContents(range, newParent, steps) -> [refusal, fragment, changes…, copies…]: Range
+// __dom.rangeSurroundContents(range, newParent, steps) -> [refusal, parent, end, fragment, changes…, copies…]: Range
 // `surroundContents(newParent)` (DOM §5.5) up to the append, refused before anything changes by an exception thrown — a
 // partially contained node that is no Text node, a new parent that is a Document, a DocumentType or a DocumentFragment,
 // a doctype contained — else the contents extracted into a fragment (the range collapsing as an extraction collapses
-// it), the new parent's children removed and the new parent inserted where they were (`insertNode`). `refusal` null, or
-// the exception of the insertion's refusal of the new parent — after the extraction, whose changes stand: the bindings
+// it), the new parent's children removed and the new parent inserted where they were (`insertNode`, whose answer comes
+// first): a refusal of the new parent — after the extraction, whose changes stand: the bindings
 // finish them, then throw. Then the changes as `changes_value` gives them, then the copies whose cloning steps are the
 // bindings' (`cloning::bindings_value`): a partially contained Text node's. The fragment's append and the selection are
 // the bindings' next steps, after they finished these changes: a change's connected steps run over its subtree as it is
@@ -474,16 +474,10 @@ fn range_surround_contents(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
     let maker = maker_in(scope, doc, cid);
     let mut run = Run { cid, caller: cid, maker, mode: EXTRACT, doc, steps, held: Vec::new(), changes: Vec::new(), bindings: Vec::new(), cut_any: false };
     let frag = run.fragment(scope);
-    let refusal = match surround(scope, &mut run, range, (sc, so), (ec, eo), frag, new_parent) {
-        Ok(()) => v8::null(scope).into(),
-        Err(Stop::Refused(refusal)) => {
-            let Some(exception) = refusal.exception(scope) else { return };
-            exception
-        }
-        Err(Stop::Threw) => return,
-    };
-    let frag_object = crate::dom::node_value(scope, Some(frag));
-    let mut out: Vec<v8::Local<'_, v8::Value>> = vec![refusal, frag_object];
+    let inserted = surround(scope, &mut run, range, (sc, so), (ec, eo), frag, new_parent);
+    let Some(answer) = insertion_value(scope, inserted) else { return };
+    let mut out = answer.to_vec();
+    out.push(crate::dom::node_value(scope, Some(frag)));
     out.extend(crate::mutation::changes_value(scope, cid, &run.changes));
     if crate::dom::factory_threw(scope) {
         return;
@@ -503,7 +497,7 @@ fn surround<'s>(
     (ec, eo): (NodeId, u32),
     frag: NodeId,
     new_parent: Option<NodeId>,
-) -> Result<(), Stop> {
+) -> Result<(NodeId, u32), Stop> {
     let cid = run.cid;
     // (…whatever stopped the extraction — a cut a script's steps had made impossible — leaving the range at its start,
     // as the extraction's own op does; a node factory that threw, the op's exception)

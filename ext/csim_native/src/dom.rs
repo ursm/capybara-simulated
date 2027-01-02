@@ -341,6 +341,9 @@ pub(crate) struct NodeData {
     // the style engine computes the element's style from while the attribute still holds that text, rather than a
     // parse of it (cssom_decl.rs: the text rounds what the write said).
     pub(crate) written_style: Option<Box<crate::cssom_decl::WrittenStyle>>,
+    // …and the text of each negative `width` and `height` the SVG DOM wrote there, a length of 0 while the attribute holds it
+    // (`is_written_negative`).
+    pub(crate) written_negative: Option<Box<[Option<String>; 2]>>,
     // What SVG's animation elements show of an element, over its attributes (smil.rs).
     pub(crate) shown: Option<Box<crate::smil::WithCopies<crate::smil::Shown>>>,
     // The layout epoch (`RealmArena::layout_epoch`) at which this node's FLAT SUBTREE — it, or anything the flat tree
@@ -349,6 +352,9 @@ pub(crate) struct NodeData {
     // Kept current up the flat tree by `stamp_change`.
     pub(crate) stamp: std::cell::Cell<u64>,
 }
+
+// The attributes `NodeData::written_negative` is of, in its order.
+const SIZES: [&str; 2] = ["width", "height"];
 
 // The element state bits (`NodeData::state`, native-query-shadow.js `STATE_*`): focus and hover (the realm's one
 // focused / hovered element carries its bit, see `RealmArena::set_state`), checkedness (dirty, then its value — a
@@ -499,6 +505,7 @@ impl NodeData {
             shows_image: std::cell::Cell::new(false),
             style: std::cell::OnceCell::new(),
             written_style: None,
+            written_negative: None,
             shown: None,
             stamp: std::cell::Cell::new(0),
         }
@@ -546,6 +553,11 @@ impl NodeData {
     // …and one whose resource says whether it is (plugins.rs): an `<object>`, an `<embed>`.
     pub(crate) fn is_plugin(&self) -> bool {
         self.is_html() && matches!(&*self.local_name, "object" | "embed")
+    }
+    // …and an `<embed>` that names neither a resource nor a type of one: HTML's "potentially active" wants one of them. No UA
+    // renders it, whatever the page declares: Chrome gives it no box at all while its computed `display` stays `inline`.
+    pub(crate) fn embeds_nothing(&self) -> bool {
+        self.is_html_named("embed") && self.plain_attr("src").is_none() && self.plain_attr("type").is_none()
     }
     // Whether its own `contenteditable` says it is an editing host or says nothing (HTML §6.8.1): an HTML element's, in
     // the true or plaintext-only state, Some(true); in the false state Some(false); missing, invalid or another
@@ -809,6 +821,9 @@ impl NodeData {
         if !self.attr_ns.is_empty() {
             self.retain_attr_ns(|k| k != name);
         }
+        if name == "textLength" {
+            self.element_flags |= crate::element_flags::TEXT_LENGTH_TAKEN;
+        }
         self.attr_changed(Some(name));
     }
 
@@ -827,6 +842,12 @@ impl NodeData {
                 self.written_style = None;
             }
         }
+        if let Some(mut written) = self.written_negative.take() {
+            for (name, text) in SIZES.into_iter().zip(written.iter_mut()) {
+                text.take_if(|text| self.plain_attr(name) != Some(text.as_str()));
+            }
+            self.written_negative = written.iter().any(Option::is_some).then_some(written);
+        }
         if self.style.get().is_none() {
             return;
         }
@@ -834,6 +855,18 @@ impl NodeData {
         if let Some(slot) = self.style.get_mut() {
             slot.attr_changed(name, id);
         }
+    }
+
+    // The SVG DOM is about to write `text`, a negative length, as the `width` or `height` `name`: in an attribute it is an
+    // error, and ignored (SVG 2 §7.2), where Chrome and Firefox have one a script set so be 0.
+    pub(crate) fn write_negative(&mut self, name: &str, text: String) {
+        if let Some(at) = SIZES.iter().position(|&size| size == name) {
+            self.written_negative.get_or_insert_default()[at] = Some(text);
+        }
+    }
+    pub(crate) fn is_written_negative(&self, name: &str) -> bool {
+        let Some(written) = &self.written_negative else { return false };
+        SIZES.iter().zip(written.iter()).any(|(&size, text)| size == name && text.is_some() && text.as_deref() == self.plain_attr(name))
     }
 
     fn clear_attr_u16(&mut self, name: &str) {
@@ -5688,6 +5721,15 @@ impl NaturalSize {
             (None, Some(h), ratio) => [ratio.map_or(default[0], |r| h * r), h],
             (None, None, _) => self.fitted(default, false),
         }
+    }
+    // …that of an `<svg>` with a dimension of 0, which has no ratio of its own, by its view box's: 0 to the layout, but where
+    // its inline size, its height in a `vertical` writing mode, is none.
+    pub(crate) fn by_view_box(self, vertical: bool) -> NaturalSize {
+        let Some((w, h)) = self.view_box.filter(|_| self.width == Some(0.0) || self.height == Some(0.0)) else { return self };
+        let least = if vertical { h } else { w } / DENSEST;
+        let inline = if vertical { self.height } else { self.width }.filter(|&size| size > 0.0).unwrap_or(least);
+        let [width, height] = if vertical { [inline * w / h, inline] } else { [inline, inline * h / w] };
+        NaturalSize { width: Some(width), height: Some(height), ..self }
     }
     // …by the default object size of a replaced element, 300 × 150.
     pub(crate) fn concrete(self) -> (f64, f64) {

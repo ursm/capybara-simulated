@@ -75,17 +75,70 @@ RSpec.describe 'SVG DOM values' do
       JS
     end
 
+    # (…where the attribute's is ignored as the error it is, Firefox's and the spec's; a percentage is of an outer `<svg>` too)
+    # (…an outer one's natural size, which its view box's ratio has go by the other)
+    it "has an `<svg>`'s width or height that a script sets negative, or that is 0, of a length of 0 beside its `viewBox`" do
+      expect(js(<<~JS)).to eq([['40x20', '50x25', '0x0', '60x30', '60x20', '40x20'], %w[0x20 50x0 0x0 0x30 0x20 40x20]])
+        const size = (style, axes, set) => {
+          const [width, height] = ['width', 'height'].map((axis, i) => axes.includes(axis) && set === 0 ? 0 : [50, 20][i]);
+          document.body.innerHTML = `<svg width="${width}" height="${height}" viewBox="0 0 2 1" style="${style}"></svg>`;
+          const e = document.body.firstChild;
+          if (set < 0) axes.forEach((axis) => { e[axis].baseVal.value = set; });
+          const box = e.getBoundingClientRect();
+          return `${box.width}x${box.height}`;
+        };
+        return [-7, 0].map((set) => [
+          size('', ['width'], set), size('', ['height'], set), size('', ['width', 'height'], set),
+          size('height: 30px', ['width'], set), size('aspect-ratio: 3 / 1', ['width'], set), size('width: auto', ['width'], set)
+        ]);
+      JS
+    end
+
+    # (…its inline size what it goes by, its height in a vertical writing mode: Chrome, Firefox)
+    it "sizes an `<svg>` of a dimension of 0 by its `viewBox` along its lines" do
+      expect(js(<<~JS)).to eq([%w[0x0 40x20], %w[80x40 0x0]])
+        return ['horizontal-tb', 'vertical-rl'].map((mode) => ['width="0" height="40"', 'width="40" height="0"'].map((size) => {
+          document.body.innerHTML = `<svg ${size} viewBox="0 0 20 10" style="width: auto; height: auto; writing-mode: ${mode}"></svg>`;
+          const box = document.body.firstChild.getBoundingClientRect();
+          return `${box.width}x${box.height}`;
+        }));
+      JS
+    end
+
+    it "gives an `<svg>` and a `<use>` no size where a script sets a negative one" do
+      expect(js(<<~JS)).to eq([[0, 20], [50, 0], [0, 20], [300, 20], [300, 20], [300, 20], [9, 20], [0, 0], [0, 0], [0, 0]])
+        const root = (markup) => { document.body.innerHTML = markup; return document.body.firstChild; };
+        const svg = (width) => root(`<svg width="${width}" height="20"></svg>`);
+        const size = (e) => { const { width, height } = e.getBoundingClientRect(); return [width, height]; };
+        const out = [], set = (e, name, number) => { e[name].baseVal.valueInSpecifiedUnits = number; return e; };
+        out.push(size(set(svg('50'), 'width', -7)), size(set(svg('50'), 'height', -7)));
+        const s = set(svg('5em'), 'width', -7);
+        s.setAttribute('class', 'c');
+        out.push(size(s), size(s.parentNode.appendChild(s.cloneNode())), size(set(svg('50%'), 'width', -7)), size(svg('-7')));
+        s.setAttribute('width', '9');
+        document.body.append(s);
+        out.push(size(s));
+        for (const inner of ['<svg width="50" height="20"><rect width="100%" height="100%"/></svg>', '<svg width="50%" height="20"><rect width="100%" height="100%"/></svg>',
+                             '<use width="50" height="20" href="#y"/><symbol id="y"><rect width="100%" height="100%"/></symbol>']) {
+          const { width, height } = set(root(`<svg>${inner}</svg>`).firstChild, 'width', -7).getBBox();
+          out.push([width, height]);
+        }
+        return out;
+      JS
+    end
+
     # (…Firefox's and the spec's: Chrome keeps a negative one. One a script sets both keep, where SVG 2 §4.3.7 has "the
-    # reflecting object is synchronized accordingly", to the initial value)
+    # reflecting object is synchronized accordingly", to the initial value, but for one set as a string, where they part)
     it 'takes no attribute that is not of its grammar, nor a negative size, but the number it is set to' do
-      expect(js(<<~JS)).to eq([['0', '0', '0', '0', '0', '0'], ['0', '-5'], ['-5', -5, '-5'], ['-20px', '-20px']])
+      expect(js(<<~JS)).to eq([['0', '0', '0', '0', '0', '0'], ['0', '-5'], ['-5', -5, '-5'], ['-20px', '-20px'], ['-3', 0, -3]])
         const texts = ['5,', '5;6', '5.', '5 px', '1e39', 'auto'].map((width) => make('rect', {width}).width.baseVal.valueAsString);
-        const negative = make('rect', {x: '-5', width: '-5'}), set = make('rect', {width: '20'}), unit = make('circle', {r: '20'});
+        const negative = make('rect', {x: '-5', width: '-5'}), set = make('rect', {width: '20'}), unit = make('circle', {r: '20'}), text = make('rect', {width: '20'});
+        text.x.baseVal.valueAsString = text.width.baseVal.valueAsString = '-3';
         set.width.baseVal.value = -5;
         unit.r.baseVal.newValueSpecifiedUnits(SVGLength.SVG_LENGTHTYPE_PX, -20);
         return [texts, [negative.width.baseVal.valueAsString, negative.x.baseVal.valueAsString],
                 [set.getAttribute('width'), set.width.baseVal.value, set.width.animVal.valueAsString],
-                [unit.getAttribute('r'), unit.r.baseVal.valueAsString]];
+                [unit.getAttribute('r'), unit.r.baseVal.valueAsString], [text.getAttribute('width'), text.width.baseVal.value, text.x.baseVal.value]];
       JS
     end
 
@@ -136,16 +189,33 @@ RSpec.describe 'SVG DOM values' do
       JS
     end
 
-    # (…the spec's and Chrome's: Firefox's is 0)
-    it 'is a text\'s advance of a `textLength` there is none of' do
-      expect(js(<<~JS)).to eq([true, true, '50'])
+    # (…the spec's and Chrome's, Firefox's being 0 — which both have for one taken off, or that is no length: Chrome keeps a
+    # negative one)
+    it 'is a text\'s advance of a `textLength` there never was, and 0 of one that is gone or invalid' do
+      expect(js(<<~JS)).to eq([true, true, '50', 0, 0, 0])
         const t = add('text'), l = t.textLength.baseVal, same = () => round(l.value) === round(t.getComputedTextLength()) && l.value > 0;
         t.textContent = 'hello';
         const out = [same()];
         t.textContent = 'hello, world';
         out.push(same());
         l.value = 50;
-        return [...out, t.getAttribute('textLength')];
+        out.push(t.getAttribute('textLength'));
+        for (const text of ['abc', '-5', null]) {
+          text === null ? t.removeAttribute('textLength') : t.setAttribute('textLength', text);
+          out.push(l.value);
+        }
+        return out;
+      JS
+      # (…whether or not a script has asked for it before)
+      expect(js(<<~JS)).to eq([0, 0, true])
+        const given = add('text', {textLength: '50'}), copy = given.cloneNode(true), never = add('text');
+        given.after(copy);
+        return [given, copy, never].map((t) => {
+          t.textContent = 'hello';
+          t.removeAttribute('textLength');
+          const { value } = t.textLength.baseVal;
+          return t === never ? value > 0 : value;
+        });
       JS
     end
   end

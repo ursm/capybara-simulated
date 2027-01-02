@@ -118,10 +118,10 @@ RSpec.describe 'Rust walk coverage', engine_global: true do
   end
 
   # An `<object>` is the default object size where it shows a resource and the box its style makes it where it shows its
-  # fallback; an `<embed>` with no resource is no box at all (Chrome, `uaNotRendered`).
-  it 'lays out an object, its fallback, and no src-less embed' do
+  # fallback; an `<embed>` of neither a source nor a type is no box at all (Chrome, `uaNotRendered`).
+  it 'lays out an object, its fallback, and no embed of nothing' do
     body = '<div style="font: 16px monospace"><object data="x.png"></object><object><span>fallback</span></object>' \
-           '<embed type="text/plain"><object id="nbsp">&nbsp;</object><p>after</p></div>'
+           '<embed><object id="nbsp">&nbsp;</object><p>after</p></div>'
     expect_layout_golden(body, app: app(body))
     s = page(body)
     expect(s.evaluate_script("(r => [r.width, r.height])(document.querySelector('embed').getBoundingClientRect())")).to eq([0, 0])

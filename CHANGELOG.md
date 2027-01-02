@@ -126,6 +126,15 @@
 - A `position: sticky` box sticks along each axis to the nearest box that scrolls in it: one that scrolls across alone does not hold
   it down the page.
 - A `<fieldset>` of `display: inline` has the width and height it declares.
+- A range input of a percentage height shrinks in a flex column, as in Chrome and Firefox.
+- An `<embed>` with a `type` and no `src` has its box.
+- An item of a percentage size in an intrinsic grid track is aligned by the baseline of its text, as in Chrome and Firefox.
+- **`flex-wrap: balance`** and `flex-line-count` (CSS Flexbox 2) even out the lines of a wrapping flex container, as in Chrome.
+- A right-to-left line beside a float wider than the block starts at the float's edge, as in Chrome and Firefox.
+- The `width` or `height` of an `<svg>` or a `<use>` that a script sets negative (`svg.width.baseVal.value = -7`) is 0, as in Chrome and
+  Firefox; and an `<svg>` of a `width` or `height` of 0 and a `viewBox` goes by the ratio of that where CSS says `auto`.
+- A replaced element of `width: 0` and a `min-width` is as tall as its ratio makes it of that, and one of `height: 0` and a `min-height` as
+  wide; and an `<svg>` of a height alone is as wide as its `aspect-ratio` has it.
 
 ### Styles
 
@@ -211,6 +220,15 @@
   computes its count; and `outline` is written as its width, style and colour.
 - A container unit (`cqw`) in an SVG length is of its container.
 - A legend with a ruby `display` has the width of its box.
+- `attr(var(--name))`: an `attr()` takes its name and type from another function, or in braces, as in Firefox.
+- `getComputedStyle(element).textDecoration` resolves a colour made of `currentcolor`, as `textDecorationColor` does.
+- An attribute that only the fallback of an `attr()` or a `var()` names has its own `var()` and `attr()` replaced there.
+- A cycle of attributes that `attr()`s and `var()`s name one another by is invalid as a whole, whatever order they name them in, and so is
+  a `font-size` or `line-height` that an attribute takes back to itself through a registered property in `em` or `lh`.
+- `::details-content::before` and the like, `::before::marker` and `::cue(b)` are selectors: `querySelector()` threw at them, and a rule of
+  `::cue(b)` was dropped.
+- An `attr(class)`, `attr(id)` or `attr(style)` follows the element as its classes, its `id` or its style changes, in the `content` of a
+  pseudo-element too: it kept the value it was first drawn with.
 
 ### Canvas
 
@@ -320,6 +338,17 @@
 - The line feed that ends a text in an editing host stays as the text before it is typed over.
 - `execCommand('outdent')` leaves the part of a `<blockquote>` that stays its attributes and the elements its lines are in, and takes
   the `<br>` that ends a line out with it; an alignment leaves a `<center>` in place.
+- A click on an image with a `usemap` is the click of the `<area>` under it: the link of a shape is followed, and hears the events.
+- `execCommand` leaves the white space between the blocks it wraps, renames or indents, and round the items of a list, where it is
+  written, and `outdent` keeps a `<br>` that ends the last line, as in Chrome and Firefox.
+- Backspace at the start of a line leaves the non-editable element that ends the line before (a mention, a tag) and joins the two
+  lines beside it; it deleted the element too. Delete before a block that starts with one does likewise.
+- A `clip-path` of an SVG text takes a click away between characters that are placed apart.
+- `insertOrderedList` and `insertUnorderedList` in a list that holds no item (`<ul><p>`) make it one of the other kind.
+- `insertUnorderedList` and `outdent` keep the comments beside the items they take out in the list that stands, and drop them where none does;
+  a selection of a comment alone changes nothing. A comment beside what they make a list of stays outside it.
+  The selection stays on the items it was on, one that ended right after the list too, and a comment before a `<br>` makes no empty item.
+- Backspace or Delete over a selection that holds nothing collapses it, so that the next one deletes: it did nothing, however often.
 
 ### Navigation
 
@@ -396,6 +425,12 @@
 - `:open` matches a select no more once it is a list box.
 - A hidden row of a table, or a group of them, that a page's own style displays is visible, where it was collapsed.
 - A custom element that a script inserted with it takes out has its `connectedCallback` called before its `disconnectedCallback`.
+- `textLength` of an SVG text is 0 once the attribute is taken away or is no length, as in Chrome and Firefox, and a negative length
+  given an `SVGLength` by `valueAsString` is its initial value.
+- `Range.toString()` has the text before the range's end in an element that has the end and not the start: `xb` of
+  `x<p>b|</p>`, which gave `x`.
+- `Range.insertNode()` ends a collapsed range by where the node went once the scripts in it have run, and is an `IndexSizeError` where they
+  took that much out of the parent, as in Chrome and Firefox.
 
 ### Content Security Policy
 
@@ -519,6 +554,10 @@
 - The promise of a service worker's `skipWaiting()` is resolved once its `activate` event has been dispatched.
 - `new Request(request, {body})` leaves the body of `request` unread.
 - `referrerPolicy` of an SVG `<image>` and `<script>`.
+- A request a service worker's router rules were asked about tells in its timing what they made of it: `workerMatchedSourceType`,
+  `workerFinalSourceType`, `workerRouterEvaluationStart` and `workerCacheLookupStart`, and no `workerStart` where it ran no fetch event.
+- The progress events of an XMLHttpRequest compute no total of a compressed response, as in Chrome.
+- `clients.matchAll()` gives a service worker the windows by when they last had the focus, and the workers last.
 
 ### Images
 

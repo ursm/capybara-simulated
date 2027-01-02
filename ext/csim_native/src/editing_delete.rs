@@ -137,7 +137,23 @@ fn islands_alone(arena: &RealmArena, first: NodeId) -> bool {
 }
 // Whether a place is between blocks, on no line.
 fn between_blocks(arena: &RealmArena, (node, offset): (NodeId, u32)) -> bool {
-    let mut sides = [false, true].into_iter().filter_map(|forward| nearest(arena, node, offset, forward)).peekable();
+    blocks_alone(arena, |forward| nearest(arena, node, offset, forward))
+}
+// …whatever comments are there too.
+fn between_blocks_and_comments(arena: &RealmArena, (node, offset): (NodeId, u32)) -> bool {
+    blocks_alone(arena, |forward| {
+        let mut at = offset;
+        loop {
+            let n = nearest(arena, node, at, forward)?;
+            if arena.get(n)?.kind != NodeKind::Comment {
+                return Some(n);
+            }
+            at = arena.child_index(n) as u32 + u32::from(forward);
+        }
+    })
+}
+fn blocks_alone(arena: &RealmArena, side: impl Fn(bool) -> Option<NodeId>) -> bool {
+    let mut sides = [false, true].into_iter().filter_map(side).peekable();
     sides.peek().is_some() && sides.all(|n| inline_level(arena, n) == Some(false))
 }
 // The child a place between children has on the side a step goes: the one after it (forward) or before it.
@@ -293,7 +309,13 @@ pub(crate) fn deletion<'s>(
     let arena = realm(scope, cid);
     let replaced = arena.parent_of(range.0.0).filter(|_| collapsed && !forward && start_block == end_block && takes_text(arena, range.0));
     let unlinked = collapsed && forward && crate::editing_insert::link_of(arena, range.0.0).is_none();
-    let caret = delete(scope, &mut draft.edit, range, took, collapsed.then_some(forward), leave)??;
+    // (…a selection from a text that holds nothing left at its start, where the next step goes on from — Firefox; Chrome
+    // takes that step too — but one with an end in a non-editable island, which stays, both, or out of the host)
+    let arena = realm(scope, cid);
+    let starts_in_text = arena.get(range.0.0).is_some_and(|n| n.kind == NodeKind::Text);
+    let collapses = !collapsed && starts_in_text && [from, to].iter().all(|&(node, _)| within(arena, host, node) && island_of(arena, node, host).is_none());
+    let emptied = collapses.then_some(range.0);
+    let caret = delete(scope, &mut draft.edit, range, took, collapsed.then_some(forward), leave)?.or(emptied)?;
     draft.moved_to(caret);
     if joined_apart {
         let arena = realm(scope, cid);
@@ -571,6 +593,17 @@ pub(crate) fn deletion_range(
                     to = line_past(arena, to, host, forward, (sc, so))?;
                     Took::Step
                 } else {
+                    // (…an inline one that ends the line before, or starts the block after, the two joined beside it — but
+                    // from between blocks, which is no line to join)
+                    let joins = match crate::editing::line_space(arena, (sc, so), forward).1 {
+                        Edge::Content => false,
+                        _ if between_blocks_and_comments(arena, (sc, so)) => false,
+                        _ if !arena.is_inclusive_ancestor(block_of(arena, whole, host), sc) => true,
+                        met => met == Edge::Br && !forward,
+                    };
+                    if joins && !word {
+                        to = if forward { (parent, at) } else { (parent, at + 1) };
+                    }
                     Took::Step
                 };
             }

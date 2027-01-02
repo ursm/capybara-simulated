@@ -143,6 +143,44 @@ RSpec.describe 'inline replaced elements' do
 
   # The ratio relates the two CONTENT boxes, so a given axis is the box the OTHER one grows from —
   # padding and border included, whichever box-sizing the page asked for.
+  # Chrome 159 and Firefox 162.
+  it 'sizes the other axis of a box declared 0 in one by what its minimum makes of that' do
+    {
+      '<canvas width="40" height="20" style="width:0;min-width:10px"></canvas>'                 => [10, 5],
+      '<canvas width="40" height="20" style="height:0;min-height:10px"></canvas>'               => [20, 10],
+      '<canvas width="40" height="20" style="width:0;min-width:40px;max-height:5px"></canvas>'  => [40, 5],
+      '<svg viewBox="0 0 2 1" style="width:0;min-width:10px;padding:3px"></svg>'                => [16, 11],
+      '<svg viewBox="0 0 2 1" style="height:0;min-height:10px;aspect-ratio:4"></svg>'           => [40, 10],
+      '<svg width="0" viewBox="0 0 2 1" style="min-width:10px"></svg>'                          => [10, 5],
+      '<svg width="40" height="20" style="width:0;min-width:10px"></svg>'                       => [10, 20]
+    }.each do |html, size|
+      box, = measure(%(<div>#{html}</div>), ['div > *'])
+      expect([html, box.first[2, 2]]).to eq([html, size])
+    end
+  end
+
+  # (…where Firefox has the one axis alone in a block, and both in a flex container)
+  it 'sizes both axes of a box of no natural size by its ratio and its minimum' do
+    ['', 'display:flex;align-items:start'].each do |container|
+      {
+        '<svg width="0" height="0" viewBox="0 0 2 1" style="width:auto;height:auto;min-width:10px"></svg>'                => [10, 5],
+        '<svg width="0" height="0" viewBox="0 0 2 1" style="width:auto;height:auto;min-width:10px;max-height:3px"></svg>' => [10, 3],
+        '<canvas width="0" height="0" style="aspect-ratio:4;min-width:10px"></canvas>'                                    => [10, 2.5],
+        '<canvas width="0" height="0" style="min-width:10px"></canvas>'                                                   => [10, 0]
+      }.each do |html, size|
+        box, = measure(%(<div style="#{container}">#{html}</div>), ['div > *'])
+        expect([container, html, box.first[2, 2]]).to eq([container, html, size])
+      end
+    end
+  end
+
+  it 'makes an svg of a height alone as wide as its `aspect-ratio`' do
+    {'' => [60, 20], 'height:auto' => [60, 20], 'height:30px' => [90, 30]}.each do |style, size|
+      box, = measure(%(<div><svg height="20" viewBox="0 0 2 1" style="aspect-ratio:3/1;#{style}"></svg></div>), ['div > *'])
+      expect([style, box.first[2, 2]]).to eq([style, size])
+    end
+  end
+
   it 'applies the ratio to the content box' do
     expect(box_in('width:800px', '<svg viewBox="0 0 100 200" style="width:50px;padding:10px;border:5px solid"></svg>')[2, 2])
       .to eq([80, 130])

@@ -66,12 +66,12 @@ pub(crate) fn renders_object_fallback(arena: &RealmArena, n: &NodeData) -> bool 
     })
 }
 // Elements no UA renders, whatever the page declares: a hidden `<input>`, an `<audio>` with no controls, and an `<embed>`
-// with no resource — which Chrome gives no box at all while its computed `display` stays `inline`.
+// of nothing (dom.rs `embeds_nothing`).
 fn ua_not_rendered(n: &NodeData) -> bool {
     match tag(n) {
         "input" => n.plain_attr("type").is_some_and(|t| t.eq_ignore_ascii_case("hidden")),
         "audio" => n.plain_attr("controls").is_none(),
-        "embed" => n.plain_attr("src").is_none(),
+        "embed" => n.embeds_nothing(),
         _ => false,
     }
 }

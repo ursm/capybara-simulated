@@ -372,6 +372,9 @@ RSpec.describe 'shorthand expansion' do
     expect(both('text-decoration: underline dotted blue',
                 %w[textDecoration textDecorationStyle textDecorationColor textDecorationThickness]))
       .to eq(['underline dotted rgb(0, 0, 255)', 'dotted', 'rgb(0, 0, 255)', 'auto'])
+    # …and a colour made of the element's own is resolved there too (Chrome, Firefox).
+    expect(both('color: red; text-decoration: underline color-mix(in srgb, currentcolor, blue)', %w[textDecoration]))
+      .to eq(['underline color(srgb 0.5 0 0.5)'])
   end
 
   # ── pending substitution (css-variables-1 §3) ───────────────────────────────

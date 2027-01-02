@@ -30,6 +30,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 pub(crate) mod columns;
+mod flex_lines;
+use flex_lines::Breaking;
 use columns::{ColumnStore, StripLines, StripScope, UsedColumns, break_columns, column_bound, columns_in, on_strip, place_columns, shift_columns, spanner_room, store_columns, store_lines};
 pub(crate) use columns::{LaidColumns, Stitched};
 pub(crate) mod grid;
@@ -225,6 +227,9 @@ pub(crate) struct Input {
     // APART from 0 and 2 because they are flow-relative and only `align_content` knows which way the axis
     // runs. `flex_cross_gap` is the px gap between lines.
     pub(crate) flex_wrap: bool,
+    // …those balanced (`flex-wrap: balance`), and its `flex-line-count` (`flex_lines.rs`).
+    pub(crate) flex_balanced: bool,
+    pub(crate) flex_line_count: u32,
     // `wrap-reverse`, which is NOT the same question as `flex_cross_far`: the wrap reversal is what the
     // flow-relative `start` / `end` follow, the physical direction is what every OFFSET is measured against,
     // and a `sideways-lr` container has one without the other.
@@ -799,7 +804,7 @@ impl InlineBox {
 pub(crate) const NO_MARKER: [f64; 2] = [f64::NEG_INFINITY; 2];
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, ignores_strut, float_kind, shape, clear, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, marker_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, stretch_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, margin_trim, self_sizes, orthogonal, wm, central_lines, orth_room, bounded_room, decl_edges_x, decl_edges_y, decl_margin_x, decl_margin_left, height_from_outside, height_is_own, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, looked_past, past_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, track_collapsed, first_line, table_fixed, pct_columns, flex_stretch, stretches_auto_cross, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_line_h, control_line_asc, text_overflows, beside, cuts_lines, intrinsic_w, intrinsic_h, rows_math, cb_index, area_start, place_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts, column_count, column_width, breaks, lines_kept } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, ignores_strut, float_kind, shape, clear, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_balanced, flex_line_count, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, marker_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, stretch_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, margin_trim, self_sizes, orthogonal, wm, central_lines, orth_room, bounded_room, decl_edges_x, decl_edges_y, decl_margin_x, decl_margin_left, height_from_outside, height_is_own, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, looked_past, past_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, track_collapsed, first_line, table_fixed, pct_columns, flex_stretch, stretches_auto_cross, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_line_h, control_line_asc, text_overflows, beside, cuts_lines, intrinsic_w, intrinsic_h, rows_math, cb_index, area_start, place_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts, column_count, column_width, breaks, lines_kept } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -839,6 +844,8 @@ impl Input {
             && flex_cross_align.bit_eq(&o.flex_cross_align)
             && flex_main_is_x.bit_eq(&o.flex_main_is_x)
             && flex_wrap.bit_eq(&o.flex_wrap)
+            && flex_balanced.bit_eq(&o.flex_balanced)
+            && flex_line_count.bit_eq(&o.flex_line_count)
             && flex_cross_flip.bit_eq(&o.flex_cross_flip)
             && flex_align_content.bit_eq(&o.flex_align_content)
             && flex_cross_gap.bit_eq(&o.flex_cross_gap)
@@ -3298,7 +3305,7 @@ fn lay_lines<'a>(
         if floats.borrow().is_empty() {
             0.0
         } else {
-            line_band(&floats.borrow(), top + t, line_tall(), cl, cr).0 - cl
+            line_left(&floats.borrow(), top + t, line_tall(), cl, cr, line_rtl.get()) - cl
         }
     };
     // …less, for what is to go on it, the closing edges each open box that takes its edges on every line puts at the line's end
@@ -5912,8 +5919,13 @@ fn lay_lines<'a>(
     // (Chrome and Firefox: the middle of a centred block).
     // — a line of no height, beside no float below its top.
     let empty = {
-        let (left, right) = if floats.borrow().is_empty() { (cl, cl + content_w) } else { line_band(&floats.borrow(), top + total, 0.0, cl, cr) };
-        left - cl - raw_band_l(total) + align_shift(align.last, line_rtl.get(), right - left - indent_now.get())
+        let (left, room) = if floats.borrow().is_empty() {
+            (cl, content_w)
+        } else {
+            let (l, r) = line_band(&floats.borrow(), top + total, 0.0, cl, cr);
+            (line_left(&floats.borrow(), top + total, 0.0, cl, cr, line_rtl.get()), r - l)
+        };
+        left - cl - raw_band_l(total) + align_shift(align.last, line_rtl.get(), room - indent_now.get())
     };
     for (ci, x, rx, y, ..) in line_oofs.drain(..) {
         oofs.push((ci, x + empty + rx, y, 0.0, false));
@@ -7003,11 +7015,20 @@ fn float_band(items: &[FloatItem], y: f64, h: f64, left: f64, right: f64) -> (f6
 }
 // …and a line, which goes up to a float's shape (float_shapes.rs).
 fn line_band(items: &[FloatItem], y: f64, h: f64, left: f64, right: f64) -> (f64, f64) {
-    let (l, r) = edges_beside(items, y, h, left, right, |f, y, bottom| match &f.shape {
+    let (l, r) = line_edges(items, y, h, left, right);
+    (l, r.max(l))
+}
+// …whose left edge, where the floats leave it no room, is the one a line starts from: in an rtl paragraph (`from_right`) the
+// right one.
+fn line_left(items: &[FloatItem], y: f64, h: f64, left: f64, right: f64, from_right: bool) -> f64 {
+    let (l, r) = line_edges(items, y, h, left, right);
+    if from_right { l.min(r) } else { l }
+}
+fn line_edges(items: &[FloatItem], y: f64, h: f64, left: f64, right: f64) -> (f64, f64) {
+    edges_beside(items, y, h, left, right, |f, y, bottom| match &f.shape {
         None => Some([f.left, f.right]),
         Some(area) => area.as_ref()?.between(y - f.top, bottom - f.top).map(|[l, r]| [f.left + l, f.left + r]),
-    });
-    (l, r.max(l))
+    })
 }
 // …or none where the floats leave less than nothing: those of the two sides overlap over it, or one is wider than the box
 // itself. (Firefox; Chrome leaves a box beside one such float alone, 0 wide past the edge, and none beside two.)
@@ -8997,8 +9018,8 @@ fn measure_contents(
                 content_left_rel + if rtl { content_w } else { 0.0 }
             } else {
                 let indent = if !has_child != n.indent_hanging { bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w) } else { 0.0 };
-                let (left, right) = line_band(&ctx.items, at, 0.0, cl, cr);
-                left + if rtl { 0.0 } else { indent } + align_shift(n.text_align.last, rtl, right - left - indent)
+                let (l, r) = line_band(&ctx.items, at, 0.0, cl, cr);
+                line_left(&ctx.items, at, 0.0, cl, cr, rtl) + if rtl { 0.0 } else { indent } + align_shift(n.text_align.last, rtl, r - l - indent)
             };
             boxes[c].y = at;
             continue;
@@ -9776,7 +9797,7 @@ fn flex_row_sizes(
     lines: &mut Vec<Vec<usize>>,
     content_w: f64,
     gap: f64,
-    wrap: bool,
+    breaking: Breaking,
     inputs: &[Cell<Input>],
     runs: &[Run],
     run_texts: &[RunText],
@@ -9869,25 +9890,8 @@ fn flex_row_sizes(
     // Lines are broken on the HYPOTHETICAL outer sizes (each base clamped). A content-based
     // item's hypothetical size is at least its base, so no unmeasured floor is consulted here.
     let clamp_of = |p: usize, size: f64| clamp_with(&min_auto, p, size);
-    if wrap && flow.len() > 1 {
-        let mut ls: Vec<Vec<usize>> = Vec::new();
-        let mut cur: Vec<usize> = Vec::new();
-        let mut used = 0.0;
-        for &p in flow {
-            let k = item(p);
-            let outer = outer_units(clamp_of(p, base[p]), Input::m(k.ml), Input::m(k.mr));
-            if !cur.is_empty() && exceeds(used + units(gap) + outer, content_w) {
-                ls.push(std::mem::take(&mut cur));
-                used = 0.0;
-            }
-            used += if cur.is_empty() { 0.0 } else { units(gap) } + outer;
-            cur.push(p);
-        }
-        ls.push(cur);
-        *lines = ls;
-    } else {
-        *lines = vec![flow.to_vec()];
-    }
+    let outer = |p: usize| outer_units(clamp_of(p, base[p]), Input::m(item(p).ml), Input::m(item(p).mr));
+    *lines = breaking.lines(flow, outer, gap, content_w);
     let mut widths = vec![0.0f64; cnt];
     for line in lines.iter() {
         let n = line.len();
@@ -9993,7 +9997,7 @@ fn flex_column_sizes(
     percentage_h: f64,
     gap: f64,
     cross_gap: f64,
-    wrap: bool,
+    breaking: Breaking,
     align_content_code: u8,
     inputs: &[Cell<Input>],
     runs: &[Run],
@@ -10009,14 +10013,17 @@ fn flex_column_sizes(
     let floor = if height_definite { f64::NAN } else { size };
     // A MULTI-LINE container is one that SAYS `wrap` (its items shrink to fit and its line is as wide as its
     // widest item, `align-content` placing it); it BREAKS only against a definite capacity with more than one item.
-    let multiline = wrap;
+    let multiline = breaking.wraps;
+    // (…an item that is not stretched to the container having the part of it that is a line's)
+    let line_w = breaking.line_room(content_w, cross_gap);
     let mut width = vec![0.0f64; cnt];
     let mut decl_h = vec![f64::NAN; cnt]; // the declared border-box height, NaN = auto
     for &p in flow {
         let c = kids[p];
         let k = item(p);
-        let avail_w = (content_w - Input::m(k.ml) - Input::m(k.mr)).max(0.0);
-        width[p] = if k.flex_stretch && !multiline {
+        let stretches = k.flex_stretch && !multiline;
+        let avail_w = (if stretches { content_w } else { line_w } - Input::m(k.ml) - Input::m(k.mr)).max(0.0);
+        width[p] = if stretches {
             // A stretched item fills its line, the container, whatever size it has of its own or its ratio makes of a
             // height it declares.
             stretched_width(&k, avail_w)
@@ -10046,7 +10053,7 @@ fn flex_column_sizes(
             return Some(width[p]);
         }
         let own = k.with_imposed_height(MEASURE_AUTO_HEIGHT);
-        let room = (content_w - Input::m(k.ml) - Input::m(k.mr)).max(0.0);
+        let room = (line_w - Input::m(k.ml) - Input::m(k.mr)).max(0.0);
         if k.replaced {
             return Some(used_width(&own, replaced_own_width(&own, Some(room))?));
         }
@@ -10164,6 +10171,9 @@ fn flex_column_sizes(
             let k = item(p);
             auto_min[p] = Some(if k.scrolls_y {
                 0.0
+            } else if k.compressible[1] && k.form_control {
+                // (…a control's is that of its percentage against zero alone, as along a row)
+                compressed_height(&k, 0.0) + k.edges_y()
             } else {
                 let m = if inputs[kids[p]].get().orthogonal && !k.replaced {
                     inline_sizes(p, width)?.0
@@ -10250,24 +10260,7 @@ fn flex_column_sizes(
     let capacity = if height_definite { size } else { cap };
     // §9.3 down the block axis: lines broken on the hypothetical outer heights against the capacity — of a height an aspect
     // ratio gave, that one, whatever an item taller than it makes of the container (Chrome and Firefox).
-    if multiline && !is_auto(capacity) && flow.len() > 1 {
-        let mut ls: Vec<Vec<usize>> = Vec::new();
-        let mut cur: Vec<usize> = Vec::new();
-        let mut used = 0.0;
-        for &p in flow {
-            let outer = units(hypothetical(p));
-            if !cur.is_empty() && exceeds(used + units(gap) + outer, capacity) {
-                ls.push(std::mem::take(&mut cur));
-                used = 0.0;
-            }
-            used += if cur.is_empty() { 0.0 } else { units(gap) } + outer;
-            cur.push(p);
-        }
-        ls.push(cur);
-        *lines = ls;
-    } else {
-        *lines = vec![flow.to_vec()];
-    }
+    *lines = breaking.lines(flow, |p| units(hypothetical(p)), gap, capacity);
     // …and the main size of a container of several, where it has no definite one: the longest of them between its
     // `min-height` and its `max-height`, which each flexes to (§9.2 step 4; Chrome and Firefox).
     let main = if !height_definite && lines.len() > 1 {
@@ -10541,7 +10534,7 @@ fn measure_flex(
         Some(main.max(b.placed_size()[axis])).filter(|&main| main > laid && inputs[kids[p]].get().display == DISPLAY_TABLE)
     };
     if !main_is_x {
-        let sizes = match flex_column_sizes(&kids, &flow, &mut lines, &mut col_line_crosses, content_w, ColumnMain::of(&n), main_basis, gap, cross_gap, n.flex_wrap, n.flex_align_content, inputs, runs, run_texts, grids, children, boxes, failed) {
+        let sizes = match flex_column_sizes(&kids, &flow, &mut lines, &mut col_line_crosses, content_w, ColumnMain::of(&n), main_basis, gap, cross_gap, Breaking::of(&n), n.flex_align_content, inputs, runs, run_texts, grids, children, boxes, failed) {
             Some(sz) => sz,
             None => {
                 failed.set(true);
@@ -10580,7 +10573,7 @@ fn measure_flex(
     } else {
         // (…held for the sizing alone, the line each is then in stretching it)
         let held = Held::cross(&own, &kids, inputs);
-        let widths = flex_row_sizes(&kids, &flow, &mut lines, content_w, gap, n.flex_wrap, inputs, runs, run_texts, grids, children);
+        let widths = flex_row_sizes(&kids, &flow, &mut lines, content_w, gap, Breaking::of(&n), inputs, runs, run_texts, grids, children);
         drop(held);
         let widths = match widths {
             Some(ws) => ws,
@@ -12710,6 +12703,9 @@ fn flex_intrinsic_widths(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_tex
     let n = inputs[i].get();
     let column = !n.flex_main_is_x;
     let wrap = !column && n.flex_wrap;
+    let breaking = Breaking::of(&n);
+    // (…what each item of a row that makes more than one line whatever its width wants of it)
+    let mut wanted = (!column && breaking.makes_several()).then(Vec::new);
     let _held = Held::cross(&n, &children[i], inputs);
     let (mut min, mut max) = (0.0f64, 0.0f64);
     let mut count = 0usize;
@@ -12727,6 +12723,9 @@ fn flex_intrinsic_widths(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_tex
             max = max.max(imax + m);
         } else {
             max += imax + m;
+            if let Some(wanted) = &mut wanted {
+                wanted.push(imax + m);
+            }
             if wrap {
                 min = min.max(own.0 + m);
             } else {
@@ -12737,8 +12736,9 @@ fn flex_intrinsic_widths(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_tex
     if !column && count > 1 {
         // The main gap with NO basis, as every percentage is in an intrinsic measure: its length part, or its program at
         // 0 — a percentage part is nothing here, so a `10%` gap adds 0 and a `calc(10% + 4px)` one 4.
-        let gaps = bounded(n.flex_main_gap, n.flex_main_gap_math, 0.0).max(0.0) * (count as f64 - 1.0);
-        max += gaps;
+        let gap = bounded(n.flex_main_gap, n.flex_main_gap_math, 0.0).max(0.0);
+        let gaps = gap * (count as f64 - 1.0);
+        max = wanted.map_or(max + gaps, |wanted| breaking.longest_line(&wanted, gap));
         if !wrap {
             min += gaps;
         }
@@ -12799,7 +12799,8 @@ fn automatic_contribution(c: usize, k: &Input, inputs: &[Cell<Input>], runs: &[R
 fn column_lines_width(i: usize, room: f64, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Option<f64> {
     let n = inputs[i].get();
     let main = ColumnMain::of(&n);
-    if !main.definite && is_auto(main.cap) {
+    let breaking = Breaking::of(&n);
+    if !main.definite && is_auto(main.cap) && !breaking.makes_several() {
         return Some(0.0);
     }
     let kids = &children[i];
@@ -12818,7 +12819,7 @@ fn column_lines_width(i: usize, room: f64, inputs: &[Cell<Input>], runs: &[Run],
             }
             inputs[kids[p]].set(k);
         }
-        flex_column_sizes(kids, &flow, &mut lines, &mut crosses, room, main, percentage_h, gap, cross_gap, true, n.flex_align_content, inputs, runs, run_texts, grids, children, boxes, &failed)
+        flex_column_sizes(kids, &flow, &mut lines, &mut crosses, breaking.for_line_room(room, cross_gap), main, percentage_h, gap, cross_gap, breaking, n.flex_align_content, inputs, runs, run_texts, grids, children, boxes, &failed)
     })?;
     (!failed.get()).then(|| crosses.iter().sum::<f64>() + cross_gap * crosses.len().saturating_sub(1) as f64)
 }
@@ -13611,8 +13612,17 @@ fn replaced_box(n: &Input, auto_w: f64) -> (f64, f64) {
         // CSS 2.1 §10.4's constraint table for a box whose axes are tied by a ratio: whichever clamp binds hardest
         // wins, the other axis follows the ratio and is clamped in turn; only an AUTO axis follows.
         let (cw, ch) = ((width - rx).max(0.0), (height - ry).max(0.0));
-        let sw = if cw > 0.0 { (clamp_w(width) - rx) / cw } else { 1.0 };
-        let sh = if ch > 0.0 { (clamp_h(height) - ry) / ch } else { 1.0 };
+        // (…a size of 0, which a factor makes nothing of, as one that is next to it: `width: 0; min-width: 10px`; and a natural
+        // one, which Firefox leaves as its clamps have it but in a flex container: Chrome)
+        let least = 2.0_f64.powi(-100);
+        let (none, cw, ch) = match (w_decl, h_decl) {
+            (true, false) if cw == 0.0 => (true, least, least / ratio),
+            (false, true) if ch == 0.0 => (true, least * ratio, least),
+            (false, false) if cw == 0.0 && ch == 0.0 => (true, least, least / ratio),
+            _ => (false, cw, ch),
+        };
+        let factor = |clamped: f64, size: f64| if size > 0.0 && !(none && clamped <= 0.0) { clamped / size } else { 1.0 };
+        let (sw, sh) = (factor(clamp_w(width) - rx, cw), factor(clamp_h(height) - ry, ch));
         let (auto_w_axis, auto_h_axis) = (!w_decl, !h_decl);
         // (…none where the clamps pull the axes apart, or both are declared: each by its own)
         let scale = match (auto_w_axis, auto_h_axis) {
@@ -14600,6 +14610,8 @@ mod tests {
             flex_cross_align: 0,
             flex_main_is_x: true, // row by default
             flex_wrap: false,
+            flex_balanced: false,
+            flex_line_count: 1,
             flex_cross_flip: false,
             flex_align_content: 6, // stretch
             flex_cross_gap: 0.0,

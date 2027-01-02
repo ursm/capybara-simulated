@@ -143,6 +143,62 @@ RSpec.describe "a request's timing with a service worker", :app_answers_every_ho
       expect(@requests.count('/s/hit')).to eq(1)
     end
 
+    # (…Chrome's answers, but that it has no `workerCacheLookupStart` for a cache that had nothing, and a `workerStart` for
+    # every subresource, where Service Workers "Handle Fetch" sets the one, and "Create Fetch Event and Dispatch" alone the
+    # other; Firefox has no router)
+    it "tells how its worker's router rules routed it" do
+      worker = <<~JS
+        oninstall = (e) => e.waitUntil((async () => {
+          const cache = await caches.open('c');
+          await cache.put('/s/cached', new Response('cached', {headers: {'content-type': 'text/html'}}));
+          await cache.put('/s/a.js', new Response('', {headers: {'content-type': 'text/javascript'}}));
+          const route = (urlPattern, source) => e.addRoutes({condition: {urlPattern}, source});
+          await route('/s/network*', 'network');
+          await route('/s/*event', 'fetch-event');
+          await route('/s/*.js', 'cache');
+          await route('/s/cached*', {cacheName: 'c'});
+        })());
+        onfetch = (e) => { if (e.request.url.endsWith('made-event')) e.respondWith(new Response('made', {headers: {'content-type': 'text/html'}})); };
+      JS
+      session = session_with(worker)
+      got     = answer(session, <<~JS)
+        await registered('activated');
+        const routed = (e) => [e.workerMatchedSourceType, e.workerFinalSourceType, e.workerStart > 0, e.workerRouterEvaluationStart > 0, e.workerCacheLookupStart > 0];
+        const own = async (url) => {
+          const w = (await framed(url)).contentWindow;
+          const entries = [w.performance.getEntriesByType('navigation')[0], performance.getEntriesByName(new URL(url, location.href).href)[0]].map(routed);
+          if (String(entries[0]) !== String(entries[1])) throw new Error(JSON.stringify(entries));
+          return entries[0];
+        };
+        const w = (await framed('/s/blank')).contentWindow;
+        const script = async (url) => {
+          const s = Object.assign(w.document.createElement('script'), {src: url});
+          const over = new Promise((r) => { s.onload = s.onerror = r; });
+          w.document.head.append(s);
+          await over;
+          return routed(w.performance.getEntriesByName(new URL(url, location.href).href)[0]);
+        };
+        return {
+          network: await own('/s/network'),
+          event:   await own('/s/made-event'),
+          through: await own('/s/an-event'),
+          cached:  await own('/s/cached'),
+          missed:  await own('/s/cached?1'),
+          none:    await own('/s/none'),
+          script:  [await script('/s/a.js'), await script('/s/b.js'), await script('/s/network.js')]
+        };
+      JS
+      expect(got).to eq(
+        'network' => ['network', 'network', false, true, false],
+        'event'   => ['fetch-event', 'fetch-event', true, true, false],
+        'through' => ['fetch-event', 'network', true, true, false],
+        'cached'  => ['cache', 'cache', false, true, true],
+        'missed'  => ['cache', 'network', false, true, true],
+        'none'    => ['', '', true, true, false],
+        'script'  => [['cache', 'cache', false, true, true], ['cache', 'network', false, true, true], ['network', 'network', false, true, false]]
+      )
+    end
+
     it 'is none of a worker with no fetch handler' do
       expect(navigated('', '/s/hit?sleep=2000')).to eq([times(nil, nil, [0, 0, 2, 2], SERVED, 'http/1.1')] * 2)
     end

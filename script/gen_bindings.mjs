@@ -1234,6 +1234,11 @@ const REDEFINITIONS = {
       [CEReactions] boolean execCommand(DOMString commandId, optional boolean showUI = false, optional (TrustedHTML or DOMString) value = "");
     };`
 };
+// …and the members a draft has renamed since, by interface, which a later @webref/idl that has too is an error.
+const RENAMED_MEMBERS = {
+  // https://w3c.github.io/resource-timing/#sec-performanceresourcetiming
+  PerformanceResourceTiming: { workerMatchedRouterSource: 'workerMatchedSourceType', workerFinalRouterSource: 'workerFinalSourceType' }
+};
 // (…and what such an interface comes between: the one a later one inherits from now)
 const REDEFINED_PARENTS = { StaticRange: 'NodeRange', Range: 'NodeRange' };
 // Every interface, callback interface, mixin and dictionary of every spec, by name: what an interface type, an
@@ -1300,6 +1305,15 @@ for (const [spec, text] of Object.entries(REDEFINITIONS)) {
       if (at === -1 || same(members[at])) throw new Error(`${d.name}.${m.name}: nothing for ${spec} to redefine now — remove it from REDEFINITIONS`);
       members[at] = m;
     }
+  }
+}
+
+for (const [name, renamed] of Object.entries(RENAMED_MEMBERS)) {
+  const defined = [definitions.get(name), ...(additions.get(name) || []).filter((a) => a.partial).map((a) => a.def)];
+  for (const [from, to] of Object.entries(renamed)) {
+    const member = defined.flatMap((d) => d.members).find((m) => m.name === from);
+    if (!member) throw new Error(`${name}.${from}: @webref/idl has it no more — remove it from RENAMED_MEMBERS`);
+    Object.defineProperty(member, 'name', { value: to });
   }
 }
 

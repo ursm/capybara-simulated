@@ -658,7 +658,7 @@ fn content_box_in(arena: &RealmArena, svg: NodeId, frame: Frame) -> Option<[f64;
     Some([x + e[7] + e[3], y + e[4] + e[0], (w - e[5] - e[7] - e[1] - e[3]).max(0.0), (h - e[4] - e[6] - e[0] - e[2]).max(0.0)])
 }
 // An inner `<svg>`'s viewport, in its parent's user space — or a `<symbol>`'s in its `<use>`'s: its `x`, `y`, `width` and
-// `height` (the whole parent viewport's size where it has none, or a negative one: an error) — its attributes', whatever CSS
+// `height` (the whole parent viewport's size where it has none, or a negative one: an error, but 0 of a script's) — its attributes', whatever CSS
 // says of the properties (Chrome and Firefox).
 pub(crate) fn inner_viewport(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> [f64; 4] {
     let place = |name: &str, basis: f64| attr_length(arena, n, s, name, basis).unwrap_or(0.0);
@@ -667,7 +667,10 @@ pub(crate) fn inner_viewport(arena: &RealmArena, n: &NodeData, s: Option<&Comput
 }
 // …the `width` and `height` it is given, by it or by the `<use>` of it.
 pub(crate) fn viewport_size(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> [Option<f64>; 2] {
-    [("width", vp[0]), ("height", vp[1])].map(|(name, basis)| attr_length(arena, n, s, name, basis).filter(|&v| v >= 0.0))
+    [("width", vp[0]), ("height", vp[1])].map(|(name, basis)| {
+        let given = attr_length(arena, n, s, name, basis)?;
+        (given >= 0.0 || n.is_written_negative(name)).then_some(given.max(0.0))
+    })
 }
 
 // The map from `id`'s user space — its own transform applied — to its outer `<svg>`'s content box, and the size of the
@@ -1200,12 +1203,6 @@ pub(crate) fn shape_bbox(shape: &Shape) -> Option<[f64; 4]> {
     }
 }
 
-// The bounding box of `id`'s geometry in its user space, `[x0, y0, x1, y1]` (its own transform not applied): a shape's,
-// or a container's — the union of its rendered children's, each under its own transform (an inner `<svg>`'s through
-// its viewport). None where it has none.
-fn local_bbox(arena: &RealmArena, id: NodeId, vp: [f64; 2]) -> Option<[f64; 4]> {
-    bbox_in(arena, id, vp, Extent::DRAWN)
-}
 // What a bounding box is of: each shape's stroke too, where it is stroked (SVGBoundingBoxOptions' `stroke`) — `still`: one
 // that does not scale among them — or all that may take a point (`takes_point`: a stroke that is not painted too), `hit` the
 // map from the user space it is taken in to the outer `<svg>`'s content box; and which user spaces.
@@ -1224,6 +1221,9 @@ impl Extent {
         Extent { hit: self.hit.map(|out| then(&out, m)), ..self }
     }
 }
+// The bounding box of `id`'s geometry in its user space, `[x0, y0, x1, y1]` (its own transform not applied): a shape's,
+// or a container's — the union of its rendered children's, each under its own transform (an inner `<svg>`'s through
+// its viewport). None where it has none.
 fn bbox_in(arena: &RealmArena, id: NodeId, vp: [f64; 2], of: Extent) -> Option<[f64; 4]> {
     let n = arena.get(id).filter(|n| is_svg(n))?;
     let s = style(arena, id);
@@ -1604,7 +1604,7 @@ pub(crate) fn union_points(points: impl Iterator<Item = [f64; 2]>) -> Option<[f6
 // An SVG element's client rect: its bounding box under the map to the viewport — the outer `<svg>`'s content box and
 // transforms — as `[x, y, w, h]`: at its user space's origin, of no size, for one of no geometry (an empty `<g>`: Chrome,
 // where Firefox has it at the `<svg>`'s); None for one with no box, as no element but the `DRAWN` has (a `<view>`, an unknown one).
-// (An inner `<svg>`'s is its content's, as a `<g>`'s — Chrome — its viewport mapping its children in `local_bbox`.)
+// (An inner `<svg>`'s is its content's, as a `<g>`'s — Chrome — its viewport mapping its children in `bbox_in`.)
 pub(crate) fn client_rect(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     rect_in_viewport(arena, id, false)
 }
@@ -1911,7 +1911,7 @@ fn clip_leaves(arena: &RealmArena, id: NodeId, s: Option<&ComputedValues>, p: [f
 }
 // Whether the `<clipPath>` `clip` leaves the point `p` of what refers to it, whose user space `p` is in and whose
 // bounding box is `bbox`, asked only where it is read (CSS Masking 1 §6.2; its percentages of the viewport it is
-// itself in): inside one of its children — a shape's fill by its `clip-rule`, a text's box, or the one a `<use>` of it
+// itself in): inside one of its children — a shape's fill by its `clip-rule`, a text's cells, or the one a `<use>` of it
 // names — each clipped by its own `clip-path`, as the `<clipPath>` is by its. One that comes back to itself clips
 // nothing. Its content is never rendered, and styled as a `<use>`'s instance is (`instance_style`).
 pub(crate) fn clip_path_holds(arena: &RealmArena, clip: NodeId, p: [f64; 2], bbox: &dyn Fn() -> [f64; 4]) -> bool {
@@ -1970,7 +1970,7 @@ fn clip_child_holds(arena: &RealmArena, id: NodeId, p: [f64; 2], vp: [f64; 2]) -
             let [x, y] = use_origin(arena, n, s, vp);
             clip_instance(arena, id, n, own_style.as_ref(), |arena, target| clip_child_holds(arena, target, [p[0] - x, p[1] - y], vp)).unwrap_or(false)
         }
-        "text" => local_bbox(arena, id, vp).is_some_and(|[x0, y0, x1, y1]| p[0] >= x0 && p[0] < x1 && p[1] >= y0 && p[1] < y1),
+        "text" => text_layout(arena, id, None, vp).iter().flatten().any(|f| !f.hidden && f.holds(p)),
         // (…neither of which is a shape or a text: Chrome and Firefox clip everything away)
         "image" | "foreignObject" => false,
         _ => shape(arena, n, s, vp).is_some_and(|sh| {
@@ -2074,8 +2074,7 @@ fn clip_child_region(arena: &RealmArena, id: NodeId, vp: [f64; 2]) -> Option<Reg
             clip_instance(arena, id, n, own_style.as_ref(), |arena, target| clip_child_region(arena, target, vp))??.map(&|(px, py)| (px + x, py + y))
         }
         "text" => {
-            let [x0, y0, x1, y1] = local_bbox(arena, id, vp)?;
-            Region::Fill(Shape::Rect([x0, y0, x1 - x0, y1 - y0]).rings(), false)
+            Region::Any(text_layout(arena, id, None, vp)?.iter().filter(|f| !f.hidden).map(|f| Region::Fill(vec![f.cells().to_vec()], false)).collect())
         }
         "image" | "foreignObject" => return None,
         _ => {

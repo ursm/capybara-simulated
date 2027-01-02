@@ -286,7 +286,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "headersSet", set_op);
     crate::dom::register(scope, ns, "headersDelete", delete_op);
     crate::dom::register(scope, ns, "headersGet", get_op);
-    crate::dom::register(scope, ns, "headersContentLength", content_length_op);
+    crate::dom::register(scope, ns, "headersBodyLength", body_length_op);
     crate::dom::register(scope, ns, "headersHas", has_op);
     crate::dom::register(scope, ns, "headersSetCookies", set_cookies_op);
     crate::dom::register(scope, ns, "headersPairs", pairs_op);
@@ -380,11 +380,13 @@ pub(crate) fn message_length_for_ruby(combined: Option<magnus::RString>) -> (boo
         Err(()) => (false, None),
     }
 }
-// __dom.headersContentLength(list) -> the length its `Content-Length` gives (`extract_length`), or null.
-fn content_length_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+// __dom.headersBodyLength(list) -> the length its `Content-Length` gives of the body a page reads (`extract_length`), or null:
+// of one in a content coding, which is that of the bytes the network carried, none.
+fn body_length_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(l) = list(scope, args.get(0)) else { return rv.set_null() };
-    let combined = l.borrow().get(b"content-length").map(|v| String::from_utf8_lossy(&v).into_owned());
-    match extract_length(combined.as_deref()) {
+    let combined = |name: &[u8]| l.borrow().get(name).map(|v| String::from_utf8_lossy(&v).into_owned());
+    let is_coded = combined(b"content-encoding").is_some_and(|codings| crate::content_coding::is_undone(&codings));
+    match extract_length(combined(b"content-length").filter(|_| !is_coded).as_deref()) {
         Some(n) => rv.set_double(n as f64),
         None => rv.set_null(),
     }

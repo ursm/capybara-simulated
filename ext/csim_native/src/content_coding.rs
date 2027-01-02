@@ -29,6 +29,11 @@ pub(crate) fn decode<'a>(header: &str, bytes: &'a [u8]) -> Option<Cow<'a, [u8]>>
     decoder.feed(bytes).map(Cow::Owned)
 }
 
+// Whether a body of the codings `header` names is another than the one that came.
+pub(crate) fn is_undone(header: &str) -> bool {
+    !Decoder::new(header).stages.is_empty()
+}
+
 // A body decoded as it comes, chunk by chunk — an event stream's, whose events are dispatched as its bytes arrive: each
 // coding a stage, the last one the header names first, each stage's output the next one's input. None of them where the
 // header names a coding not decoded here — the body then as it came.

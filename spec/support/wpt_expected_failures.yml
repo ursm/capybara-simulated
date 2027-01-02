@@ -1162,17 +1162,6 @@ css/css-conditional/container-queries/style-container-size-unit-invalidation.htm
 - Resizing outer size container to 150px matches range style() query and if()
 - Resizing outer size container to 200px matches equality style() query
 - Restoring outer size container to 300px clears style() query matches
-css/css-conditional/container-queries/style-query-custom-attr-braces-change.html:
-- Changing data-typed to 'correct' in container makes target color green
-- Changing data-untyped to 'correct' in container makes target color green
-css/css-conditional/container-queries/style-query-custom-attr-nested-name-change.html:
-- 'named: Changing the attribute named by var(--name) toggles matching'
-- 'named: Changing the attribute newly named by var(--name) toggles matching'
-- 'named: Changing var(--name) and the newly named attribute without a flush in between'
-- 'unnamed: Changing the attribute named by var(--name) toggles matching'
-- 'unnamed: Changing the attribute newly named by var(--name) toggles matching'
-- 'unnamed: Changing var(--name) and the newly named attribute without a flush in
-  between'
 css/css-contain/content-visibility/content-visibility-048.html:
 - Fragment navigation with content-visibility; range across blocks
 - Fragment navigation with content-visibility; single text
@@ -1192,54 +1181,6 @@ css/css-contain/content-visibility/content-visibility-containment-eligibility.ht
 - 'content-visibility: hidden tracks ::scroll-marker box eligibility on layout'
 css/css-contain/content-visibility/content-visibility-svg-gradient-unlock.html:
 - "== css/reference/ref-filled-green-100px-square-only.html"
-css/css-flexbox/balance/balance-negative-margin-002.html:
-- "#flex > div 2"
-- "#flex > div 3"
-- "#flex > div 4"
-css/css-flexbox/balance/flex-flow-shorthand.html:
-- e.style['flex-flow'] = "balance" should not set unrelated longhands
-- e.style['flex-flow'] = "balance" should set flex-direction
-- e.style['flex-flow'] = "balance" should set flex-wrap
-- e.style['flex-flow'] = "column wrap balance" should not set unrelated longhands
-- e.style['flex-flow'] = "column wrap balance" should set flex-direction
-- e.style['flex-flow'] = "column wrap balance" should set flex-wrap
-- e.style['flex-flow'] = "wrap-reverse balance row-reverse" should not set unrelated
-  longhands
-- e.style['flex-flow'] = "wrap-reverse balance row-reverse" should set flex-direction
-- e.style['flex-flow'] = "wrap-reverse balance row-reverse" should set flex-wrap
-css/css-flexbox/balance/flex-flow-valid.html:
-- e.style['flex-flow'] = "balance column" should set the property value
-- e.style['flex-flow'] = "balance wrap row" should set the property value
-- e.style['flex-flow'] = "balance wrap-reverse row-reverse" should set the property
-  value
-- e.style['flex-flow'] = "balance" should set the property value
-- e.style['flex-flow'] = "column balance" should set the property value
-- e.style['flex-flow'] = "column wrap-reverse balance" should set the property value
-- e.style['flex-flow'] = "row balance" should set the property value
-- e.style['flex-flow'] = "row wrap balance" should set the property value
-- e.style['flex-flow'] = "wrap-reverse balance" should set the property value
-css/css-flexbox/balance/flex-line-count-computed.html:
-- Property flex-line-count value '1'
-- Property flex-line-count value '2'
-- Property flex-line-count value 'calc(NaN)'
-- Property flex-line-count value 'round(up, calc(7/2))'
-css/css-flexbox/balance/flex-line-count-valid.html:
-- e.style['flex-line-count'] = "1" should set the property value
-- e.style['flex-line-count'] = "2" should set the property value
-css/css-flexbox/balance/flex-wrap-computed.html:
-- Property flex-wrap value 'balance wrap'
-- Property flex-wrap value 'balance wrap-reverse'
-- Property flex-wrap value 'balance'
-- Property flex-wrap value 'wrap balance'
-- Property flex-wrap value 'wrap-reverse balance'
-css/css-flexbox/balance/flex-wrap-valid.html:
-- e.style['flex-wrap'] = "balance wrap" should set the property value
-- e.style['flex-wrap'] = "balance wrap-reverse" should set the property value
-- e.style['flex-wrap'] = "balance" should set the property value
-- e.style['flex-wrap'] = "wrap balance" should set the property value
-- e.style['flex-wrap'] = "wrap-reverse balance" should set the property value
-css/css-flexbox/flex-item-compressible-002.html:
-- ".flexbox 12"
 css/css-flexbox/getcomputedstyle/flexbox_computedstyle_align-content-flex-end.html:
 - 'flexbox | computed style | align-content: flex-end'
 css/css-flexbox/getcomputedstyle/flexbox_computedstyle_align-content-flex-start.html:
@@ -1272,8 +1213,6 @@ css/css-flexbox/intrinsic-size/row-008.html:
 - ".min-width-flexbox 2"
 css/css-flexbox/intrinsic-size/row-use-cases-001.html:
 - no overflow 2
-css/css-flexbox/percentage-heights-013.html:
-- ".flexbox 4"
 css/css-font-loading/font-face-width-descriptor-aliasing.html:
 - "== css/css-font-loading/font-face-width-descriptor-aliasing-ref.html"
 css/css-fonts/matching/fixed-stretch-style-over-weight.html:
@@ -1305,8 +1244,6 @@ css/css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependenc
 - ".inline-grid 5"
 - ".inline-grid 6"
 css/css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-003.html:
-- ".grid 2"
-- ".grid 3"
 - ".grid 5"
 - ".grid 6"
 css/css-grid/alignment/self-baseline/grid-self-baseline-two-dimensional.html:
@@ -1402,9 +1339,6 @@ css/css-masking/clip-path/clip-path-marginBox-1d.html:
 - "== css/css-masking/clip-path/clip-path-marginBox-1d-ref.html"
 css/css-masking/clip-path/clip-path-viewBox-1d.html:
 - "== css/css-masking/clip-path/clip-path-geometryBox-1-ref.html"
-css/css-masking/hit-test/clip-path-element-pointer-events-bounding-box-text.html:
-- 'pointer-events: bounding-box on <text> in <clipPath>'
-- 'pointer-events: bounding-box on <tspan> in <clipPath>'
 css/css-masking/mask-image/mask-image-ib-split-2.html:
 - "== css/css-masking/mask-image/reference/mask-image-ib-split-2-ref.html"
 css/css-masking/mask-image/mask-image-on-themed-element.html:
@@ -2073,43 +2007,11 @@ css/css-multicol/spanner-in-inline-filter-005.html:
 - "== css/css-multicol/spanner-in-inline-filter-001-ref.html (never ready to capture)"
 css/css-multicol/with-custom-layout-on-same-element.https.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
-# IN SCOPE, against the test: it has the second item of `0px, 50%` → `100%, 100px`, halfway through its third
-# iteration under `iterationComposite: "accumulate"`, be `calc(25% + 50px)`, as though it had not accumulated.
-# Current Web Animations 2 has, "current iteration times", "the property value of target property on keyframe"
-# replaced with "the result of combining the property value on the final keyframe … with the property value on
-# keyframe … using the accumulation procedure": twice 100px more, `calc(25% + 250px)`, as Firefox 162 has it; Chrome
-# 159 has no `iterationComposite` (measured 2026-12-26). Re-check when the test changes.
-css/css-properties-values-api/animation/custom-property-animation-length-percentage-comma-list.html:
-- Animating a custom property of type <length-percentage># with iterationComposite
-# IN SCOPE, against the test: it has the second item of `0px, 50%` → `100%, 100px`, halfway through its third
-# iteration under `iterationComposite: "accumulate"`, be `calc(25% + 50px)`, as though it had not accumulated.
-# Current Web Animations 2 has, "current iteration times", "the property value of target property on keyframe"
-# replaced with "the result of combining the property value on the final keyframe … with the property value on
-# keyframe … using the accumulation procedure": twice 100px more, `calc(25% + 250px)`, as Firefox 162 has it; Chrome
-# 159 has no `iterationComposite` (measured 2026-12-26). Re-check when the test changes.
-css/css-properties-values-api/animation/custom-property-animation-length-percentage-space-list.html:
-- Animating a custom property of type <length-percentage>+ with iterationComposite
 css/css-properties-values-api/animation/custom-property-animation-list-type-mismatch.html:
 - Additive <transform-function># animation with dynamic underlying list length and
   value update
 - Additive animation of <transform-function> when underlying value is a multi-item
   <transform-list>
-# IN SCOPE, against the test: it has the `<transform-function>` `translateX(250px)` added to `translateX(100px)` make
-# `translateX(350px)`, as their accumulation does. Current css-properties-values-api-1 §2.5 has a transform function
-# interpolate "as per the transform property", and css-transforms-2 §15 "Addition of two transform lists Va and Vb is
-# defined as list concatenation": `translateX(100px) translateX(250px)`, as Firefox 162 has it; Chrome 159 has the
-# test's (measured 2026-12-26). Re-check when the test or the text changes.
-css/css-properties-values-api/animation/custom-property-animation-transform-function.html:
-- Animating a custom property of type <transform-function> with a single keyframe
-  and additivity
-- Animating a custom property of type <transform-function> with additivity
-# IN SCOPE, against the test: it has no transition run from `translateX(100px)` to `translateX(200px) rotate(90deg)`
-# for the syntax `<transform-function>|<transform-list>`. Current css-properties-values-api-1 §2.5: "a value that
-# parsed as a <transform-list>, a <transform-function>, or a <transform-function>+ instead interpolates as per the
-# transform property", which interpolates those two. Firefox 162 runs it, Chrome 159 does not (measured 2026-12-26).
-# Re-check when the test or the text changes.
-css/css-properties-values-api/animation/custom-property-transition-transform-function-to-list.html:
-- A custom property cannot yield a CSS Transition from <transform-function> to <transform-list>
 css/css-properties-values-api/initial-value-unit-arithmetic.html:
 - syntax:'<length>', initialValue:'calc(5px * 3px / 6px)' is valid
 css/css-pseudo/first-letter-001.html:
@@ -2163,8 +2065,6 @@ css/css-shadow/part/part-details-content-invalidation.html:
 - Mutating part attribute invalidates ::part()::details-content
 css/css-shadow/part/pseudo-classes-after-part.html:
 - '"::part(mypart):xr-overlay" should be a valid selector'
-css/css-shapes/shape-outside/shape-box/shape-outside-border-box-oversized-float-direction.html:
-- The zero-width line is placed after an oversized right float in RTL
 css/css-shapes/shape-outside/shape-image/shape-image-024.html:
 - "== css/css-shapes/shape-outside/shape-image/reference/shape-image-024-ref.html"
 css/css-shapes/shape-outside/shape-image/shape-image-030.html:
@@ -2422,24 +2322,6 @@ css/css-typed-om/the-stylepropertymap/properties/logical.html:
 - 'Can set ''border-end-start-radius'' to a percent: -3.14%'
 - 'Can set ''border-start-end-radius'' to a percent: -3.14%'
 - 'Can set ''border-start-start-radius'' to a percent: -3.14%'
-- 'Setting ''border-block'' to a length: 0px throws TypeError'
-- 'Setting ''border-block'' to a length: 3.14cm throws TypeError'
-- 'Setting ''border-block'' to a length: calc(0px + 0em) throws TypeError'
-- 'Setting ''border-block-end'' to a length: 0px throws TypeError'
-- 'Setting ''border-block-end'' to a length: 3.14cm throws TypeError'
-- 'Setting ''border-block-end'' to a length: calc(0px + 0em) throws TypeError'
-- 'Setting ''border-block-start'' to a length: 0px throws TypeError'
-- 'Setting ''border-block-start'' to a length: 3.14cm throws TypeError'
-- 'Setting ''border-block-start'' to a length: calc(0px + 0em) throws TypeError'
-- 'Setting ''border-inline'' to a length: 0px throws TypeError'
-- 'Setting ''border-inline'' to a length: 3.14cm throws TypeError'
-- 'Setting ''border-inline'' to a length: calc(0px + 0em) throws TypeError'
-- 'Setting ''border-inline-end'' to a length: 0px throws TypeError'
-- 'Setting ''border-inline-end'' to a length: 3.14cm throws TypeError'
-- 'Setting ''border-inline-end'' to a length: calc(0px + 0em) throws TypeError'
-- 'Setting ''border-inline-start'' to a length: 0px throws TypeError'
-- 'Setting ''border-inline-start'' to a length: 3.14cm throws TypeError'
-- 'Setting ''border-inline-start'' to a length: calc(0px + 0em) throws TypeError'
 css/css-typed-om/the-stylepropertymap/properties/object-position.html:
 - "[harness] ERROR"
 css/css-typed-om/the-stylepropertymap/properties/offset-anchor.html:
@@ -2578,12 +2460,6 @@ css/css-view-transitions/transition-in-hidden-page.html:
 - A view transition should be skipped when a document becomes hidden while processing
   update callback
 - "[harness] ERROR"
-# The rejection of `ready` is handled where the callback rejected: "Mark as handled transition's ready promise" (CSS View
-# Transitions 1 §7.4), as Firefox 162 has it, where Chrome 159 reports it too.
-css/css-view-transitions/unhandled-rejection.html:
-- If the promise returned by updateCallback rejects, the transition is skipped.
-- Reference error in callback triggers rejection of view-transition promises
-- "[harness] TIMEOUT"
 css/css-view-transitions/window-resize-aborts-transition-before-ready.html:
 - |2
 
@@ -3077,11 +2953,6 @@ editing/run/delete.html:
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["delete",""]] "foo<div><ol><li>[]bar</ol></div>"
   compare innerHTML'
-- '[["delete",""]] " <div><span contenteditable=\"false\">A</span></div><div>[]&nbsp;;
-  <span contenteditable=\"false\">B</span> ; <span contenteditable=\"false\">C</span></div>
-  " compare innerHTML'
-- '[["delete",""]] " <span contenteditable=\"false\">A</span><br>[]&nbsp;; <span contenteditable=\"false\">B</span>
-  ; <span contenteditable=\"false\">C</span> " compare innerHTML'
 - '[["delete",""]] " <span contenteditable=\"false\">A</span><div>[]&nbsp;; <span
   contenteditable=\"false\">B</span> ; <span contenteditable=\"false\">C</span></div>
   " compare innerHTML'
@@ -3115,8 +2986,6 @@ editing/run/delete.html:
   compare innerHTML'
 - '[["stylewithcss","true"],["defaultparagraphseparator","p"],["delete",""]] "<p style=text-decoration:underline>foo<p
   style=text-decoration:line-through>[]bar" compare innerHTML'
-- '[["stylewithcss","true"],["delete",""]] "foo<span style=display:none>bar</span>[]baz"
-  queryCommandState("stylewithcss") before'
 editing/run/fontname.html:
 - '[["fontname","sans-serif"]] "fo[o<tt contenteditable=false>b]ar</tt>baz" compare
   innerHTML'
@@ -3293,33 +3162,17 @@ editing/run/insertlinebreak.html:
 - '[["stylewithcss","true"],["insertlinebreak",""]] "<p>[foo<span style=color:#aBcDeF>bar]</span>baz"
   queryCommandState("stylewithcss") before'
 editing/run/insertorderedlist.html:
-- '[["insertorderedlist",""]] "<div><ol style=''font-family: times; color: blue''><li>bar</li></ol><span
-  style=''font-family: italic; color: green''>[baz]</span></div>" compare innerHTML'
 - '[["insertorderedlist",""]] "<div><span style=''font-family: times; color: blue''>[bar]</span></div>"
   compare innerHTML'
 - '[["insertorderedlist",""]] "<ul><li>[foo<ul><li>bar]</ul><li>baz</ul>" compare
   innerHTML'
-- '[["insertorderedlist",""]] "<ul><li>[foo<ul><li>bar]</ul><li>baz</ul>" queryCommandState("insertorderedlist")
-  after'
 - '[["insertorderedlist",""]] "<ul><li>[foo<ul><li>bar]</ul>baz</ul>" compare innerHTML'
-- '[["insertorderedlist",""]] "<ul><li>[foo<ul><li>bar]</ul>baz</ul>" queryCommandState("insertorderedlist")
-  after'
 - '[["insertorderedlist",""]] "<ul><li>[foo]<ul><li>bar</ul><li>baz</ul>" compare
   innerHTML'
-- '[["insertorderedlist",""]] "<ul><li>[foo]<ul><li>bar</ul><li>baz</ul>" queryCommandState("insertorderedlist")
-  after'
 - '[["insertorderedlist",""]] "<ul><li>[foo]<ul><li>bar</ul>baz</ul>" compare innerHTML'
-- '[["insertorderedlist",""]] "<ul><li>[foo]<ul><li>bar</ul>baz</ul>" queryCommandState("insertorderedlist")
-  after'
 - '[["insertorderedlist",""]] "<ul><li>foo<li>[bar]<ul><li>baz</ul><li>quz</ul>" compare
   innerHTML'
-- '[["insertorderedlist",""]] "<ul><li>foo<li>[bar]<ul><li>baz</ul><li>quz</ul>" queryCommandState("insertorderedlist")
-  after'
 - '[["insertorderedlist",""]] "<ul><li>foo<ul><li>bar</ul>[baz]</ul>" compare innerHTML'
-- '[["insertorderedlist",""]] "<ul><li>foo<ul><li>bar</ul>[baz]</ul>" queryCommandState("insertorderedlist")
-  after'
-- '[["stylewithcss","true"],["insertorderedlist",""]] "<ul style=color:blue><li>foo<li>[bar]<li>baz</ul>"
-  queryCommandState("stylewithcss") before'
 editing/run/insertparagraph.html:
 - '[["defaultparagraphseparator","div"],["insertparagraph",""]] " <span contenteditable=\"false\">A</span>[]
   ; <span contenteditable=\"false\">B</span> ; <span contenteditable=\"false\">C</span>
@@ -3332,19 +3185,7 @@ editing/run/insertparagraph.html:
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<blockquote>foo[]bar</blockquote>"
   compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<div contenteditable=false><h1
-  contenteditable>ab[]cd</h1></div>" compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<div>[abc]</div>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<dl contenteditable=false><dt
-  contenteditable>ab[]cd</dt></dl>" compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<p><a href=foo><b>foo&nbsp;[]<br></b></a></p>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<p><a href=foo>foo&nbsp;[]<br></a></p>"
-  compare innerHTML'
 - '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<p><b><a href=foo>foo&nbsp;[]</a></b></p>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<p><b><a href=foo>foo&nbsp;[]<br></a></b></p>"
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<p>foo</p>{<h1>bar</h1>}<p>baz</p>"
   compare innerHTML'
@@ -3362,16 +3203,8 @@ editing/run/insertparagraph.html:
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["insertparagraph",""]] "<blockquote>foo[]bar</blockquote>"
   compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertparagraph",""]] "<div><a href=foo><b>foo&nbsp;[]<br></b></a></div>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertparagraph",""]] "<div><a href=foo>foo&nbsp;[]<br></a></div>"
-  compare innerHTML'
 - '[["defaultparagraphseparator","p"],["insertparagraph",""]] "<div><b><a href=foo>foo&nbsp;[]</a></b></div>"
   compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertparagraph",""]] "<div><b><a href=foo>foo&nbsp;[]<br></a></b></div>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["insertparagraph",""]] "<div>[abc]</div>" compare
-  innerHTML'
 - '[["defaultparagraphseparator","p"],["insertparagraph",""]] "<p>foo</p>{<h1>bar</h1>}<p>baz</p>"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["insertparagraph",""]] "<script>foo[]bar</script>baz"
@@ -3393,8 +3226,6 @@ editing/run/insertparagraph.html:
   "<div style=display:none>foo[]bar</div>baz" compare innerHTML'
 - '[["stylewithcss","true"],["defaultparagraphseparator","div"],["insertparagraph",""]]
   "<div style=display:none>foo[]bar</div>baz" compare innerHTML'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["insertparagraph",""]]
-  "<div style=display:none>foo[]bar</div>baz" queryCommandState("stylewithcss") before'
 - '[["stylewithcss","true"],["defaultparagraphseparator","p"],["insertparagraph",""]]
   "<div style=display:none>foo[]bar</div>baz" compare innerHTML'
 editing/run/inserttext.html:
@@ -3418,33 +3249,16 @@ editing/run/inserttext.html:
 - '[["inserttext","d"]] "<div contenteditable=false><span contenteditable>abc<br>{}</span></div>"
   compare innerHTML'
 - '[["inserttext","d"]] "abc<br>{}" compare innerHTML'
-- '[["stylewithcss","true"],["inserttext","a"]] "<p>[foo<span style=color:#aBcDeF>bar]</span>baz"
-  queryCommandState("stylewithcss") before'
 editing/run/insertunorderedlist.html:
 - '[["insertunorderedlist",""]] "<ol><li>[foo<ol><li>bar]</ol><li>baz</ol>" compare
   innerHTML'
-- '[["insertunorderedlist",""]] "<ol><li>[foo<ol><li>bar]</ol><li>baz</ol>" queryCommandState("insertunorderedlist")
-  after'
 - '[["insertunorderedlist",""]] "<ol><li>[foo<ol><li>bar]</ol>baz</ol>" compare innerHTML'
-- '[["insertunorderedlist",""]] "<ol><li>[foo<ol><li>bar]</ol>baz</ol>" queryCommandState("insertunorderedlist")
-  after'
 - '[["insertunorderedlist",""]] "<ol><li>[foo]<ol><li>bar</ol><li>baz</ol>" compare
   innerHTML'
-- '[["insertunorderedlist",""]] "<ol><li>[foo]<ol><li>bar</ol><li>baz</ol>" queryCommandState("insertunorderedlist")
-  after'
 - '[["insertunorderedlist",""]] "<ol><li>[foo]<ol><li>bar</ol>baz</ol>" compare innerHTML'
-- '[["insertunorderedlist",""]] "<ol><li>[foo]<ol><li>bar</ol>baz</ol>" queryCommandState("insertunorderedlist")
-  after'
 - '[["insertunorderedlist",""]] "<ol><li>foo<li>[bar]<ol><li>baz</ol><li>quz</ol>"
   compare innerHTML'
-- '[["insertunorderedlist",""]] "<ol><li>foo<li>[bar]<ol><li>baz</ol><li>quz</ol>"
-  queryCommandState("insertunorderedlist") after'
 - '[["insertunorderedlist",""]] "<ol><li>foo<ol><li>bar</ol>[baz]</ol>" compare innerHTML'
-- '[["insertunorderedlist",""]] "<ol><li>foo<ol><li>bar</ol>[baz]</ol>" queryCommandState("insertunorderedlist")
-  after'
-- '[["stylewithcss","true"],["defaultparagraphseparator","div"],["insertunorderedlist",""]]
-  "<ul style=color:blue><li>foo<li>[bar]<li>baz</ul>" queryCommandState("stylewithcss")
-  before'
 editing/run/italic.html:
 - '[["italic",""]] "fo[o<span style=font-style:italic>b]ar</span>baz" compare innerHTML'
 - '[["stylewithcss","false"],["italic",""]] "<i><p>foo[<b>bar</b>}</p><p>baz</p></i>"
@@ -4694,20 +4508,6 @@ html/semantics/interactive-elements/the-dialog-element/dialog-overlay.html:
 # the text changes.
 html/semantics/interactive-elements/the-dialog-element/dialog-showModal.html:
 - when opening multiple dialogs, the most recently opened is rendered on top
-# IN SCOPE, against the test: it asserts that a popover stays open as the target of a `pointerdown` is removed by its
-# listener. Current HTML "light dismiss open popovers" sets the "popover pointerdown target" at the pointerdown and,
-# at the pointerup, "Let sameTarget be true if ancestor is document's popover pointerdown target" — null for both,
-# outside every popover — then hides. Firefox hides it, Chrome does not (measured 2026-12-24). Re-check when the test
-# or the text changes.
-html/semantics/popovers/light-dismiss-remove-target.html:
-- Light dismiss should still happen if the clicked element is removed during pointerdown.
-# IN SCOPE, against the test: "The toggle event is still fired if the popover is removed during focus/blur" expects
-# two `toggle` events. Current HTML "queue a popover toggle event task" coalesces them: where the tracker is not
-# null, "Set oldState to element's popover toggle task tracker's old state" and "Remove element's popover toggle task
-# tracker's task from its task queue" — one event. Firefox fires one (measured 2026-12-24). Re-check when the test or
-# the text changes.
-html/semantics/popovers/popover-events.html:
-- The toggle event is still fired if the popover is removed during focus/blur
 html/semantics/popovers/popover-focus-5.html:
 - Focusing elements inside a popover with a details element inside, and the after
   button adjacent to invoker, using commandfor
@@ -4721,13 +4521,6 @@ html/semantics/popovers/popover-focus-inert-invoker.html:
 - Popover focus navigation with an inert invoker
 html/semantics/popovers/popover-hint-loseinterest-show-child.html:
 - Showing a child hint popover in loseinterest should function
-# IN SCOPE, against the test: it asserts that a popover a `contextmenu` listener shows survives the `pointerup` of
-# that press. Current HTML "light dismiss open popovers" has no word of a button: "set document's popover pointerdown
-# target to the result of running topmost clicked popover" is skipped at the pointerdown, no popover being open yet,
-# and the pointerup finds the same null target and hides it. Firefox hides it, Chrome does not (measured 2026-12-24).
-# Re-check when the test or the text changes.
-html/semantics/popovers/popover-light-dismiss-contextmenu.html:
-- Popovers should not be light dismissed during contextmenu event.
 html/semantics/popovers/popover-light-dismiss-touch-scroll.html:
 - Popovers should not be light dismissed when scrolling via touch.
 html/semantics/popovers/popover-minimum-role.html:
@@ -4739,11 +4532,6 @@ html/semantics/popovers/popover-overlay.html:
 - dialog.showModal() should put popover dialog in top layer
 - dialog.showPopover() should put popover dialog in top layer
 - div.showPopover() should put popover div in top layer
-# IN SCOPE, against the test: it expects two `toggle` events of a popover hidden in its own focusing steps, which
-# current HTML "queue a popover toggle event task" coalesces into one (see popover-events.html). Re-check when the
-# test or the text changes.
-html/semantics/popovers/popover-remove-attribute-during-focusing-steps.html:
-- Remove popover attribute during the popover focusing steps
 html/semantics/popovers/popover-self-invoke.html:
 - touch on a popover button that is its own target should open it.
 html/semantics/popovers/popover-toggle-source.html:
@@ -4832,14 +4620,6 @@ input-events/input-events-get-target-ranges-shadow-dom.html:
 input-events/input-events-spin-button-click-on-number-input-delete-document.html:
 - Number input should not crash and not fire subsequent events when event handler
   removes document
-# IN SCOPE, against the test: it asserts that a target's own `clip-path: inset(30%)` clips its intersection. Current
-# Intersection Observer §3.2.7 starts from "the result of getting the bounding box for target" with "container be the
-# containing block of target", and only "If container has a content clip or a css clip-path property, update
-# intersectionRect by applying container's clip" — nothing clips a target by its own. Chrome 159 does (an unclipped
-# 100px target of `inset(30%)`: ratio 0.16); Firefox 162 and the driver don't (1; measured 2026-12-22). Re-check when
-# the test or the text changes.
-intersection-observer/clip-path-animation.html:
-- clip-path-animation
 intersection-observer/root-margin.html:
 - First rAF.
 - document.scrollingElement.scrollLeft = 100
@@ -4855,12 +4635,6 @@ intersection-observer/scroll-margin-propagation.html:
   iframe 3
 - Scroll margin is not applied to top page, because scroll margin doesn't propagate
   past cross-origin-domain iframe 1
-# IN SCOPE, against the test: it asserts "No initial notification while in detached document". Current Intersection
-# Observer §3.2.8 skips no such target: its figures zeros, an entry is queued as its threshold index is not the
-# previous one, initially -1. Firefox 162 and the driver queue it, an entry of zeros; Chrome 159 none (measured
-# 2026-12-22). Re-check when the test or the text changes.
-intersection-observer/target-in-detached-document.html:
-- First rAF.
 intersection-observer/transformed-iframe-001-same-origin.html:
 - Scroll such that target is just out of view, target is not visible
 navigation-api/navigate-event/intercept-cross-origin-focus-without-user-activation.html:
@@ -4928,15 +4702,6 @@ navigation-timing/idlharness.window.js:
 - 'Partial interface AudioWorkletGlobalScope: original interface defined'
 navigation-timing/prefetch-transfer-size-iframe.html:
 - Navigation timing transfer size for a prefetched navigation should be 0.
-# IN SCOPE, against the test: it asserts a `redirectCount` of 0 for two redirects each with `Timing-Allow-Origin: *`
-# that lead on to another origin. Current HTML "create and initialize a Document object" shows the count where the
-# request has a referrer and "navigation TAO check given navigationParams's response and navigationParams's origin
-# returns success", and Fetch's "navigation TAO check" has "If taoValues contains "*", then continue" —
-# redirect-tao.html asserts as much. Chrome 159 and the driver count both, Firefox 162 none (measured 2026-12-25).
-# Re-check when the test or the text changes.
-navigation-timing/response-start-after-coop-bcg-switch.https.html:
-- Navigation responseStart is not clamped to zero after a cross-origin COOP browsing
-  context group switch
 paint-timing/first-contentful-canvas-webgl2.html:
 - First contentful paint fires due to webgl2 canvas render.
 paint-timing/idlharness.window.js:
@@ -5003,22 +4768,6 @@ resource-timing/encoded-body-size-cached.https.html:
   from cache
 - encodedBodySize and transferSize for dictionary-compressed (dcz) resource served
   from cache
-resource-timing/idlharness.any.js:
-- 'PerformanceResourceTiming interface: attribute workerFinalSourceType'
-- 'PerformanceResourceTiming interface: attribute workerMatchedSourceType'
-- 'PerformanceResourceTiming interface: default toJSON operation on resource'
-- 'PerformanceResourceTiming interface: resource must inherit property "workerFinalSourceType"
-  with the proper type'
-- 'PerformanceResourceTiming interface: resource must inherit property "workerMatchedSourceType"
-  with the proper type'
-- "[dedicatedworker] PerformanceResourceTiming interface: attribute workerFinalSourceType"
-- "[dedicatedworker] PerformanceResourceTiming interface: attribute workerMatchedSourceType"
-- "[dedicatedworker] PerformanceResourceTiming interface: default toJSON operation
-  on resource"
-- '[dedicatedworker] PerformanceResourceTiming interface: resource must inherit property
-  "workerFinalSourceType" with the proper type'
-- '[dedicatedworker] PerformanceResourceTiming interface: resource must inherit property
-  "workerMatchedSourceType" with the proper type'
 resource-timing/iframe-failed-commit.html:
 - Same-origin empty iframe with a 200 status gets reported
 - Same-origin empty iframe with a 204 status gets reported
@@ -5132,13 +4881,6 @@ selection/script-and-style-elements.html:
   if they are display!=none'
 selection/toString-user-select-none.html:
 - 'Selection.toString() excludes nested user-select: none content'
-# IN SCOPE, against the test: it takes `resp1.body`, clones `resp1`, and drops `test-wait` once the stream it took
-# has been read. Current Fetch "clone a body" tees that stream — "Let « out1, out2 » be the result of teeing body's
-# stream. Set body's stream to out1." — which locks it to the tee, so `readStream.getReader()` throws a TypeError.
-# The driver and Chrome 159 throw it; Firefox keeps the same stream, unlocked (measured 2026-12-22). The text is not
-# withdrawn. Re-check when the test or the text changes.
-service-workers/cache-storage/crashtests/cache-response-clone.https.html:
-- "[crashtest] never dropped test-wait"
 service-workers/cache-storage/credentials.https.html:
 - Cache API matching includes credentials
 service-workers/service-worker/ServiceWorkerGlobalScope/error-message-event.https.html:
@@ -5159,8 +4901,6 @@ service-workers/service-worker/claim-worker-fetch.https.html:
 - fetch() in nested blob URL Worker created from a blob URL Worker should be intercepted
   after the client is claimed.
 service-workers/service-worker/clients-matchall-order.https.html:
-- Clients.matchAll() returns controlled windows and frames in focus order.
-- Clients.matchAll() returns controlled windows in focus order.  Case 1.
 - Clients.matchAll() returns non-focused uncontrolled windows in creation order.
 - Clients.matchAll() returns uncontrolled windows in focus order.  Case 1.
 - Clients.matchAll() returns uncontrolled windows in focus order.  Case 2.
@@ -5211,29 +4951,6 @@ service-workers/service-worker/resource-timing-cross-origin-server-timing.https.
 service-workers/service-worker/static-router-mutiple-conditions.https.html:
 - Multiple conditions including requestDestination work with `and` operation
 - "[harness] TIMEOUT"
-service-workers/service-worker/static-router-resource-timing.https.html:
-- Cross-origin subresource with Timing-Allow-Origin exposes router source types
-- Cross-origin subresource without Timing-Allow-Origin does not expose router source
-  types
-- Main resource fallback to the network when there is no cache entry and resource
-  timing
-- Main resource load matched the rule with race-network-and-fetch-handler source,
-  and the fetch handler response is faster than the server response
-- Main resource load matched the rule with race-network-and-fetch-handler source,
-  and the server reseponse is faster than the fetch handler
-- Main resource load matched with the cache source and resource timing
-- Main resource load matched with the condition and resource timing
-- Main resource load not matched with the condition and resource timing
-- Main resource matched the rule with fetch-event source
-- Subresource load did not match with the cache and fallback to the network
-- Subresource load matched the rule fetch-event source
-- Subresource load matched the rule with race-network-and-fetch-handler source, and
-  the fetch handler response is faster than the server response
-- Subresource load matched the rule with race-network-and-fetch-handler source, and
-  the server reseponse is faster than the fetch handler
-- Subresource load matched with URLPattern condition
-- Subresource load matched with the cache source rule
-- Subresource load not matched with URLPattern condition
 service-workers/service-worker/unregister-immediately-during-extendable-events.https.html:
 - Clear-Site-Data must fail pending subresource fetch events.
 - "[harness] TIMEOUT"
@@ -5379,11 +5096,6 @@ svg/animations/animate-color-transparent.html:
 - Tests that 'transparent' is treated as a valid color.
 svg/animations/media-fragment-override-animation.html:
 - "== svg/struct/reftests/reference/green-100x100.html"
-# IN SCOPE, against the test: it wants the first of two values still there at half of the duration, as Chrome 159 has it. SMIL
-# Animation §3.2.2: "For discrete animation, the duration is divided into equal time periods, one per value", so the second begins
-# there, as in Firefox 162 (2027-01-01).
-svg/animations/svgboolean-animation-1.html:
-- Test 'to' animation of SVGBoolean.
 svg/types/scripted/SVGGeometryElement.getTotalLength-01.svg:
 - SVGGeometryElement.prototype.getTotalLength(), getTotalLength - path modified with
   setPathData
@@ -5599,10 +5311,6 @@ websockets/unload-a-document/002.html:
 - 'WebSockets: navigating top-level browsing context with closed websocket'
 websockets/unload-a-document/004.html:
 - 'WebSockets: navigating nested browsing context with closed websocket'
-webvtt/api/cue-pseudo-parsing.html:
-- '"::cue(*)" should be a valid selector'
-- '"::cue(.loud)" should be a valid selector'
-- '"::cue(v)" should be a valid selector'
 xhr/open-url-multi-window-3.htm:
 - 'XMLHttpRequest: open() resolving URLs (multi-Window; 3; evil)'
 xhr/open-url-multi-window-4.htm:
@@ -5619,7 +5327,5 @@ xhr/overridemimetype-blob.html:
 - '44) MIME types need to be parsed and serialized: !#$%&''*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz/!#$%&''*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz;!#$%&''*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz=!#$%&''*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
 - "45) MIME types need to be parsed and serialized: x/x;x=\"\t !\\\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\\\]^_`abcdefghijklmnopqrstuvwxyz{|}~\x80\x81\x82\x83\x84\N\x86\x87\x88\x89\x8A\x8B\x8C\x8D\x8E\x8F\x90\x91\x92\x93\x94\x95\x96\x97\x98\x99\x9A\x9B\x9C\x9D\x9E\x9F ¡¢£¤¥¦§¨©ª«¬­®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞßàáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþÿ\""
 - '53) MIME types need to be parsed and serialized: text/html;test=ÿ;charset=gbk'
-xhr/progress-events-response-data-gzip.htm:
-- 'XMLHttpRequest: progress events and GZIP encoding'
 xhr/send-authentication-cors-setrequestheader-no-cred.htm:
 - CORS request with setRequestHeader auth to URL NOT accepting Authorization header

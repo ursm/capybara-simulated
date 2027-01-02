@@ -340,4 +340,16 @@ RSpec.describe 'embedded documents' do
       expect(kept).to be(true), content
     end
   end
+
+  # HTML §4.8.6 "potentially active": it "has either a src attribute set or a type attribute set". (…Chrome's; Firefox
+  # lays out neither this one nor one of neither)
+  it 'is laid out where it names a type alone, and not where it names nothing' do
+    session.execute_script "document.body.innerHTML = '<embed style=\"width: 30px; height: 20px\">';"
+    size = -> { session.evaluate_script('(() => { const r = document.querySelector("embed").getBoundingClientRect(); return [r.width, r.height]; })()') }
+    expect(size.call).to eq([0, 0])
+    session.execute_script "document.querySelector('embed').setAttribute('type', 'application/x-none');"
+    expect(size.call).to eq([30, 20])
+    session.execute_script "document.querySelector('embed').removeAttribute('type');"
+    expect(size.call).to eq([0, 0])
+  end
 end

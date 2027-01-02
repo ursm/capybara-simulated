@@ -1081,8 +1081,12 @@ fn edit_of_command(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallback
             let selection_only = matches!(action, Action::Text | Action::Html | Action::Cut | Action::DragOut);
             if !(selection_only && a == f) {
                 if let Some(made) = crate::editing_delete::deletion(scope, steps, a, f, action == Action::ForwardDelete, false) {
-                    fire = true;
-                    caret = made.place();
+                    // (…none for a selection that held nothing, collapsed alone: Firefox)
+                    fire = realm(scope, cid).histories.has_recorded();
+                    // (…what markup goes in the place of stays selected, for `undo` to go back to: Firefox)
+                    if fire || action != Action::Html {
+                        caret = made.place();
+                    }
                     (written, changes, copies, held) = (made.written, made.changes, made.copies, made.held);
                 }
                 // (…nothing inserted for the styles of what was there: Chrome, Firefox)

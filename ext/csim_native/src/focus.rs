@@ -81,17 +81,13 @@ fn click_focusable(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, now
             && crate::style::primary_style(arena, id).is_some_and(|s| !s.get_box().clone_display().is_contents())
     })
 }
-// The `<img>` the image map an `<area>` is in is associated with — the first of its tree whose `usemap` is a hash-name
-// reference to its nearest `<map>` ancestor (by the map's `name`, else its `id`) — whose being rendered makes the area's
+// The `<img>` the image map an `<area>` is in is associated with — the first of its tree that shows its nearest `<map>`
+// ancestor (image_map.rs `map_of`) — whose being rendered makes the area's
 // shape a focusable area ("the shapes of area elements in an image map associated with an img element that is being
 // rendered"), the area itself what `document.activeElement` reads (Chrome and Firefox; WPT autofocus-area).
 fn area_image(arena: &RealmArena, area: NodeId) -> Option<NodeId> {
     let map = element_ancestors(arena, area).find(|&p| arena.get(p).is_some_and(|p| p.is_html_named("map")))?;
-    let m = arena.get(map)?;
-    let name = m.plain_attr("name").or_else(|| m.plain_attr("id")).filter(|n| !n.is_empty())?;
-    descendants(arena, arena.root_of(map)).into_iter().find(|&img| {
-        arena.get(img).is_some_and(|i| i.is_html_named("img") && i.plain_attr("usemap").and_then(|u| u.strip_prefix('#')) == Some(name))
-    })
+    descendants(arena, arena.root_of(map)).into_iter().find(|&img| crate::image_map::map_of(arena, img) == Some(map))
 }
 fn candidate(arena: &RealmArena, id: NodeId, n: &NodeData) -> bool {
     if tabindex(n).is_some() {

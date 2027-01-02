@@ -381,4 +381,16 @@ RSpec.describe 'floats' do
       expect(boxes[1][2]).to be_within(0.02).of(text['hello there'] + 80), style
     end
   end
+
+  # CSS 2.2 §9.5: a line beside a float wider than the block has no room, and starts where its paragraph does: at the right
+  # one's left edge, right to left. (Chrome's and Firefox's figures)
+  it 'starts a right-to-left line of no room at the edge of a float wider than the block' do
+    session = measure(
+      %w[right left].map {|side|
+        %(<div dir="rtl" style="display:flow-root;width:100px"><div style="float:#{side};width:200px;height:50px"></div><span class="l" style="display:inline-block;width:0;height:10px"></span></div>)
+      }.join,
+      []
+    )[3]
+    expect(session.evaluate_script("[...document.querySelectorAll('.l')].map(l => l.getBoundingClientRect().x - l.parentNode.getBoundingClientRect().x)")).to eq([-100, 100])
+  end
 end

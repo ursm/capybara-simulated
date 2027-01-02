@@ -2,8 +2,8 @@
 // and read (element-flags.js names them): a `<select>`'s "has a `<selectedcontent>`" it keeps mirroring its
 // selection; a select's "connected before", and "on the stack of open elements"; a `<form>`'s "constructing entry list",
 // "firing submission events" and "locked for reset" (HTML §4.10.21.3, §4.10.21.4, §4.10.22); a `<style>`'s queued `load`;
-// a `<script>`'s resource timing entry filed; a `style` attribute a content security policy blocked. A clone starts without
-// any but the last. (A custom element state is a state's: dom.rs `STATE_PRECUSTOMIZED`.)
+// a `<script>`'s resource timing entry filed; a `style` attribute a content security policy blocked;
+// an SVG text's `textLength` taken away. A clone starts without any but the blocked attribute's. (A custom element state is a state's: dom.rs `STATE_PRECUSTOMIZED`.)
 
 use crate::dom::nid_arg;
 
@@ -35,6 +35,8 @@ pub(crate) const STYLE_ATTRIBUTE_BLOCKED: u16 = 1 << 10;
 // A `<style>` the parser has given the page and is not done with (HTML "on the stack of open elements"): it has no sheet until
 // it is (html_parse.rs `style_closed`) — the engine's alone.
 pub(crate) const STYLE_BEING_PARSED: u16 = 1 << 11;
+// An element has had a `textLength` taken away (dom.rs `remove_attr`): an SVG text's is 0 from then on, and no more its advance.
+pub(crate) const TEXT_LENGTH_TAKEN: u16 = 1 << 12;
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     crate::dom::register(scope, ns, "elementFlags", element_flags);

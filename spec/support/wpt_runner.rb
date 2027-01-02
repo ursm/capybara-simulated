@@ -1171,7 +1171,7 @@ module WptRunner
         end
         if req.GET['pipe'].to_s.split('|').include?('gzip')
           body = Zlib.gzip(body)
-          resp_headers['content-encoding'] = 'gzip'
+          resp_headers.merge! 'content-encoding' => 'gzip', 'content-length' => body.bytesize.to_s
         end
         [status_code, resp_headers, [body]]
       }

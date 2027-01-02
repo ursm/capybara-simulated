@@ -182,4 +182,33 @@ RSpec.describe 'grid baseline alignment' do
         [[0, 0, 300, 10], [-71, 0, 211, 10]]
     )
   end
+
+  # CSS Grid 2 §11.4 has an item whose size hangs on a track its content sizes "not participate in baseline alignment";
+  # Chrome and Firefox leave out only one with no baseline of its own, which its edges stand in for.
+  it 'aligns an item of a percentage size in an intrinsic track by a baseline of its own alone' do
+    expect_boxes(
+      %(<div class="m" style="#{grid};align-items:baseline"><div class="m" style="box-sizing:border-box;height:50%;padding-top:10px">A</div><div class="m">b</div></div>) =>
+        [[0, 0, 300, 32], [0, 0, 60, 16], [60, 10, 60, 22]],
+      '<div class="m" style="display:grid;justify-items:baseline"><div class="m" style="box-sizing:border-box;writing-mode:vertical-lr;width:50%;padding-left:20px">A</div><div class="m" style="writing-mode:vertical-lr">b</div></div>' =>
+        [[0, 0, 300, 19], [0, 0, 150, 10], [20, 10, 22, 10]],
+      %(<div class="m" style="#{grid};align-items:baseline"><div class="m" style="height:50%"></div><div class="m">b</div></div>) =>
+        [[0, 0, 300, 22], [0, 0, 60, 11], [60, 0, 60, 22]],
+      %(<div class="m" style="#{grid};align-items:baseline"><div class="m" style="height:50%"><div style="height:5px"></div></div><div class="m">b</div></div>) =>
+        [[0, 0, 300, 22], [0, 0, 60, 11], [60, 0, 60, 22]],
+      # (…white space that collapses and an empty `<i>` make no line, and an `<i>` with an edge one)
+      %(<div class="m" style="#{grid};align-items:baseline"><div class="m" style="box-sizing:border-box;height:50%;padding-top:10px"> <i></i> </div><div class="m">b</div></div>) =>
+        [[0, 0, 300, 22], [0, 0, 60, 11], [60, 0, 60, 22]],
+      %(<div class="m" style="#{grid};align-items:baseline"><div class="m" style="box-sizing:border-box;height:50%;padding-top:10px"><i style="padding-left:5px"></i></div><div class="m">b</div></div>) =>
+        [[0, 0, 300, 32], [0, 0, 60, 16], [60, 10, 60, 22]],
+      %(<div class="m" style="#{grid};align-items:baseline"><div class="m" style="box-sizing:border-box;height:50%;padding-top:10px"><span style="white-space:pre-line">&#10;&#10;</span></div><div class="m">b</div></div>) =>
+        [[0, 0, 300, 54], [0, 0, 60, 27], [60, 10, 60, 22]],
+      # (…nor is a table's caption, a box of another writing mode or a list box with no option one)
+      %(<div class="m" style="#{grid};align-items:baseline"><div class="m" style="box-sizing:border-box;height:50%;padding-top:10px"><table><caption>q</caption></table></div><div class="m">b</div></div>) =>
+        [[0, 0, 300, 32], [0, 0, 60, 16], [60, 0, 60, 22]],
+      %(<div class="m" style="#{grid};align-items:baseline"><div class="m" style="box-sizing:border-box;height:50%;padding-top:10px"><div style="writing-mode:vertical-rl">q</div></div><div class="m">b</div></div>) =>
+        [[0, 0, 300, 22], [0, 0, 60, 11], [60, 0, 60, 22]],
+      %(<div class="m" style="#{grid};align-items:baseline"><select size="3" class="m" style="box-sizing:border-box;height:50%;padding-top:10px;margin:0;font:inherit;width:60px"></select><div class="m">b</div></div>) =>
+        [[0, 0, 300, 81], [0, 0, 60, 41], [60, 0, 60, 22]]
+    )
+  end
 end

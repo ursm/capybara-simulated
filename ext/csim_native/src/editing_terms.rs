@@ -322,6 +322,19 @@ impl Terms<'_> {
     pub(crate) fn in_same_host(&self, a: NodeId, b: NodeId) -> bool {
         self.host_of(a).is_some_and(|host| self.host_of(b) == Some(host))
     }
+    // The siblings of `id` on the side `step`, up to the first that is no blank text.
+    pub(crate) fn past_blanks(&self, id: NodeId, step: isize) -> Vec<NodeId> {
+        std::iter::successors(self.arena.sibling(id, step), |&n| self.arena.sibling(n, step).filter(|_| self.is_text(n) && self.is_blank(n))).collect()
+    }
+    // Whether `id` is white space with a block or nothing at all past it on the side `step`: between blocks, in no line.
+    pub(crate) fn is_space_by_block(&mut self, id: NodeId, step: isize) -> bool {
+        let past = std::iter::successors(Some(id), |&n| self.arena.sibling(n, step)).find(|&n| !(self.is_text(n) && self.is_blank(n)));
+        past != Some(id) && past.is_none_or(|n| self.is_block(n)) && self.is_whitespace(id)
+    }
+    // Whether `id` shows nothing of a text of white space put in it beside a block, a line feed of it either.
+    pub(crate) fn hides_blanks(&mut self, id: NodeId) -> bool {
+        matches!(self.css(id, "white-space").as_str(), "normal" | "nowrap")
+    }
     // "A whitespace node is either a Text node whose data is the empty string; or a Text node whose data consists only
     // of one or more tabs, line feeds, carriage returns, and/or spaces, and whose parent is an Element whose resolved
     // value for "white-space" is "normal" or "nowrap"; or … (no line feed) … "pre-line"."
@@ -718,15 +731,17 @@ impl Terms<'_> {
     // "Block-extend a range": out to the block boundary points round it — the `li` holding an end taken whole — short of its
     // editing host's edges, which end its lines whatever holds it. (…the innermost, where the draft, which has moved every
     // sublist out of its item, takes the outermost; the line it ends at the start of none of it: Chrome,
-    // Firefox and web-platform-tests' insertunorderedlist, where the draft takes that too)
+    // Firefox and web-platform-tests' insertunorderedlist, where the draft takes that too; and no list whose items have
+    // white space beside them, where the draft goes on past it: Chrome, Firefox)
     pub(crate) fn block_extend(&mut self, (start, end): Range) -> Range {
         let host = self.host_of(start.0);
         let last = if start == end { None } else { self.line_before(start, end) };
         let (start, end) = if start == end { (self.on_line(start), self.on_line(end)) } else { (start, end) };
         let li_of = |q: &Self, node: NodeId| std::iter::successors(Some(node), |&n| q.arena.parent_of(n)).take_while(|&n| Some(n) != host).find(|&n| q.is_html(n, &["li"]));
         let before = |q: &Self, node: NodeId| q.arena.parent_of(node).filter(|_| Some(node) != host).map(|p| (p, q.arena.child_index(node) as u32));
-        let mut s = li_of(self, start.0).and_then(|li| before(self, li)).unwrap_or(start);
-        if !self.block_start(s) {
+        let item = li_of(self, start.0).and_then(|li| before(self, li));
+        let mut s = item.unwrap_or(start);
+        if item.is_none() && !self.block_start(s) {
             loop {
                 s = match s {
                     (node, 0) => match before(self, node) {
@@ -744,8 +759,9 @@ impl Terms<'_> {
             s = p;
         }
         let after = |q: &Self, node: NodeId| before(q, node).map(|(p, i)| (p, i + 1));
-        let mut e = last.or_else(|| li_of(self, end.0).and_then(|li| after(self, li))).unwrap_or(end);
-        if last.is_none() && !self.block_end(e) {
+        let whole = last.or_else(|| li_of(self, end.0).and_then(|li| after(self, li)));
+        let mut e = whole.unwrap_or(end);
+        if whole.is_none() && !self.block_end(e) {
             loop {
                 e = if e.1 == self.length(e.0) {
                     match after(self, e.0) {
@@ -764,6 +780,19 @@ impl Terms<'_> {
             e = p;
         }
         (s, e)
+    }
+    // A block-extended range, out to take whole each list of the kind `tag` that it leaves no item of.
+    pub(crate) fn with_whole_lists(&self, (start, end): Range, tag: &str) -> Range {
+        let out = |(list, offset): Point, step: isize| {
+            let (before, after) = self.children(list).split_at_checked(offset as usize)?;
+            let left = if step < 0 { before } else { after };
+            let is_whole = self.is_html(list, &[tag]) && left.iter().all(|&n| self.is_between_items(n));
+            self.arena.parent_of(list).filter(|_| is_whole).map(|parent| (parent, self.arena.child_index(list) as u32 + u32::from(step > 0)))
+        };
+        let (opens, closes) = (out(start, -1), out(end, 1));
+        // (…one the other end is in too only with that)
+        let moves = |at: Point, other: Point, goes: bool| !crate::editing::within(self.arena, at.0, other.0) || at.0 == other.0 && goes;
+        (opens.filter(|_| moves(start, end, closes.is_some())).unwrap_or(start), closes.filter(|_| moves(end, start, opens.is_some())).unwrap_or(end))
     }
     // The nodes contained in the range that `keep` keeps — `outermost`: none of them a descendant of one before it.
     pub(crate) fn contained_in(&mut self, range: Range, mut keep: impl FnMut(&mut Self, NodeId) -> bool, outermost: bool) -> Vec<NodeId> {

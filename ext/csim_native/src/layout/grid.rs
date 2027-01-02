@@ -1163,11 +1163,14 @@ impl Drop for GridMemo {
     }
 }
 // How the `kids` of grid `n` placed in `cells` are aligned by a baseline in their columns or their rows — the ones of `axis`,
-// `tracks` (`Laid::baselines`): by their `justify-self` or `align-self` — but for an item whose size there depends on the
-// size of a track it spans that is intrinsically sized (a flexible one too, in a grid of no `definite` size), which does
-// not take part and is aligned by its fallback alignment, whether a cycle comes about in the end or not (CSS Grid 2 §11.4).
+// `tracks` (`Laid::baselines`): by their `justify-self` or `align-self` — but for an item whose baseline there is made of its
+// edges and whose size there depends on the size of a track it spans that is intrinsically sized (a flexible one too, in a
+// grid of no `definite` size), which does not take part and is aligned by its fallback alignment, whether a cycle comes
+// about in the end or not. CSS Grid 2 §11.4 has so any item of such a size ("that item does not participate in baseline
+// alignment"); one with lines of its own to align by takes part in Chrome 159 and Firefox 162, and here.
 // Empty where no item is.
-fn by_baseline(n: &Input, kids: &[usize], cells: &[[Tracks; 2]], axis: usize, tracks: &[Track], definite: bool, inputs: &[Cell<Input>]) -> Vec<Option<Baseline>> {
+fn by_baseline(n: &Input, kids: &[usize], cells: &[[Tracks; 2]], axis: usize, tracks: &[Track], definite: bool, pass: Pass) -> Vec<Option<Baseline>> {
+    let inputs = pass.inputs;
     // (…asked first, as almost no grid has one: no allocation for the rest)
     if !kids.iter().any(|&c| inputs[c].get().grid_self[axis] & GRID_BASELINE != 0) {
         return Vec::new();
@@ -1177,8 +1180,9 @@ fn by_baseline(n: &Input, kids: &[usize], cells: &[[Tracks; 2]], axis: usize, tr
         let spans = cells[k][axis];
         let sizes = if axis == 0 { [0, 2, 3] } else { [1, 4, 5] };
         let outer = item.outer();
-        let depends = sizes.iter().any(|&at| outer.pct_size(at)) && tracks[spans.range()].iter().any(|t| t.asks(definite));
-        (item.grid_self[axis] & GRID_BASELINE != 0 && !depends).then(|| {
+        let depends = || sizes.iter().any(|&at| outer.pct_size(at)) && tracks[spans.range()].iter().any(|t| t.asks(definite));
+        let by_edges = || item.orthogonal == (axis == 1) || !pass.has_baseline(c);
+        (item.grid_self[axis] & GRID_BASELINE != 0 && !(depends() && by_edges())).then(|| {
             let last = item.grid_self[axis] & GRID_LAST != 0;
             // (…its first baseline from the side its blocks start at, its last from the side they end at)
             let far = crate::writing_modes::blocks_from_far(item.baseline_mode(n, axis), n.wm) != last;
@@ -1222,6 +1226,32 @@ struct Pass<'a> {
     children: &'a [Vec<usize>],
 }
 impl Pass<'_> {
+    // Whether box `c` has a baseline of its own to give (`child_baselines`), before it is laid out: a line, a control's
+    // text, a row of cells, or a box in its flow that has one — a flex or grid container any item, a table none by a caption.
+    fn has_baseline(&self, c: usize) -> bool {
+        let item = self.inputs[c].get();
+        let holds_items = matches!(item.display, DISPLAY_FLEX | DISPLAY_GRID);
+        let is_caption = |k: usize| item.display == DISPLAY_TABLE && table_captions(c, self.inputs, self.children).any(|cap| cap == k);
+        let gives = |&k: &usize| {
+            let kid = self.inputs[k].get();
+            kid.out_of_flow == 0 && kid.float_kind == 0 && !kid.opposes(&item) && (holds_items || !kid.orthogonal && !is_caption(k) && self.has_baseline(k))
+        };
+        let writes = item.form_control && !matches!(item.control_baseline, 0 | 2 | 3);
+        let in_cells = item.display == DISPLAY_TABLE_ROW && !self.children[c].is_empty();
+        !item.contained && (writes || in_cells || self.makes_line(&item) || self.children[c].iter().any(gives))
+    }
+    // Whether the inline content of `item` makes a line: a text with more than white space that collapses, a box on the
+    // line, a break, or an inline box with an edge.
+    fn makes_line(&self, item: &Input) -> bool {
+        let runs = item.run_start.max(0) as usize..(item.run_start + item.run_count).max(0) as usize;
+        self.runs[runs.clone()].iter().zip(&self.run_texts[runs]).any(|(run, text)| match run.kind {
+            RUN_TEXT => text.as_deref().is_some_and(|t| t.iter().any(|&u| !is_ws_u16(u)) || crate::walk::white_space_only_is_content(t, run.ws_mode)),
+            RUN_ATOMIC | RUN_BR | RUN_WBR => true,
+            RUN_OPEN => run.plain != 0.0,
+            RUN_CLOSE => run.lands,
+            _ => false,
+        })
+    }
     // In which axes box `c` is a subgrid, where it is one in any.
     fn subgrid_axes(&self, c: usize) -> Option<[bool; 2]> {
         let item = self.inputs[c].get();
@@ -1478,7 +1508,7 @@ impl<'a> Laid<'a> {
         let tracks = [lines[0].tracks(content_w), lines[1].tracks(height)];
         let baselines = [(0, content_w), (1, height)].map(|(a, size)| {
             let definite = grid.axes[a].handed.as_ref().map_or(!is_auto(size), |handed| handed.definite);
-            by_baseline(n, &kids, &placed.cells, a, &tracks[a], definite, pass.inputs)
+            by_baseline(n, &kids, &placed.cells, a, &tracks[a], definite, pass)
         });
         let subgrids = kids.iter().enumerate().filter_map(|(k, &c)| Some((k, pass.subgrid_axes(c)?))).collect();
         let edges = [[Input::m(n.ml) + n.bl + n.pl, Input::m(n.mr) + n.br + n.pr], [Input::m(n.mt) + n.bt + n.pt, Input::m(n.mb) + n.bb + n.pb]];

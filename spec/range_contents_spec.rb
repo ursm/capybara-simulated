@@ -25,6 +25,19 @@ RSpec.describe 'range contents' do
     expect(got).to eq(['<p id="a"><b>ef</b>ghi</p><p id="c">jkl<i>mn</i></p>', '<p id="a">abc<b>d</b></p><p id="c"><i>o</i></p>pqr', 1])
   end
 
+  # Chrome and Firefox alike.
+  it 'writes the text before its end in the element that has the end, the start outside it' do
+    got = session.evaluate_script(<<~JS)
+      [1, 2, 0].map((offset) => {
+        const g = document.createRange();
+        g.setStart(document.querySelector('b').firstChild, 0);
+        g.setEnd(document.getElementById('c'), offset);
+        return [g.toString(), g.cloneContents().textContent];
+      })
+    JS
+    expect(got).to eq(['defghijkl', 'defghijklmno', 'defghi'].map {|text| [text, text] })
+  end
+
   it 'surrounds only what no element is partially contained in' do
     got = session.evaluate_script(<<~JS)
       (() => {
@@ -180,6 +193,38 @@ RSpec.describe 'range contents' do
       'childList np +[c2] -[]',
       '<span id="np"><x-s id="c2"></x-s></span>', ''
     ])
+  end
+
+  # DOM's insert takes the offset after the node before it inserts it, and "set the end" is an IndexSizeError past the parent's length
+  # (Chrome and Firefox).
+  it 'puts the end of a collapsed range after what it inserted once the scripts in it have run' do
+    session.visit '/'
+    cases = {
+      'i'            => [nil, 'script,#text,b', 0, 3],
+      'b'            => [nil, 'i,script,#text', 1, 3],
+      'script'       => [nil, 'i,#text,b', 1, 3],
+      ':is(i, b)'    => ['IndexSizeError', 'script,#text', 0, 0],
+      '*'            => ['IndexSizeError', '#text', 0, 0]
+    }
+    got = session.evaluate_script(<<~JS)
+      #{cases.keys.to_json}.map((gone) => {
+        const root = document.createElement('div');
+        root.id = 'r';
+        root.innerHTML = '<i></i><b></b>';
+        document.body.append(root);
+        const range = document.createRange(), fragment = document.createDocumentFragment(), script = document.createElement('script');
+        script.textContent = `document.querySelectorAll('#r ${gone}').forEach((e) => e.remove())`;
+        fragment.append(script, 'x');
+        range.setStart(root, 1);
+        let error = null;
+        try { range.insertNode(fragment); } catch (e) { error = e.name; }
+        const names = [...root.childNodes].map((n) => n.nodeName.toLowerCase()).join();
+        const ends = [range.startOffset, range.endOffset];
+        root.remove();
+        return [error, names, ...ends];
+      })
+    JS
+    expect(cases.keys.zip(got).to_h).to eq(cases)
   end
 
   it 'extracts from a point nested deeper than a stack goes' do

@@ -236,6 +236,24 @@ RSpec.describe 'Service Worker client enumeration' do
     expect(clients.first['url']).to end_with('#a')
   end
 
+  # Service Workers, matchAll(): those "whose browsing context has been focused are placed first, sorted in the most recently
+  # focused order", then the windows never focused and the workers, "in their service worker client’s creation order".
+  it 'sorts the frames by when they last had the focus, and the workers last' do
+    session = session_with_frames(%w[a b c d].to_h {|id| [id, "/scope/page.html##{id}"] })
+    session.execute_script("globalThis.__worker = new Worker('/scope/worker.js');")
+    session.execute_script(<<~JS)
+      const frame = document.createElement('iframe');
+      frame.src = '/scope/page.html#e';
+      frame.onload = () => { globalThis.__loaded = true; };
+      document.body.append(frame);
+      for (const id of ['d', 'a', 'c']) document.getElementById(id).contentWindow.focus();
+    JS
+    poll_until { session.evaluate_script('globalThis.__loaded === true') }
+
+    clients = match_all(session, via: 'b', options: {'type' => 'all'})
+    expect(clients.map {|c| c['url'][/#?\w+(?:\.js)?\z/] }).to eq(%w[#c #a #d #b #e worker.js])
+  end
+
   it 'moves focus with window.focus() on a frame, which focuses its browsing context' do
     session = session_with_frames({'a' => '/scope/page.html#a', 'b' => '/scope/page.html#b'})
     session.execute_script("document.getElementById('a').focus(); document.getElementById('b').contentWindow.focus();")

@@ -578,6 +578,109 @@ RSpec.describe "execCommand's draft algorithms" do
     ['<blockquote><p>a</p></blockquote> <p>[b]</p> <p>c</p>', [['indent']], '<blockquote><p>a</p></blockquote> <blockquote><p>b</p></blockquote> <p>c</p>', 'F']
   )
   shapes(
+    'leaves the white space between blocks and round list items as it is written',
+    ["<ul>\n<li>x</li>\n<li>[a]</li>\n</ul>", [%w[indent]], "<ul>\n<li>x</li>\n<ul><li>a</li></ul>\n</ul>", 'CF'],
+    ["<ul>\n<li>[x</li>\n<li>a]</li>\n</ul>", [%w[indent]], "<ul>\n<ul><li>x</li>\n<li>a</li></ul>\n</ul>", 'F'],
+    ["<p>x</p>\n<p>[a]</p>\n<p>y</p>", [%w[indent]], "<p>x</p>\n<blockquote><p>a</p></blockquote>\n<p>y</p>", 'F'],
+    ["<p>x</p>\n<p>[a]</p>\n<p>y</p>", [%w[formatBlock p]], "<p>x</p>\n<p>a</p>\n<p>y</p>", 'CF'],
+    ["<p>x</p>\n<p>[a]</p>\n<p>y</p>", [%w[formatBlock h1]], "<p>x</p>\n<h1>a</h1>\n<p>y</p>", 'CF'],
+    ["<div>\n<p>[a]</p>\n</div>", [%w[formatBlock p]], "<div>\n<p>a</p>\n</div>", 'CF'],
+    ["<p>x</p>\n<p>[a]</p>\n<p>y</p>", [%w[insertOrderedList]], "<p>x</p>\n<ol><li>a</li></ol>\n<p>y</p>", 'F'],
+    ["<p>[a</p>\n<p>b]</p>\n<p>y</p>", [%w[formatBlock pre]], "<pre>a<br>b</pre>\n\n<p>y</p>", 'C']
+  )
+  # (…where Firefox leaves the blank rest of the list on either side, and Chrome makes a list of each item of part of one)
+  shapes(
+    'makes one list of the other kind of the items it takes, whatever white space is between them',
+    ["<ul>\n<li>[x</li>\n<li>a</li>\n<li>b]</li>\n</ul>", [%w[insertOrderedList]], "<ol>\n<li>x</li>\n<li>a</li>\n<li>b</li>\n</ol>"],
+    ["<ul>\n<li>[x</li>\n<li>a]</li>\n<li>b</li>\n</ul>", [%w[insertOrderedList]], "<ul>\n</ul><ol><li>x</li>\n<li>a</li></ol><ul>\n<li>b</li>\n</ul>"],
+    ["<ul>\n<li>x</li>\n<li>[a]</li>\n<li>b</li>\n</ul>", [%w[insertOrderedList]], "<ul>\n<li>x</li>\n</ul><ol><li>a</li></ol><ul>\n<li>b</li>\n</ul>", 'CF'],
+    ['<ul><!--c--><li>[x</li><!--d--><li>a]</li><!--e--></ul>', [%w[insertOrderedList]], '<ol><!--c--><li>x</li><!--d--><li>a</li><!--e--></ol>', 'F']
+  )
+  shapes(
+    'keeps the comments beside the items it takes out in a list that stands, and drops them where none does',
+    ['<ul><!--a--><li>[x]</li></ul>', [%w[insertUnorderedList]], 'x', 'CF'],
+    ['<ul><li>[x]</li><!--b--></ul>', [%w[outdent]], 'x', 'CF'],
+    ['<ul><li>[x]</li><!--b--></ul>q', [%w[insertUnorderedList]], 'x<br>q', 'CF'],
+    ["<ul>\n<li>[x]</li>\n</ul>", [%w[insertUnorderedList]], "<ul>\n</ul>x<ul>\n</ul>", 'F'],
+    ['<ul><li>a</li><!--c--><li>[x]</li><!--d--><li>b</li></ul>', [%w[insertUnorderedList]], '<ul><li>a</li><!--c--></ul>x<ul><!--d--><li>b</li></ul>', 'F'],
+    ['<ul><!--a--><li>x</li><li>[y]</li><!--b--></ul>', [%w[insertUnorderedList]], '<ul><!--a--><li>x</li><!--b--></ul>y', 'F'],
+    ['<ul><li>a</li><!--c--><!--d--><li>[x]</li><!--e--><!--f--></ul>q', [%w[outdent]], '<ul><li>a</li><!--c--><!--d--><!--e--><!--f--></ul>x<br>q', 'F'],
+    ['<ul><!--a--><!--b--><li>[x]</li><!--c--><li>y</li></ul>', [%w[insertUnorderedList]], 'x<ul><!--a--><!--b--><!--c--><li>y</li></ul>', 'F']
+  )
+  shapes(
+    'leaves a comment beside what it makes a list of outside that, and one amid the lines in it',
+    ['<!--a--><p>[x]</p><!--b-->', [%w[insertUnorderedList]], '<!--a--><ul><li>x</li></ul><!--b-->', 'F'],
+    ['<!--a--><p>[x]</p><!--b--><p>y</p>', [%w[insertUnorderedList], %w[insertUnorderedList]], '<!--a-->x<!--b--><p>y</p>', 'F'],
+    ['<ol><li>y</li><li>[x]</li></ol><!--a-->', [%w[insertUnorderedList]], '<ol><li>y</li></ol><ul><li>x</li></ul><!--a-->', 'CF'],
+    ['<p>[x</p><!--a--><p>y]</p><!--b-->', [%w[insertOrderedList]], '<ol><li>x</li><!--a--><li>y</li></ol><!--b-->'],
+    ['<ol><li>p</li></ol><p>[x</p><!--a--><p>y]</p>', [%w[insertOrderedList]], '<ol><li>p</li><li>x</li><!--a--><li>y</li></ol>'],
+    ['<p>[a</p><!--a--><p>c]<br>d</p>', [%w[insertUnorderedList], %w[insertOrderedList]], '<ol><li>a</li><!--a--><li>c</li></ol><p>d</p>'],
+    ['<ol><li>c</li><li>[e</li><!--a--></ol><!--b--><div>f]</div>', [%w[insertUnorderedList], %w[insertOrderedList]], '<ol><li>c</li><li>e</li><!--a--><!--b--><li>f</li></ol>'],
+    ['<ol><li>a</li></ol><!--a--><p>[x]</p>', [%w[insertUnorderedList], %w[insertOrderedList]], '<ol><li>a</li></ol><!--a--><ol><li>x</li></ol>', 'F'],
+    ['[b<!--a--><br>c<!--b-->d]', [%w[insertOrderedList]], '<ol><li>b<!--a--></li><li>c<!--b-->d</li></ol>', 'F'],
+    ['<p>a<br>[b<br><!--a-->c]</p>', [%w[insertOrderedList], %w[insertOrderedList]], '<p>a</p>b<!--a--><br>c'],
+    ['<b>a</b>[b<!--a-->c]', [%w[bold]], '<b>ab<!--a-->c</b>', 'C']
+  )
+  shapes(
+    'leaves the comments round the items it takes in the list that stands, and a list none of whose items it is given as it is',
+    ['<ul><li>x</li>{<!--a--><li>y]</li><li>z</li></ul>', [%w[insertUnorderedList]], '<ul><li>x</li><!--a--></ul>y<ul><li>z</li></ul>', 'F'],
+    ['<ul><li>[x</li><!--a-->}<li>y</li></ul>', [%w[insertUnorderedList]], 'x<ul><!--a--><li>y</li></ul>', 'F'],
+    ['<ul><li>x</li>{<!--a-->}<li>y</li></ul>', [%w[insertUnorderedList]], '<ul><li>x</li><!--a--><li>y</li></ul>', 'F'],
+    ['<ul>{<!--a-->}<li>y</li></ul>', [%w[outdent]], '<ul><!--a--><li>y</li></ul>', 'F'],
+    ['<ol><!--a-->{<li>b</li>}<li>c</li></ol>', [%w[outdent], %w[bold]], '<b>b</b><ol><!--a--><li>c</li></ol>', 'F'],
+    ['<ol><!--a-->{<li>b</li>}<li>c</li></ol>', [%w[outdent], %w[insertText Q]], 'Q<ol><!--a--><li>c</li></ol>', 'F'],
+    ['<ol><li>b</li>{<li>c</li>}<!--a--></ol><p>z</p>', [%w[outdent], %w[insertText Q]], '<ol><li>b</li><!--a--></ol>Q<p>z</p>', 'F'],
+    ['<ol><li>[a<ul><li><p>c</p></li></ul></li><li>d]</li><!--a--></ol>', [%w[outdent], %w[outdent]], 'a<p>c</p><!--a-->d'],
+    ['<ol><li>x<ol><li>[g]</li></ol><!--a--></li></ol>', [%w[outdent]], '<ol><li>x</li><li>g</li><!--a--></ol>']
+  )
+  shapes(
+    'keeps the selection on what it is round as a list beside one of its ends, or the items before one, go out of theirs',
+    ['<ul><li>a{<ul><li>b</li></ul>}<!--a--></li><li>d</li></ul>', [%w[insertOrderedList]], '<ul><li>a</li><ol><li>b</li></ol><!--a--><li>d</li></ul>'],
+    ['<ul><li>c<ul><li>d</li></ul>{<!--a--></li><li>e]</li></ul>', [%w[outdent], %w[insertText Q]], '<ul><li>c</li><ul><li>d</li></ul>Q</ul>'],
+    ["<ul><li>c<ul><li>d</li></ul>{}\n</li><li>e</li></ul>", [%w[outdent], %w[insertText Q]], '<ul><li>c</li><ul><li>d</li></ul>Q<li>e</li></ul>'],
+    ["<ol><li>d<ol><li>e</li></ol>\n{</li><li>f]</li></ol>", [%w[insertUnorderedList], %w[insertUnorderedList]], "<ol><li>d</li><ol><li>e</li></ol>\n</ol>f"],
+    ["<ul><li>a<ul><li>b</li><li>[d</li></ul>\n}</li><li>c</li></ul>", [%w[insertUnorderedList], %w[insertText Q]], "<ul><li>a</li><ul><li>b</li></ul><li>Q</li>\n<li>c</li></ul>"],
+    ['<ol><li>c[<ul><li>d</li></ul><!--a-->}</li><li>e</li></ol>', [%w[outdent], %w[insertText Q]], 'cQ<ol><!--a--><li>e</li></ol>'],
+    ["<ol><li>[c<ul><li>d</li></ul>\n}</li><li>e</li></ol>", [%w[outdent], %w[delete]], "<br><ol>\n<li>e</li></ol>"],
+    ["<ul><li>{a<ul><li>b<ul><li>c</li></ul>\n</li></ul>}</li><li>d</li></ul>", [%w[outdent]], "a<ul><li>b<ul><li>c</li></ul>\n</li><li>d</li></ul>"],
+    ['<ul><li>c<ol><li>d</li></ol><!--a-->{</li><li>]e</li></ul>', [%w[insertUnorderedList], %w[insertText Q]], '<ul><li>c</li><ol><li>d</li></ol><li>Qe</li></ul>'],
+    ['<ul><li>b</li>{<li>c</li>}</ul>', [%w[insertOrderedList], %w[insertText Q]], '<ul><li>b</li></ul><ol><li>Q</li></ol>', 'CF'],
+    ['<ul><li>b</li>{<li>c</li></ul>}', [%w[insertOrderedList], %w[insertText Q]], '<ul><li>b</li></ul><ol><li>Q</li></ol>', 'CF'],
+    ['<ul><li>b</li>{<li>c</li><!--a--></ul>}', [%w[outdent], %w[insertText Q]], '<ul><li>b</li><!--a--></ul>Q']
+  )
+  shapes(
+    'makes a list with no item in it one of the other kind, and leaves what it holds as it is',
+    ['<ul><p>[p]</p></ul>', [%w[insertOrderedList]], '<ol><p>p</p></ol>', 'CF'],
+    ["<ul>\n<p>[p]</p>\n</ul>", [%w[insertOrderedList]], "<ol>\n<p>p</p>\n</ol>"],
+    ["<ul>\n<h2>[p]</h2>\n</ul>", [%w[insertOrderedList]], "<ol>\n<h2>p</h2>\n</ol>"]
+  )
+  shapes(
+    'keeps the `<br>` that ends the last line it outdents',
+    ['<blockquote>[a]<br></blockquote>', [['outdent']], 'a<br>', 'CF'],
+    ['<blockquote><div>[a]<br></div></blockquote>', [['outdent']], '<div>a<br></div>', 'CF']
+  )
+  island = '<span contenteditable="false">A</span>'
+  shapes(
+    'joins two lines beside the non-editable element between them, which stays',
+    ["#{island}<br>[]b", [['delete']], "#{island}b", 'CF'],
+    ["<b>#{island}</b><br>[]b", [['delete']], "<b>#{island}</b>b", 'CF'],
+    ["<p>#{island}<br></p><p>[]b</p>", [['delete']], "<p>#{island}b</p>", 'F'],
+    ["<div>x#{island}</div><div>[]b</div>", [['delete']], "<div>x#{island}b</div>", 'C'],
+    ["<ul><li>#{island}</li><li>[]b</li></ul>", [['delete']], "<ul><li>#{island}b</li></ul>", 'C'],
+    ["x#{island}<div>[]b</div>", [['delete']], 'xb', 'C'],
+    ["<div>b[]</div><div>#{island}x</div>", [['forwardDelete']], "<div>b#{island}x</div>", 'C'],
+    ["<p>b[]<br></p><p>#{island}</p>", [['forwardDelete']], "<p>b#{island}</p>", 'C'],
+    ["b[]<br>#{island}x", [['forwardDelete']], 'bx', 'CF']
+  )
+  shapes(
+    'takes the non-editable element at the near edge of the block beside a caret between blocks',
+    ["<p>a#{island}</p>{}", [['delete']], '<p>a</p>', 'C'],
+    ["<ul><li>a#{island}</li></ul>{}", [['delete']], '<ul><li>a</li></ul>', 'C'],
+    ["{}<p>#{island}a</p>", [['forwardDelete']], '<p>a</p>', 'C'],
+    ["<p>b</p>{}<p>#{island}a</p>", [['forwardDelete']], '<p>b</p><p>a</p>', 'C'],
+    ["<p>a#{island}</p><!--c-->{}", [['delete']], '<p>a</p>']
+  )
+  shapes(
     'leaves a quotation outdented in part its attributes',
     ['<blockquote id="q"><p>a[b]</p><p>c</p></blockquote>', [['outdent']], '<p>ab</p><blockquote id="q"><p>c</p></blockquote>', 'F'],
     ['<blockquote class="q" data-x="1"><p>a</p><p>[b]</p></blockquote>', [['outdent']], '<blockquote class="q" data-x="1"><p>a</p></blockquote><p>b</p>', 'F'],

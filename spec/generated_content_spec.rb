@@ -195,6 +195,137 @@ RSpec.describe 'generated content', engine_global: true do
     expect(s.evaluate_script("document.getElementById('t').getBoundingClientRect().x")).to eq(0)
   end
 
+  # CSS Values 5 "substitute an arbitrary substitution function": its arguments are substituted before they are parsed.
+  # (Firefox's figures; Chrome refuses a function there)
+  it 'takes the name and the type of an attr() from a var()' do
+    _, _, s = measure(%q(<div id=t n=10px data-w=5 style="--n: n; --t: type(<length>); --all: n type(<length>), 7px; --w: data-w; --v: v; --s: s; --m: m"
+      v="var(--px)" m=n r="attr(n type(<length>))" s="attr(var(--s) type(*))"></div><style>#t { --px: 12px }</style>), '')
+    width = ->(value) { s.evaluate_script("(() => { t.style.width = '1px'; t.style.width = #{value.to_json}; return getComputedStyle(t).width; })()") }
+    {
+      'attr(var(--n) type(<length>))'           => '10px',
+      'attr(n var(--t))'                        => '10px',
+      'attr(var(--none, n) type(<length>))'     => '10px',
+      'attr({n type(<length>)})'                => '10px',
+      'attr(var(--all), 3px)'                   => '3px',
+      'attr(var(--none) type(<length>), 3px)'   => '3px',
+      'calc(attr(var(--n) type(<length>)) * 2)' => '20px',
+      'attr({n} type(<length>))'                => '1px',
+      # (…what is in the attribute it names then substituted too, but for itself)
+      'attr(var(--v) type(<length>))'           => '12px',
+      'attr(var(--v) type(*))'                  => '12px',
+      'attr(var(--r, r) type(*))'               => '10px',
+      'attr(var(--s) type(*), 7px)'             => '7px',
+      'attr(attr(m type(<custom-ident>)) type(<length>), 3px)' => '10px',
+      'attr({}, 4px)'                           => '1px',
+      'attr(var(--w) px)'                       => '5px'
+    }.each do |value, used|
+      expect([value, width.call(value)]).to eq([value, used])
+    end
+    s.execute_script "t.setAttribute('data-w', '8')"
+    expect(s.evaluate_script('getComputedStyle(t).width')).to eq('8px')
+    s.execute_script "t.style.setProperty('--w', 'data-z'); t.setAttribute('data-z', '11')"
+    expect(s.evaluate_script('getComputedStyle(t).width')).to eq('11px')
+  end
+
+  # css-values-5 §7.7 has all that is in a cycle invalid, whatever fallbacks are in it: Firefox, Chrome replacing nothing in
+  # such an attribute.
+  it 'takes the fallback outside a cycle that the substituted name of an attr() makes, and none in it' do
+    {
+      %q(a="attr(b type(*),3px)" b="attr(a type(*),4px)" style="--a:a")     => 'attr(var(--a) type(*),7px)',
+      %q(a="attr(var(--a) type(*),5px)" style="--a:a")                       => 'attr(a type(*),7px)',
+      %q(a="var(--y)" style="--a:a;--y:attr(var(--a) type(*),4px)")          => 'var(--y,7px)',
+      %q(a="attr(b type(*),2px)" b="var(--y,6px)" style="--a:a;--y:attr(var(--a) type(*),4px)") => 'attr(b type(*),7px)'
+    }.each do |attributes, value|
+      _, _, s = measure("<div id=t #{attributes}></div>", "#t { width: #{value} }")
+      expect([attributes, s.evaluate_script('getComputedStyle(t).width')]).to eq([attributes, '7px'])
+    end
+    # (…each of it, in whatever order one value names them: Firefox has no value there)
+    _, _, s = measure('<div id=t a="attr(var(--b) type(*),2px)" b="attr(var(--a) type(*),3px)" c="attr(a type(*),4px)" style="--a:a;--b:b;--c:c"></div>',
+                      '#t { margin: attr(var(--a) type(*),10px) attr(var(--b) type(*),20px) attr(var(--c) type(*),30px) }')
+    expect(s.evaluate_script('getComputedStyle(t).margin')).to eq('10px 20px 4px')
+  end
+
+  # …whatever order they name one another in, and however the first of them is come to: Firefox, and Chrome but where the name
+  # is substituted.
+  it 'takes the fallback outside two cycles that share an attribute' do
+    [
+      %q(a="attr(b type(*),1px)" b="attr(c type(*),attr(a type(*),2px))" c="attr(b type(*),3px)"),
+      %q(a="attr(b type(*),1px)" b="attr(a type(*),attr(c type(*),2px))" c="attr(b type(*),3px)")
+    ].each do |attributes|
+      ['attr(a type(*),7px)', 'attr(z type(*),attr(a type(*),7px))', 'var(--none,attr(a type(*),7px))', 'attr(var(--a) type(*),7px)'].each do |value|
+        _, _, s = measure("<div id=t #{attributes} style='--a:a'></div>", "#t { width: #{value} }")
+        expect([attributes, value, s.evaluate_script('getComputedStyle(t).width')]).to eq([attributes, value, '7px'])
+      end
+    end
+  end
+
+  # css-properties-values-api-1 §2.7.1: a registered property in `em` has "an edge between the property and the font-size of the
+  # current element", "and font-size will behave as if the value unset was specified" (Firefox; Chrome takes a fallback there).
+  it 'has no font-size or line-height of an attribute that comes to a registered length in its own em or lh' do
+    ['attr(c type(*),30px)', 'attr(z type(*),attr(c type(*)))', 'attr(z type(*),attr(c type(*),30px))', 'attr(var(--c) type(*),30px)'].each do |value|
+      {'font-size' => '2em', 'line-height' => '2lh'}.each do |property, length|
+        _, _, s = measure('<div id=t c="var(--reg)"></div>', <<~CSS)
+          @property --reg { syntax: "<length>"; inherits: true; initial-value: 0px }
+          body { line-height: 20px }
+          #t { --c: c; --reg: #{length}; #{property}: #{value} }
+        CSS
+        expected = property == 'font-size' ? '16px' : '20px'
+        expect([property, value, s.evaluate_script("getComputedStyle(t).getPropertyValue('#{property}')")]).to eq([property, value, expected])
+      end
+    end
+  end
+
+  # Chrome and Firefox alike.
+  it 'replaces what is in an attribute that a fallback alone names' do
+    _, _, s = measure('<div id=t c="var(--px)" d="5px" style="--px: 7px"></div>', '#t { width: attr(z type(*), attr(c type(*))); height: var(--none, attr(d type(*), 9px)) }')
+    expect(s.evaluate_script('[getComputedStyle(t).width, getComputedStyle(t).height]')).to eq(%w[7px 5px])
+  end
+
+  it 'replaces what is in an attribute once, however often others name it' do
+    _, _, s = measure('<div id=t style="--a: a0"></div>', '#t { width: attr(var(--a) type(*), 7px) }')
+    s.execute_script(<<~JS)
+      for (let i = 0; i < 60; i++) t.setAttribute(`a${i}`, `attr(a${i + 1} type(*), attr(a${i + 1} type(*)))`);
+      t.setAttribute('a60', 'var(--none)');
+    JS
+    expect(s.evaluate_script('getComputedStyle(t).width')).to eq('7px')
+    s.execute_script("t.setAttribute('a60', '5px')")
+    expect(s.evaluate_script('getComputedStyle(t).width')).to eq('5px')
+  end
+
+  # …which says of one in `lh` alone that it has an edge with the line-height (Chrome).
+  it 'takes a line-height of an attribute that comes to a registered length in its own em' do
+    _, _, s = measure('<div id=t c="var(--reg)"></div><div id=u></div>', <<~CSS)
+      @property --reg { syntax: "<length>"; inherits: false; initial-value: 3px }
+      div { --reg: 3em; font-size: 10px }
+      #t { line-height: attr(c type(*)) }
+      #u { line-height: var(--reg) }
+    CSS
+    expect(s.evaluate_script('[t, u].map((e) => getComputedStyle(e).lineHeight)')).to eq(%w[30px 30px])
+  end
+
+  # Chrome and Firefox alike.
+  it "follows the element's class, id and `style` where an attr() reads them" do
+    _, _, s = measure('<div id=t class=a style="--x: 1"></div>', <<~CSS)
+      div { float: left; --c: attr(class type(*)) }
+      div::before { content: attr(class) }
+      div::after { content: attr(id) attr(style) }
+    CSS
+    expect(s.evaluate_script(<<~JS)).to eq([['a', '"a"', '"t" "--x: 1"'], ['b', '"b"', '"t" "--x: 1"'], ['b cc', '"b cc"', '"u" "--x: 2;"'], true])
+      (() => {
+        const e = t, width = e.offsetWidth;
+        const read = () => [getComputedStyle(e).getPropertyValue('--c'), ...['::before', '::after'].map((pseudo) => getComputedStyle(e, pseudo).content)];
+        const out = [read()];
+        e.className = 'b';
+        out.push(read());
+        e.classList.add('cc');
+        e.id = 'u';
+        e.style.setProperty('--x', '2');
+        out.push(read(), e.offsetWidth > width);
+        return out;
+      })()
+    JS
+  end
+
   it 'follows an attr() it reads, and a custom property it substitutes' do
     _, w, s = measure('<div class=w><span id=h data-x="d" style="--c: \'ab\'"><span id=t>T</span></span></div>',
                       '#h::before { content: attr(data-x) } #h::after { content: var(--c) }')
