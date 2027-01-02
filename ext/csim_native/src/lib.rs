@@ -221,6 +221,7 @@ mod text_tracks;
 mod webvtt;
 mod media_query_lists;
 mod preload_map;
+mod reading_flow;
 mod realm_identity;
 mod message_ports;
 mod mime;

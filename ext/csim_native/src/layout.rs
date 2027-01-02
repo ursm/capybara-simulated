@@ -1972,7 +1972,8 @@ pub(crate) struct Box {
     pub(crate) area: Option<[f64; 4]>,
     // …and where its static position has its margin box, `[left, top, right, bottom]` from its border box's corner.
     pub(crate) static_at: [f64; 4],
-    // Which of its block's lines an atomic inline is on, the first 1: 0 for any other box, which is on none.
+    // Which of its block's lines an atomic inline is on, or a flex item of its container's, the first 1: 0 for any other box,
+    // which is on none.
     pub(crate) line: u32,
     // …and whether that is a first line a `::first-line` styles — or, of a float or an out-of-flow box, whether it is written
     // on one.
@@ -10901,6 +10902,7 @@ fn measure_flex(
                 boxes[c].y = main_pos;
                 boxes[c].x = cross_pos;
             }
+            boxes[c].line = li as u32 + 1;
             // …and the margins an `auto` one resolved to (`Box::used_margins`): its share of the free space on
             // the main axis, the slack across — each on its PHYSICAL side, the main-start one being the far side
             // of a reversed axis.

@@ -300,6 +300,9 @@
 - Setting the selection to what it is fires no `selectionchange`.
 - The coalesced events of a `pointermove` have the target the listener sees, none of a shadow tree's inside.
 - Text put on the clipboard as a `Blob` is read as UTF-8, its byte order mark left out.
+- **Tab follows `reading-flow` and `reading-order`**: through a flex or grid container in the order its items are shown in, or in the
+  one the page gives them.
+- Tab from an element that is no stop itself goes on from there in a page where a `tabindex` above 0 reorders the stops.
 - Tab goes on into the popover a click showed where the click left its button inert, disabled, hidden or with `tabindex="-1"`.
 - **A scroll container that snaps as it is laid out fires `scroll` and `scrollend`** — as the page loads, as its slides are inserted or
   shown, as one of them grows — whether or not a script asks where it is; and an adjustment of scroll anchoring fires `scrollend`.
