@@ -105,9 +105,8 @@ pub(crate) fn fresh(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<
 // …the document's cascade made of other sheets than the engine was last handed: they, the rule-set generation moved. Its base
 // URL is the engine's either way: what is parsed from here on goes by it, and nothing there is styled anew for it.
 fn rekey(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId) -> Option<Vec<NodeId>> {
-    let size = crate::viewport::of(scope, cid);
+    let screen = crate::viewport::screen(scope, cid);
     let d = dom(scope);
-    let screen = crate::style::Screen { viewport: (size[0] as f32, size[1] as f32), touch: d.touch_input };
     let arena = d.arena.enter(cid);
     if let Some(engine) = d.styles.get_mut(&cid) {
         engine.parse_at(&arena.document_base_url(doc));

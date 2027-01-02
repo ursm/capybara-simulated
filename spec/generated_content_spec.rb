@@ -259,6 +259,30 @@ RSpec.describe 'generated content', engine_global: true do
     end
   end
 
+  # …but not for an attribute a cycle goes through only by the fallback of a reference that closes one, a property in it: Chrome 159 and
+  # Firefox 162 have that attribute's own fallback, where the text has all of it invalid (2027-01-02). One of attributes alone, the
+  # second of these, is the text's, as Firefox has it.
+  it 'keeps the value of an attribute led into a cycle by a fallback that names a property' do
+    {
+      %q(a="attr(b type(*),1px)" b="attr(b type(*),var(--v))" style="--v:attr(a type(*),3px)")     => '1px',
+      %q(a="attr(b type(*),1px)" b="attr(b type(*),attr(a type(*)))")                              => '7px',
+      %q(a="attr(b type(*),1px)" b="attr(b type(*),var(--v,4px))" style="--v:attr(a type(*),3px)") => '1px',
+      %q(a="var(--v,1px)" style="--v:var(--v,attr(a type(*)))")                                    => '1px',
+      %q(a="var(--v,1px)" style="--v:var(--u);--u:var(--u,attr(a type(*)))")                       => '1px'
+    }.each do |attributes, width|
+      ['attr(a type(*),7px)', 'attr(z type(*),attr(a type(*),7px))'].each do |value|
+        _, _, s = measure("<div id=t #{attributes}></div>", "#t { width: #{value} }")
+        expect([attributes, value, s.evaluate_script('getComputedStyle(t).width')]).to eq([attributes, value, width])
+      end
+    end
+  end
+
+  # …to whatever reads it: a custom property too, as in Chrome, where Firefox has it 1px or 7px by the order of the declarations.
+  it 'keeps that value for a custom property that reads it' do
+    _, _, s = measure('<div id=t a="var(--v,1px)"></div>', '#t { --v: var(--v,attr(a type(*))); --w: attr(a type(*),7px); width: var(--w) }')
+    expect(s.evaluate_script('getComputedStyle(t).width')).to eq('1px')
+  end
+
   # css-properties-values-api-1 §2.7.1: a registered property in `em` has "an edge between the property and the font-size of the
   # current element", "and font-size will behave as if the value unset was specified" (Firefox; Chrome takes a fallback there).
   it 'has no font-size or line-height of an attribute that comes to a registered length in its own em or lh' do

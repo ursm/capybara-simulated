@@ -712,11 +712,12 @@ pub(crate) fn enable_properties() {
     });
 }
 
-// What the page is shown on: its viewport, in CSS px, and whether its pointer is a touchscreen — a session emulating a
+// What the page is shown on: its viewport, in CSS px, how many of the display's pixels one is (viewport.rs `pixel_ratio`), and whether its pointer is a touchscreen — a session emulating a
 // phone, as Playwright's `hasTouch` does (`(pointer: coarse)`, nothing hovers) — or a mouse (fine, and it hovers).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Screen {
     pub(crate) viewport: (f32, f32),
+    pub(crate) ratio: f32,
     pub(crate) touch: bool,
 }
 
@@ -730,7 +731,7 @@ fn device(faces: crate::walk::SharedFaces, quirks: QuirksMode, screen: Screen, s
         quirks,
         euclid::Size2D::new(width, height),
         euclid::Size2D::new(width, height),
-        euclid::Scale::new(1.0),
+        euclid::Scale::new(screen.ratio),
         Box::new(crate::style_fonts::Metrics { faces }),
         ComputedValues::initial_values_with_font_override(style::properties::style_structs::Font::initial_values()),
         PrefersColorScheme::Light,
@@ -767,7 +768,7 @@ pub(crate) fn parse_filter(engine: Option<&StyleEngine>, arena: &RealmArena, tex
 
 // The device of a realm with no style engine.
 fn blank_device(arena: &RealmArena) -> Device {
-    device(arena.faces.clone(), QuirksMode::NoQuirks, Screen { viewport: (1024.0, 768.0), touch: false }, ColorSchemeFlags::empty())
+    device(arena.faces.clone(), QuirksMode::NoQuirks, Screen { viewport: (1024.0, 768.0), ratio: 1.0, touch: false }, ColorSchemeFlags::empty())
 }
 
 // `text` as a CSS `<color>`, resolved: `currentcolor` — the one it names, or one a `color-mix()` or a relative colour
@@ -6647,7 +6648,7 @@ impl<'a> TElement for StyleNode<'a> {
         // SAFETY: as `style_attribute`'s.
         let own = unsafe { &*self.slot().hints.get() }.get_or_init(|| {
             let mut list = Vec::new();
-            crate::hints::own_hints(self.node(), &self.arena().container_margins, &mut list);
+            crate::hints::own_hints(self.arena(), self.node(), &self.arena().container_margins, &mut list);
             engine.hint_block(&list, svg)
         });
         if let Some(block) = own {
@@ -6787,18 +6788,18 @@ mod tests {
         ];
         // …and an attribute that is not one declaration of its property sets nothing at all.
         let arena_for_injection = RealmArena::default();
-        let injected = StyleEngine::new(&arena_for_injection, QuirksMode::NoQuirks, true, Screen { viewport: (800.0, 600.0), touch: false }, UrlExtraData::from(url::Url::parse("about:blank").unwrap()));
+        let injected = StyleEngine::new(&arena_for_injection, QuirksMode::NoQuirks, true, Screen { viewport: (800.0, 600.0), ratio: 1.0, touch: false }, UrlExtraData::from(url::Url::parse("about:blank").unwrap()));
         let hints = vec![("font-family", "x; display: none".to_owned()), ("color", "red; display: none".to_owned())];
         assert!(injected.hint_block(&hints, false).is_none());
         let arena = RealmArena::default();
-        let engine = StyleEngine::new(&arena, QuirksMode::NoQuirks, true, Screen { viewport: (800.0, 600.0), touch: false }, UrlExtraData::from(url::Url::parse("about:blank").unwrap()));
+        let engine = StyleEngine::new(&arena, QuirksMode::NoQuirks, true, Screen { viewport: (800.0, 600.0), ratio: 1.0, touch: false }, UrlExtraData::from(url::Url::parse("about:blank").unwrap()));
         for (tag, attrs) in cases {
             let mut node = NodeData::of_kind(NodeKind::Element, Vec::new());
             node.local_name = web_atoms::LocalName::from(*tag);
             node.ns = ns!(html);
             node.attributes = attrs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
             let mut hints = Vec::new();
-            crate::hints::own_hints(&node, &Default::default(), &mut hints);
+            crate::hints::own_hints(&arena, &node, &Default::default(), &mut hints);
             assert!(!hints.is_empty(), "<{tag}> gave no hint");
             let block = engine.hint_block(&hints, false).expect("a hint block");
             let guard = engine.lock.read();

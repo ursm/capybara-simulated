@@ -5677,6 +5677,9 @@ const DENSEST: f64 = 1e30;
 // …and the largest dimension a sparse one leaves an image, Chrome's (2³¹ - 1 64ths of a pixel), which keeps its ratio.
 const LARGEST: f64 = i32::MAX as f64 / 64.0;
 
+// The default object size of a replaced element (CSS Images 3 §5.1: "300px × 150px").
+pub(crate) const DEFAULT_OBJECT_SIZE: [f64; 2] = [300.0, 150.0];
+
 impl NaturalSize {
     // The length `v`, a natural dimension, is on its own: 0 where it is one of an image infinitely dense.
     pub(crate) fn own(v: f64) -> f64 {
@@ -5693,6 +5696,11 @@ impl NaturalSize {
         let density = density.clamp((largest / LARGEST).min(DENSEST), DENSEST);
         let of = |v: Option<f64>| v.map(|v| v / density);
         NaturalSize { width: of(self.width), height: of(self.height), view_box: self.view_box }
+    }
+    // …of a box of the used `zoom` `zoom`, which "multiplies the natural size of all replaced elements, background images, and
+    // nested frames" (CSS Viewport 1).
+    pub(crate) fn zoomed(self, zoom: f64) -> NaturalSize {
+        if zoom == 1.0 { self } else { self.over(1.0 / zoom) }
     }
     // Its natural ratio, its width over its height: that of its dimensions, else its view box's — none for a gradient, or an SVG
     // image of neither.
@@ -5731,9 +5739,9 @@ impl NaturalSize {
         let [width, height] = if vertical { [inline * w / h, inline] } else { [inline, inline * h / w] };
         NaturalSize { width: Some(width), height: Some(height), ..self }
     }
-    // …by the default object size of a replaced element, 300 × 150.
+    // …by the default object size of a replaced element.
     pub(crate) fn concrete(self) -> (f64, f64) {
-        self.sized_in([300.0, 150.0]).into()
+        self.sized_in(DEFAULT_OBJECT_SIZE).into()
     }
 }
 
@@ -6912,14 +6920,12 @@ pub(crate) fn style_op(scope: &mut v8::PinScope<'_, '_>, cid: i32, op: impl FnOn
 // that apply (adopted_sheets.rs `applying`), handed to its style engine — which is made again only when the document's base URL
 // `base`, mode, kind (an HTML document or not: `document_mode`) or viewport moved.
 pub(crate) fn set_document_sheets(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, base: &str, mut ids: Vec<u32>) {
-    let [w, h] = crate::viewport::of(scope, cid);
-    let viewport = (w as f32, h as f32);
+    let screen = crate::viewport::screen(scope, cid);
     let d = dom(scope);
     if d.arena.is_dropped(cid) {
         return;
     }
     let (quirks, html_document) = d.arena.document_mode(Some(doc));
-    let screen = crate::style::Screen { viewport, touch: d.touch_input };
     let arena = d.arena.enter(cid);
     // (…its owned sheets, then its adopted ones that apply)
     ids.extend(crate::adopted_sheets::applying(d.styles.get(&cid), arena, screen, doc, cid));
@@ -6932,10 +6938,9 @@ pub(crate) fn set_document_sheets(scope: &mut v8::PinScope<'_, '_>, cid: i32, do
 // …and a shadow root's own sheets `ids` (the realm's), in its tree order, and after them its adopted ones that apply at
 // the realm's viewport (adopted_sheets.rs `applying`).
 pub(crate) fn set_shadow_sheets(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, mut ids: Vec<u32>) {
-    let viewport = crate::viewport::of(scope, cid).map(|v| v as f32);
     {
+        let screen = crate::viewport::screen(scope, cid);
         let d = dom(scope);
-        let screen = crate::style::Screen { viewport: (viewport[0], viewport[1]), touch: d.touch_input };
         if let Some(arena) = d.arena.enter_known(cid) {
             ids.extend(crate::adopted_sheets::applying(d.styles.get(&cid), arena, screen, root, cid));
         }
@@ -7275,9 +7280,8 @@ fn css_number(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 // (`style::media_matches`).
 fn media_matches(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let text = args.get(0).to_rust_string_lossy(scope);
-    let viewport = crate::media_query_lists::viewport_here(scope);
     let cid = realm_id(scope);
-    rv.set_bool(crate::media_query_lists::matches(scope, cid, &text, viewport));
+    rv.set_bool(crate::media_query_lists::matches(scope, cid, &text));
 }
 
 // CSSOM's "serialize an identifier" (§2.1), over UTF-16 units — a lone surrogate kept as it is, as any unit past U+007F:

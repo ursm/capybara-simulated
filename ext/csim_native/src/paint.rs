@@ -956,7 +956,7 @@ impl Painter<'_> {
         };
         let fit = self.value(el, "object-fit", None).unwrap_or_default();
         // (…one of no ratio fills the box whatever it says, one of a ratio alone has no size to be drawn at: Chrome and Firefox)
-        let Some(natural) = natural.filter(|n| n.ratio().is_some()) else { return [0.0, 0.0, cw, ch] };
+        let Some(natural) = natural.filter(|n| n.ratio().is_some()).map(|n| n.zoomed(crate::geometry::zoom_of(self.arena, el))) else { return [0.0, 0.0, cw, ch] };
         let contained = natural.fitted([cw, ch], false);
         let (nw, nh) = natural.concrete();
         let own = if natural.width.is_some() || natural.height.is_some() { [nw, nh] } else { contained };
@@ -1134,7 +1134,8 @@ impl Painter<'_> {
         if !(reach[2] > reach[0] && reach[3] > reach[1]) {
             return;
         }
-        let map = affine_product(&to_canvas, &[1.0, 0.0, 0.0, 1.0, x, y]);
+        let zoom = crate::geometry::zoom_of(self.arena, el);
+        let map = affine_product(&to_canvas, &[zoom, 0.0, 0.0, zoom, x, y]);
         let (under, edge) = match crate::clip_path::rounded_content(self.arena, el) {
             Some(rings) => (to_canvas, Region::rounded(rings)),
             None if upright => (IDENTITY, Region::rect(bounds)),

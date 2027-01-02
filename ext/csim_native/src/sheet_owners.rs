@@ -212,7 +212,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 
 
 // What a document's cascade is made of, as the realm last handed it to its style engine (cascade.js `rebuildCascade`):
-// the document, its style sheet sets (`SheetSet::key`), the viewport, its mode and its base URL (a sheet is made again
+// the document, its style sheet sets (`SheetSet::key`), the viewport and its pixel ratio, its mode and its base URL (a sheet is made again
 // under another base), and its adopted sheets — each one's id and version (a `replaceSync` makes it another sheet to the
 // engine, of another version), a marker for one that contributes nothing (disabled, its media not matching). (…the
 // viewport by its bits: a NaN is the same key again, not one that never matches itself)
@@ -220,7 +220,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 pub(crate) struct CascadeKey {
     doc: NodeId,
     sets: u64,
-    viewport: [u32; 2],
+    viewport: [u32; 3],
     quirks: bool,
     adopted: Vec<u64>,
 }
@@ -241,7 +241,7 @@ impl RealmArena {
             }
         }
         let set = self.sheet_set(doc);
-        let viewport = [screen.viewport.0.to_bits(), screen.viewport.1.to_bits()];
+        let viewport = [screen.viewport.0.to_bits(), screen.viewport.1.to_bits(), screen.ratio.to_bits()];
         let key = CascadeKey { doc, sets: set.key, viewport, quirks: self.document_mode(Some(doc)).0, adopted };
         if self.cascade_key.as_ref() == Some(&key) {
             return None;

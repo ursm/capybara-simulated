@@ -770,8 +770,7 @@ fn next_candidate(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, load: 
             return load_settled(scope);
         };
         if let Some(media) = media.filter(|_| src.is_some()) {
-            let viewport = crate::viewport::of(scope, cid).map(|v| v as f32);
-            if !crate::media_query_lists::matches(scope, cid, &media, (viewport[0], viewport[1])) {
+            if !crate::media_query_lists::matches(scope, cid, &media) {
                 src = None;
             }
         }

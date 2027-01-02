@@ -131414,6 +131414,13 @@ clipboard-apis/async-custom-formats-write-fail.tentative.https.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+clipboard-apis/async-navigator-clipboard-basics.https.html:
+- name: navigator.clipboard.write(image/png DOMString) fails
+  reason: 'It asks for a TypeError of a PNG given as a string, where Clipboard API
+    and events §7.3.3 has "If v is a DOMString" make a Blob of it of that type, and
+    then, as it is no image, "reject p with "NotAllowedError" DOMException", as the
+    driver does: a TypeError in no step. Chrome 159 has a DataError, Firefox 162 a
+    TypeError (measured 2027-01-02). CLAUDE.md rule 1, case 5.'
 clipboard-apis/async-navigator-clipboard-change-event.tentative.https.html:
 - name: clipboardchange event exposes all standard MIME types and filters non-standard
     ones
@@ -191662,6 +191669,16 @@ fetch/api/policies/referrer-origin-when-cross-origin-service-worker.https.html:
     service worker for an http URL rejects with a TypeError (2026-12-29), and no
     request is made whose referrer the test could read.'
 fetch/api/redirect/redirect-origin.any.js:
+- name: "[POST] Redirect 307 Same origin to same origin"
+  reason: 'Fetch''s "append a request `Origin` header" gives any request whose method
+    is "neither `GET` nor `HEAD`" one, which a 307 or a 308 leaves a POST. Chrome
+    159 and Firefox 162 alike (measured 2027-01-02), and the driver with them: `Origin`
+    is the page''s, where the test has none. CLAUDE.md rule 1, case 4.'
+- name: "[POST] Redirect 308 Same origin to same origin"
+  reason: 'Fetch''s "append a request `Origin` header" gives any request whose method
+    is "neither `GET` nor `HEAD`" one, which a 307 or a 308 leaves a POST. Chrome
+    159 and Firefox 162 alike (measured 2027-01-02), and the driver with them: `Origin`
+    is the page''s, where the test has none. CLAUDE.md rule 1, case 4.'
 - name: "[dedicatedworker] [POST] Redirect 307 Same origin to same origin"
   reason: 'Fetch''s "append a request `Origin` header" gives any request whose method
     is "neither `GET` nor `HEAD`" one, which a 307 or a 308 leaves a POST. Chrome
@@ -209157,6 +209174,14 @@ html/semantics/interactive-elements/the-dialog-element/dialog-close-via-attribut
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+html/semantics/interactive-elements/the-dialog-element/dialog-showModal.html:
+- name: when opening multiple dialogs, the most recently opened is rendered on top
+  reason: 'HTML''s "show a modal dialog": "If subject''s node document''s top layer
+    does not already contain subject, then add an element to the top layer given subject"
+    - one whose `open` attribute was removed is in it still, and keeps its place.
+    Chrome 159 and Firefox 162 alike (measured 2027-01-02), and the driver with them:
+    the other dialog stays on top, where the test has the one shown again promoted.
+    CLAUDE.md rule 1, case 4.'
 html/semantics/interactive-elements/the-dialog-element/focus-previous-iframe.tentative.html:
 - name: "[harness] ERROR"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -220866,6 +220891,36 @@ wasm/webapi/esm-integration/worklet-import-source-phase.tentative.https.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+web-animations/animation-model/animation-types/accumulation-per-property-002.html:
+- name: 'text-decoration: "overline" onto "underline"'
+  reason: 'CSSOM has the resolved value of a colour "like color" be "the used value",
+    and a shorthand''s component omitted only where that is "without changing the
+    meaning of the value": `text-decoration-color` is `rgb(0, 0, 0)`, which is not
+    its initial `currentcolor`. Chrome 159 and Firefox 162 alike (measured 2027-01-02),
+    and the driver with them: "overline rgb(0, 0, 0)", where the test has "overline".
+    CLAUDE.md rule 1, case 4.'
+- name: 'text-decoration: "underline" onto "overline"'
+  reason: 'CSSOM has the resolved value of a colour "like color" be "the used value",
+    and a shorthand''s component omitted only where that is "without changing the
+    meaning of the value": `text-decoration-color` is `rgb(0, 0, 0)`, which is not
+    its initial `currentcolor`. Chrome 159 and Firefox 162 alike (measured 2027-01-02),
+    and the driver with them: "underline rgb(0, 0, 0)", where the test has "underline".
+    CLAUDE.md rule 1, case 4.'
+web-animations/animation-model/animation-types/addition-per-property-002.html:
+- name: 'text-decoration: "overline" onto "underline"'
+  reason: 'CSSOM has the resolved value of a colour "like color" be "the used value",
+    and a shorthand''s component omitted only where that is "without changing the
+    meaning of the value": `text-decoration-color` is `rgb(0, 0, 0)`, which is not
+    its initial `currentcolor`. Chrome 159 and Firefox 162 alike (measured 2027-01-02),
+    and the driver with them: "overline rgb(0, 0, 0)", where the test has "overline".
+    CLAUDE.md rule 1, case 4.'
+- name: 'text-decoration: "underline" onto "overline"'
+  reason: 'CSSOM has the resolved value of a colour "like color" be "the used value",
+    and a shorthand''s component omitted only where that is "without changing the
+    meaning of the value": `text-decoration-color` is `rgb(0, 0, 0)`, which is not
+    its initial `currentcolor`. Chrome 159 and Firefox 162 alike (measured 2027-01-02),
+    and the driver with them: "underline rgb(0, 0, 0)", where the test has "underline".
+    CLAUDE.md rule 1, case 4.'
 web-animations/animation-trigger/event-trigger-before-handlers.tentative.html:
 - name: Animation triggers are handled before registered event listeners
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux

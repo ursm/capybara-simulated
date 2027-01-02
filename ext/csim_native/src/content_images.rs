@@ -95,17 +95,29 @@ impl RealmArena {
     pub(crate) fn content_image_size(&self, id: NodeId) -> Option<NaturalSize> {
         self.content_image(id, |image| crate::paint::natural_size(self, image))
     }
+    // …the size of it that sizes its box, by the `zoom` of that: none for a gradient.
+    pub(crate) fn content_image_box(&self, id: NodeId) -> Option<NaturalSize> {
+        let natural = self.content_image(id, |image| crate::paint::content_size(self, image))?;
+        Some(natural.zoomed(self.content_image_zoom(id)))
+    }
+    fn content_image_zoom(&self, id: NodeId) -> f64 {
+        let zoom = |style: &ComputedValues| f64::from(style.effective_zoom.value());
+        match self.content_images.borrow().get(&id) {
+            Some(image) => zoom(&image.style),
+            None => crate::style::primary_style(self, id).map_or(1.0, |style| zoom(&style)),
+        }
+    }
     // The size of the box of a `list-style-image`: its own, by a default object size of 0.4em square — Firefox's, and about
     // Chrome's, half the font's ascent; CSS Lists 3 §3.3 has "1em square", which makes the item's line taller than in either.
     pub(crate) fn list_image_size(&self, id: NodeId) -> Option<[f64; 2]> {
         let em = self.content_images.borrow().get(&id).filter(|image| image.item == Item::ListStyle).map(|image| image.style.get_font().font_size.computed_size().px())?;
-        Some(self.content_image_size(id)?.sized_in([0.4 * f64::from(em); 2]))
+        Some(self.content_image_size(id)?.zoomed(self.content_image_zoom(id)).sized_in([0.4 * f64::from(em); 2]))
     }
     // How tall the box of an image in an outside marker is: one of a ratio alone goes by the width of the marker, which is
     // its text's, and adds nothing to the line.
     pub(crate) fn marker_image_height(&self, id: NodeId) -> f64 {
         let content = || {
-            let natural = self.content_image(id, |image| crate::paint::content_size(self, image))?;
+            let natural = self.content_image_box(id)?;
             (natural.width.is_some() || natural.height.is_some() || natural.ratio().is_none()).then(|| natural.concrete().1)
         };
         self.list_image_size(id).map(|[_, h]| h).or_else(content).unwrap_or(0.0)

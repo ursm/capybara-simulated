@@ -12368,12 +12368,15 @@ fn pinned(width_kw: u8, (min, max): (f64, f64)) -> (f64, f64) {
 fn within_bounds(i: usize, n: &Input, (min, max): (f64, f64), inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Widths {
     let to_border = |v: f64| if is_auto(v) || n.decl_border_box { v } else { v + n.decl_edges_x };
     let declared = [n.decl_min_w, n.decl_max_w].map(|v| [to_border(v); 2]);
-    // (…no bound where a ratio makes its width of a height: every intrinsic size of it is that one — nor across an orthogonal
-    // flow root, whose contribution is its one block size, whichever of its content's it is asked)
-    let [least, most] = if inputs[i].get().orthogonal != n.orthogonal || !(n.content_bound(0) || n.content_bound(1)) || (!n.replaced && ratio_width(n).is_some()) {
+    // (…no bound across an orthogonal flow root, whose contribution is its one block size, whichever of its content's it is
+    // asked — and where a ratio makes its width of a height, both are that one)
+    let [least, most] = if inputs[i].get().orthogonal != n.orthogonal || !(n.content_bound(0) || n.content_bound(1)) {
         declared
     } else {
-        let (min, max) = own_widths(i, 0, inputs, runs, run_texts, grids, children)?;
+        let (min, max) = match ratio_width(n).filter(|_| !n.replaced) {
+            Some(w) => [w - n.edges_x() + n.decl_edges_x; 2].into(),
+            None => own_widths(i, 0, inputs, runs, run_texts, grids, children)?,
+        };
         // (…a `stretch` one is as `auto` and `none` are to the box's own sizes: CSS Sizing 4 §3.1)
         [0, 1].map(|k| match n.bound_kw[k] {
             1 => [min; 2],

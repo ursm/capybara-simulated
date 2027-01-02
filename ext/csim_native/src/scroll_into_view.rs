@@ -89,7 +89,8 @@ fn frame_plan(arena: &mut RealmArena, container: NodeId, rect: [f64; 4], aligns:
     let in_viewport = |arena: &RealmArena| {
         let [x, y, ..] = rendered_box(arena, container)?;
         let e = edges(arena, container).unwrap_or([0.0; 12]);
-        Some([x + e[7] + e[3] + rect[0], y + e[4] + e[0] + rect[1], rect[2], rect[3]])
+        let [left, top, width, height] = rect.map(|v| v * crate::geometry::zoom_of(arena, container));
+        Some([x + e[7] + e[3] + left, y + e[4] + e[0] + top, width, height])
     };
     align_through(arena, Some((container, true)), in_viewport, [0.0; 4], aligns)
 }

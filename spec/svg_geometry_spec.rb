@@ -1046,4 +1046,33 @@ RSpec.describe 'SVG geometry' do
       [['a', '', '', 'r', '', 'h j', 'a c h r j'], ['a', 'a c r j'], 'r', [true, true, true, false], [true, false], ['[object NodeList]', 2, 2], 'TypeError']
     )
   end
+
+  # The user space of a viewport of no size, or of a `viewBox` of none, is its own pixels': Chrome 159 and Firefox 162, where the
+  # driver had no matrix (2027-01-02).
+  it 'has a matrix in a viewport of no size' do
+    got = ['width="0" height="0"', 'width="0" height="0" viewBox="0 0 20 10"', 'width="10" height="10" viewBox="0 0 0 10"'].map {|viewport|
+      on_page(<<~HTML, "(() => { const r = document.getElementById('r'), m = r.getCTM(), b = r.getBBox(); return [m.a, m.d, m.e, m.f, b.width, b.height]; })()")
+        <svg #{viewport}><g transform="translate(2, 3)"><rect id="r" width="5" height="4"/></g></svg>
+      HTML
+    }
+    expect(got).to all(eq([1, 1, 2, 3, 5, 4]))
+  end
+
+  # The `width` and `height` of an inner `<svg>` and of a `<use>` are attributes alone, no presentation hints: Chrome 159 and Firefox
+  # 162, where SVG 2 has them properties (2027-01-02) — the outermost `<svg>`'s are, whichever it is now.
+  it 'computes the size of an inner svg and of a use as auto, whatever their attributes say' do
+    got = on_page(<<~HTML, <<~JS)
+      <svg id="o" width="100" height="100"><svg id="i" width="30" height="20"/><use id="u" width="30" height="20"/><svg id="c" width="30" style="width: 7px"/></svg>
+    HTML
+      (() => {
+        const width = (id) => getComputedStyle(document.getElementById(id)).width, i = document.getElementById('i'), o = document.getElementById('o');
+        const all = ['o', 'i', 'u', 'c'].map(width);
+        document.body.moveBefore(i, null);
+        all.push(width('i'));
+        o.moveBefore(i, null);
+        return [...all, width('i')];
+      })()
+    JS
+    expect(got).to eq(%w[100px auto auto 7px 30px auto])
+  end
 end

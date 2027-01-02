@@ -395,7 +395,7 @@ impl Smil {
                     transforms = Some(list);
                 }
                 _ if transform == Some(name) => {}
-                _ => match (kind(tag, name), crate::hints::animated_property(tag, name)) {
+                _ => match (kind(tag, name), crate::hints::animated_property(arena, n, name)) {
                     (Some((kind, initial)), _) => {
                         let axis = match kind {
                             Kind::Length(axis) | Kind::Lengths(axis) => axis,
@@ -403,7 +403,7 @@ impl Smil {
                         };
                         // (The box of an outermost `<svg>` is sized as any of the page's: by percentages of its containing block, which
                         // the layout is to say — Firefox; Chrome has them of the box itself, as `SVGLength` does.)
-                        let boxed = outermost && crate::hints::geometry_property(tag, name).is_some();
+                        let boxed = outermost && crate::hints::geometry_property(arena, n, name).is_some();
                         let px = |number: f64, unit: usize| match UNITS[unit] {
                             "" => Some(number),
                             "%" if boxed => None,
@@ -433,7 +433,7 @@ impl Smil {
         for (name, kind, value, _) in values.into_iter().filter(|(.., animated)| *animated) {
             let Some(value) = value else { continue };
             let text = Attribute { kind, px: &|_, _| None, apart: false }.text(&value);
-            if let Some(property) = crate::hints::geometry_property(tag, &name) {
+            if let Some(property) = crate::hints::geometry_property(arena, n, &name) {
                 styled.attributes.push((property, text.clone()));
             }
             if name == "class" {

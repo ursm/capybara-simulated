@@ -27,7 +27,7 @@ RSpec.describe 'inline replaced elements' do
       '<canvas style="width:20px;height:30px"></canvas>' => [20, 30],
       '<svg style="width:20px;height:30px"></svg>'       => [20, 30],
       '<video style="width:20px;height:30px"></video>'   => [20, 30],
-      '<object style="width:20px;height:30px"></object>' => [20, 30],
+      '<object data="data:text/plain,hi" style="width:20px;height:30px"></object>' => [20, 30],
       '<embed src="data:text/plain,hi" style="width:20px;height:30px">' => [20, 30]
     }.each do |html, (w, h)|
       height, baseline, box = on_a_line(html)
@@ -37,6 +37,13 @@ RSpec.describe 'inline replaced elements' do
       expect(baseline).to eq(h)
       expect(height).to be > h
     end
+  end
+
+  # (…an `<object>` that names no resource represents its fallback, an ordinary inline box of none: HTML's text and Firefox 162's
+  # answer, where Chrome 159 keeps it a replaced one; 2027-01-02)
+  it 'has an object with no resource an inline box, of no size it declares' do
+    _h, _b, box = on_a_line('<object style="width:20px;height:30px"></object>')
+    expect(box[2, 2]).to eq([0, 17])
   end
 
   # The UA's own default size for embedded content that has none of its own.

@@ -313,4 +313,24 @@ RSpec.describe 'CSSOM declaration blocks' do
     JS
     expect(got).to eq(['2px dotted blue', '2px dotted rgb(0, 0, 255)', 'steps(3)'])
   end
+
+  it 'serializes `all` of its longhands set one by one' do
+    got = page.evaluate_script(<<~'JS')
+      (() => {
+        const { style } = document.body.appendChild(document.createElement('p'));
+        style.all = 'initial';
+        const longhands = [...style];
+        style.cssText = '';
+        for (const name of longhands) style.setProperty(name, 'initial');
+        const values = [style.all];
+        style.color = 'inherit';
+        values.push(style.all);
+        style.setProperty('color', 'initial', 'important');
+        values.push(style.all);
+        for (const name of longhands) style.setProperty(name, 'inherit', 'important');
+        return [...values, style.all, style.getPropertyPriority('all')];
+      })()
+    JS
+    expect(got).to eq(['initial', '', '', 'inherit', 'important'])
+  end
 end

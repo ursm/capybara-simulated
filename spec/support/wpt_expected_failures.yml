@@ -26,14 +26,6 @@ IndexedDB/keypath.any.js:
 - 'Key path conversion: a self-referential array exhausts the stack'
 - "[dedicatedworker] Key path conversion: a self-referential array exhausts the stack"
 - "[serviceworker] Key path conversion: a self-referential array exhausts the stack"
-# IN SCOPE, against the test: `write()` of two items fails there, and one of an image that is none is a TypeError.
-# Current Clipboard APIs "write(data)": "If data's size is greater than 1, and the current operating system does not
-# support multiple native clipboard items on the system clipboard, then add data[0] to dataList"; and "If
-# sanitization was attempted and was not successfully completed, then … Reject p with "NotAllowedError""
-# (w3c/clipboard-apis#235, open: each engine has an error of its own). Measured 2026-12-24. Re-check when the test or
-# the text changes.
-clipboard-apis/async-navigator-clipboard-basics.https.html:
-- navigator.clipboard.write(image/png DOMString) fails
 clipboard-apis/detached-iframe/write-read-on-detached-iframe.https.html:
 - Verify read and write fail on detached iframe
 - "[harness] TIMEOUT"
@@ -2470,8 +2462,6 @@ css/css-view-transitions/window-resize-aborts-transition.html:
 css/cssom/adoptedstylesheets-observablearray.html:
 - adoptedStyleSheets defineProperty should reject accessors that become non-callable
   during descriptor conversion
-css/cssom/cssom-getPropertyValue-common-checks.html:
-- All shorthands can serialize their longhands set to 'initial'
 css/cssom/cssstyledeclaration-custom-properties.html:
 - Guaranteed-invalid custom properties are excluded with 0 additional properties
 - Guaranteed-invalid custom properties are excluded with 10 additional properties
@@ -3240,7 +3230,6 @@ fetch/api/abort/general.any.js:
 - Fetch aborted & connection closed when aborted after calling response.formData()
 - Fetch aborted & connection closed when aborted after calling response.json()
 - Fetch aborted & connection closed when aborted after calling response.text()
-- Stream errors once aborted, after reading. Underlying connection closed.
 - Underlying connection is closed when aborting after receiving response
 - Underlying connection is closed when aborting after receiving response - no-cors
 - "[dedicatedworker] Fetch aborted & connection closed when aborted after calling
@@ -3255,8 +3244,6 @@ fetch/api/abort/general.any.js:
   response.json()"
 - "[dedicatedworker] Fetch aborted & connection closed when aborted after calling
   response.text()"
-- "[dedicatedworker] Stream errors once aborted, after reading. Underlying connection
-  closed."
 - "[dedicatedworker] Underlying connection is closed when aborting after receiving
   response"
 - "[dedicatedworker] Underlying connection is closed when aborting after receiving
@@ -3267,8 +3254,6 @@ fetch/api/abort/general.any.js:
 - "[serviceworker] Fetch aborted & connection closed when aborted after calling response.formData()"
 - "[serviceworker] Fetch aborted & connection closed when aborted after calling response.json()"
 - "[serviceworker] Fetch aborted & connection closed when aborted after calling response.text()"
-- "[serviceworker] Stream errors once aborted, after reading. Underlying connection
-  closed."
 - "[serviceworker] Underlying connection is closed when aborting after receiving response"
 - "[serviceworker] Underlying connection is closed when aborting after receiving response
   - no-cors"
@@ -3295,9 +3280,6 @@ fetch/api/idlharness.https.any.js:
 - 'Window interface: operation fetchLater(RequestInfo, optional DeferredRequestInit)'
 - 'Window interface: window must inherit property "fetchLater(RequestInfo, optional
   DeferredRequestInit)" with the proper type'
-fetch/api/redirect/redirect-origin.any.js:
-- "[POST] Redirect 307 Same origin to same origin"
-- "[POST] Redirect 308 Same origin to same origin"
 fetch/api/request/destination/fetch-destination.https.html:
 - AudioWorklet module fetches with a "audioworklet" Request.destination
 - HTMLLinkElement with rel=preload and as=track fetches with a "track" Request.destination
@@ -4285,13 +4267,6 @@ html/semantics/interactive-elements/the-dialog-element/dialog-overlay.html:
 - Opening and closing a modal dialog changes computed overlay to 'auto' and back to
   'none'
 - dialog computed overlay initially 'none'
-# IN SCOPE, against the test: "the most recently opened is rendered on top" has a dialog whose `open` attribute was
-# removed go on top as `showModal()` shows it again. Current HTML "show a modal dialog": "If subject's node
-# document's top layer does not already contain subject, then add an element to the top layer given subject" — it is
-# in it still, where it was. Chrome and Firefox keep it there too (measured 2026-12-24). Re-check when the test or
-# the text changes.
-html/semantics/interactive-elements/the-dialog-element/dialog-showModal.html:
-- when opening multiple dialogs, the most recently opened is rendered on top
 html/semantics/popovers/popover-focus-5.html:
 - Focusing elements inside a popover with a details element inside, and the after
   button adjacent to invoker, using commandfor
@@ -4943,8 +4918,6 @@ web-animations/animation-model/animation-types/accumulation-per-property-001.htm
 web-animations/animation-model/animation-types/accumulation-per-property-002.html:
 - 'list-style: "outside url("http://localhost/test-2") square" onto "inside url("http://localhost/test-1")
   circle"'
-- 'text-decoration: "overline" onto "underline"'
-- 'text-decoration: "underline" onto "overline"'
 web-animations/animation-model/animation-types/addition-per-property-001.html:
 - 'align-content: "flex-end" onto "flex-start"'
 - 'align-content: "flex-start" onto "flex-end"'
@@ -4955,8 +4928,6 @@ web-animations/animation-model/animation-types/addition-per-property-001.html:
 web-animations/animation-model/animation-types/addition-per-property-002.html:
 - 'list-style: "outside url("http://localhost/test-2") square" onto "inside url("http://localhost/test-1")
   circle"'
-- 'text-decoration: "overline" onto "underline"'
-- 'text-decoration: "underline" onto "overline"'
 web-animations/animation-model/animation-types/interpolation-per-property-001.html:
 - align-content uses discrete animation when animating between "flex-start" and "flex-end"
   with effect easing

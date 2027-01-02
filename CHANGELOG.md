@@ -135,6 +135,15 @@
   Firefox; and an `<svg>` of a `width` or `height` of 0 and a `viewBox` goes by the ratio of that where CSS says `auto`.
 - A replaced element of `width: 0` and a `min-width` is as tall as its ratio makes it of that, and one of `height: 0` and a `min-height` as
   wide; and an `<svg>` of a height alone is as wide as its `aspect-ratio` has it.
+- `zoom` on a canvas, a video, an image, an `<iframe>`, an `<object>` or an image a background, a mask or `content` shows zooms its
+  natural size too, and the page in a zoomed frame keeps its own pixels (`innerWidth`, media queries, `elementFromPoint`), with a
+  `devicePixelRatio` of the zoom, which `(resolution)` and a `srcset` go by, and is scrolled to where it is. The `innerWidth` and
+  `innerHeight` of a frame of a fraction of a pixel are whole numbers.
+- An `<object>` that names no resource, or whose resource failed, is its fallback: an inline box of what is in it, where it was 300x150.
+- A box whose ratio makes its width of its height asks that much of a float round it, whatever keyword its `min-width` or `max-width` is,
+  and a canvas of one side 0 has the ratio it declares.
+- An inner `<svg>`'s and a `<use>`'s computed `width` and `height` are `auto` whatever their attributes, and an SVG element has its matrix in
+  a viewport of no size.
 
 ### Styles
 
@@ -229,6 +238,11 @@
   `::cue(b)` was dropped.
 - An `attr(class)`, `attr(id)` or `attr(style)` follows the element as its classes, its `id` or its style changes, in the `content` of a
   pseudo-element too: it kept the value it was first drawn with.
+- `CSS.supports('selector(::-webkit-foo)')` is false of a pseudo-element the driver does not know, which a style sheet takes all the same, and
+  `::-webkit-input-placeholder` styles the placeholder.
+- `getPropertyValue('all')` is the CSS-wide keyword its longhands were each set to, where it was empty.
+- `&` outside a style rule is `:scope`: `querySelector('& > b')` and `matches('&')` threw a SyntaxError.
+- An attribute that only the fallback of a reference closing a cycle leads back to, through a custom property, keeps its value.
 
 ### Canvas
 
@@ -261,9 +275,9 @@
 - `movementX` and `movementY` of a `pointermove` and a `mousemove`; both were 0.
 - `<input type="color">` has the `colorspace` attribute, as HTML and Firefox have it: the value is a `color(display-p3 …)` in the
   Display P3 space, which Chrome 159 has not. `HTMLInputElement` has no `alpha`, as neither browser has one.
-- `navigator.clipboard.write()` refuses more than one item, a Blob of another type than it is given for, and a PNG that is none with
-  a `DataError`. The Blob of a `web` format has its type with the prefix, and `ClipboardItem.supports()` takes no type with
-  parameters or capitals.
+- `navigator.clipboard.write()` refuses more than one item, a Blob of another type than it is given for, and a PNG that is none with a
+  `DataError`, and a string for one with a `NotAllowedError`. The Blob of a `web` format has its type with the prefix, and
+  `ClipboardItem.supports()` takes no type with parameters or capitals.
 - **The pointer follows what is under it**: an element hidden, moved, covered, animated, removed or scrolled away under the pointer
   gives its `:hover` up, and the boundary events (`mouseout`, `mouseover`, …) come, with no move of the test's, as the page's next
   frame begins. A page at rest has one, as in Chrome, for a removal, a move of the focus (`showModal()` too), a fragment navigation, a
@@ -583,6 +597,11 @@
   `workerFinalSourceType`, `workerRouterEvaluationStart` and `workerCacheLookupStart`, and no `workerStart` where it ran no fetch event.
 - The progress events of an XMLHttpRequest compute no total of a compressed response, as in Chrome.
 - `clients.matchAll()` gives a service worker the windows by when they last had the focus, and the workers last.
+- **A `fetch()` or an asynchronous XMLHttpRequest of a body its app writes for good is answered**: the body is cut at a minute of its
+  app's sleeps, 4,000,000 writes or 256 MiB, which a warning tells of, the app's next write raises `Errno::EPIPE`, as a server's does of a
+  closed connection, and the body is closed. The page has what came, as late as it was written, and the stream stays open until it aborts
+  or cancels it. The page waited for ever for the last of one. A body that ends before that is read whole, as it was.
+- A BYOB reader of a body whose app slept as it wrote it comes to its end, where it waited for good.
 
 ### Images
 

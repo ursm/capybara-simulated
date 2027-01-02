@@ -258,10 +258,12 @@ impl Observation {
 // transforms that.
 struct FrameMap {
     origin: [f64; 2],
+    zoom: f64,
     chain: Option<crate::geometry::M4>,
 }
 impl FrameMap {
     fn out(&self, [x, y, w, h]: [f64; 4]) -> [f64; 4] {
+        let [x, y, w, h] = [x, y, w, h].map(|v| v * self.zoom);
         let rect = [x + self.origin[0], y + self.origin[1], w, h];
         self.chain.as_ref().map_or(rect, |m| crate::geometry::transformed_rect(m, rect))
     }
@@ -273,7 +275,7 @@ impl FrameMap {
             Some(None) => return rect,
             None => rect,
         };
-        [x - self.origin[0], y - self.origin[1], w, h]
+        [x - self.origin[0], y - self.origin[1], w, h].map(|v| v / self.zoom)
     }
     // The part of `frame` — the frame's own viewport — that is drawn in `port`, in front of whoever looks at it: the rectangle
     // round it, None for one drawn on edge.
@@ -282,7 +284,7 @@ impl FrameMap {
         const ON_EDGE: f64 = 1e-9;
         let Some(m) = self.chain.as_ref() else { return intersect(self.out(frame), port).map(|rect| self.back(rect)) };
         crate::geometry::inverse_homography(m).filter(|inverse| inverse.iter().all(|v| v.abs() < 1.0 / ON_EDGE))?;
-        let plane = |[a, b, c]: [f64; 3]| [a, b, a * self.origin[0] + b * self.origin[1] + c];
+        let plane = |[a, b, c]: [f64; 3]| [a * self.zoom, b * self.zoom, a * self.origin[0] + b * self.origin[1] + c];
         let [x, y, w] = [[m[0], m[4], m[12]], [m[1], m[5], m[13]], [m[3], m[7], m[15]]].map(plane);
         let past = |of: [f64; 3], edge: f64| [0, 1, 2].map(|k| of[k] - edge * w[k]);
         let short = |of: [f64; 3], edge: f64| past(of, edge).map(|v| -v);
@@ -353,7 +355,7 @@ fn seen_through_frames(scope: &mut v8::PinScope<'_, '_>, realm: i32, rect: Optio
     let rect = rect.and_then(|r| intersect(r, grown(viewport, scroll)));
     let arena = crate::dom::realm(scope, parent);
     let [x, y, ..] = crate::geometry::frame_viewport(arena, container)?;
-    let map = FrameMap { origin: [x, y], chain: crate::geometry::transform_chain(arena, container) };
+    let map = FrameMap { origin: [x, y], zoom: crate::geometry::zoom_of(arena, container), chain: crate::geometry::transform_chain(arena, container) };
     let drawn = if apart { rect.map(|_| EVERYWHERE) } else { rect.map(|r| map.out(r)) };
     let drawn = crate::rendered::measured_in(scope, parent, kept, |arena| {
         // (…none of it where the frame is in skipped contents itself)
