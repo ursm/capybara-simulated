@@ -70,6 +70,17 @@ RSpec.describe 'focus' do
     expect(focused).to eq(%w[a f i])
   end
 
+  # HTML: "the element is either being rendered, delegating its rendering to its children, or being used as relevant canvas fallback
+  # content", the second one of `display: contents`, which neither Chrome 159 nor Firefox 162 focuses yet (whatwg/html#9425,
+  # crbug.com/1366037: Chrome has it behind a flag).
+  it 'takes focus to an element of no box of its own, by Tab too' do
+    s = session_with('<button id=a style="display: contents">a</button><div id=b tabindex=0 style="display: contents">b</div><button id=c>c</button>')
+    expect(s.evaluate_script('[a, b].map((e) => { e.focus(); return document.activeElement === e; })')).to eq([true, true])
+    s.execute_script('b.blur(); a.focus()')
+    focused = 2.times.map { s.send_keys(:tab); s.evaluate_script('document.activeElement.id') }
+    expect(focused).to eq(%w[b c])
+  end
+
   # An element made in a frame's document and adopted into this one is focused in this one, and a host adopted so keeps
   # delegating focus: Tab goes on into its shadow tree.
   it 'focuses an element adopted from a frame where it is now' do
