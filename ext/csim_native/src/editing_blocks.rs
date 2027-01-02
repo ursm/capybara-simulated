@@ -338,10 +338,13 @@ impl Draft<'_, '_> {
             }
             if self.is_html(scope, next, &["p", "div"]) {
                 nodes.pop_front();
-                let item = self.set_tag_name(scope, next, "li")?;
-                let dir = self.ask(scope, |t| t.arena.get(item).and_then(|n| n.plain_attr("dir")).map(|dir| dir.encode_utf16().collect()));
-                directed.push((item, dir));
-                items.push(item);
+                // (…each line of it an item: Chrome, Firefox, where the draft makes one of them all)
+                for line in self.lines_apart(scope, next)? {
+                    let item = self.set_tag_name(scope, line, "li")?;
+                    let dir = self.ask(scope, |t| t.arena.get(item).and_then(|n| n.plain_attr("dir")).map(|dir| dir.encode_utf16().collect()));
+                    directed.push((item, dir));
+                    items.push(item);
+                }
             } else if self.ask(scope, |t| t.is_html(next, &["li", "ol", "ul"]) || t.parent_is_html(next, &LISTS) && t.is_between_items(next)) {
                 // (…what is between the items of a list among them)
                 nodes.pop_front();
@@ -406,6 +409,39 @@ impl Draft<'_, '_> {
             self.fix_disallowed_ancestors(scope, list)?;
         }
         Some(())
+    }
+    // `block` split into one of each line that a `<br>` right in it ends, but where it holds blocks: the blocks, those `<br>`s gone
+    // but the ones that are all of their line.
+    fn lines_apart(&mut self, scope: &mut Scope<'_, '_>, block: NodeId) -> Option<Vec<NodeId>> {
+        let children = self.children(scope, block);
+        let (ending, starts) = self.ask(scope, |t| {
+            let (mut ending, mut starts) = (Vec::new(), Vec::new());
+            if children.iter().any(|&c| t.is_html(c, &["br"])) && children.iter().all(|&c| t.is_inline(c) || !t.arena.is_element(c)) {
+                // (…whether the line shows something, and the `<br>` that ended the one before it, where nothing yet follows it)
+                let (mut shown, mut ended): (bool, Option<NodeId>) = (false, None);
+                for &child in &children {
+                    let br = t.is_html(child, &["br"]);
+                    if !br && !t.is_visible(child) {
+                        continue;
+                    }
+                    starts.extend(ended.take().and_then(|at| t.arena.sibling(at, 1)));
+                    if br {
+                        ending.extend(shown.then_some(child));
+                        ended = Some(child);
+                    }
+                    shown = !br;
+                }
+            }
+            (ending, starts)
+        });
+        let mut lines = Vec::new();
+        for start in starts {
+            self.part(scope, block, start)?;
+            lines.extend(self.sibling(scope, block, -1));
+        }
+        lines.push(block);
+        ending.into_iter().try_for_each(|br| self.remove(scope, br))?;
+        Some(lines)
     }
     // ── indentation ──────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -594,6 +630,27 @@ impl Draft<'_, '_> {
         }
         Some(())
     }
+    // The first item of a list, out of it: into the list that is in, or on a line of its own there.
+    pub(crate) fn out_of_list(&mut self, scope: &mut Scope<'_, '_>, item: NodeId) -> Option<()> {
+        let values = self.record_values(scope, &[item]);
+        let (first, _) = self.with_blank_edges(scope, item, item)?;
+        let list = self.parent(scope, item)?;
+        let (_, last) = self.with_blank_edges(scope, item, item)?;
+        let last = if self.sibling(scope, last, 1).is_none() { last } else { item };
+        let children = self.children(scope, list);
+        let at = |node: NodeId| children.iter().position(|&c| c == node);
+        self.split_parent(scope, &children[at(first)?..=at(last)?])?;
+        self.restore_values(scope, &values)?;
+        self.fix_disallowed_ancestors(scope, item).map(|_| ())
+    }
+    // The line of `first`, out of the quotation it is in, the white space before it there gone.
+    pub(crate) fn out_of_quotation(&mut self, scope: &mut Scope<'_, '_>, first: NodeId) -> Option<()> {
+        while let Some(blank) = self.sibling(scope, first, -1) {
+            self.remove(scope, blank)?;
+        }
+        let nodes: Vec<NodeId> = std::iter::successors(Some(first), |&n| realm(scope, self.edit.cid).sibling(n, 1)).collect();
+        self.outdent_nodes(scope, &nodes)
+    }
     // Whether `node` is what a list holds, but another list.
     fn is_item(&mut self, scope: &mut Scope<'_, '_>, node: NodeId) -> bool {
         !self.is_html(scope, node, &LISTS) && self.parent(scope, node).is_some_and(|p| self.is_html(scope, p, &LISTS))
@@ -675,6 +732,11 @@ impl Draft<'_, '_> {
             let holder = |&n: &NodeId| Some((n, std::iter::once(n).chain(t.ancestors(n)).find(|&a| t.is_html(a, &[name]) && t.is_editable(a))?));
             nodes.iter().filter_map(holder).collect()
         });
+        // (…those of the lines right in the host)
+        let host = self.edit.host;
+        let bare: HashSet<NodeId> = self.ask(scope, |t| {
+            nodes.iter().copied().filter(|&n| t.arena.parent_of(n) == Some(host) && !t.is_single_line_container(n)).collect()
+        });
         let values = self.record_values(scope, &nodes);
         // (…a line's together, where the draft has each node on its own, a line of its own then: Chrome, Firefox)
         let mut lines = VecDeque::from(nodes.clone());
@@ -724,6 +786,12 @@ impl Draft<'_, '_> {
             let same = |t: &mut Terms<'_>, n: NodeId| made.contains(&(n, was)) && t.is_html(n, &[name]);
             let block = self.wrap(scope, &lines, same, |d, scope| Some(Some(d.element(scope, name))))?;
             if let Some(block) = block {
+                // (…the comments before a line that was in no element left out of it: Chrome, Firefox)
+                let children = if bare.contains(&first) { self.children(scope, block) } else { Vec::new() };
+                let comments = self.ask(scope, |t| children.iter().take_while(|&&n| t.is_comment(n)).count());
+                for &comment in children[..comments].iter().filter(|_| comments < children.len()) {
+                    self.insert_before(scope, comment, block)?;
+                }
                 let block = self.fix_disallowed_ancestors(scope, block)?;
                 made.extend(joins.then_some((block, was)));
             } else {

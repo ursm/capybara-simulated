@@ -151,11 +151,16 @@ impl Overrides {
             }
         }
     }
-    // Every one, as what a command is told to make of its style: a font's first, the element it makes round the others'
-    // (`<font color><b>`: Chrome, Firefox and the draft's tests), but a background's last of them.
+    // Every one, as what a command is told to make of its style: a link first, round all else, its own colour known to a
+    // colour (the draft); then a font's, the element it makes round the others' (`<font color><b>`: Chrome, Firefox and the
+    // draft's tests), but a background's last of them.
     pub(crate) fn all(&self) -> Vec<(Style, Override)> {
         let mut values: Vec<_> = self.values.iter().map(|(style, value)| (*style, Override::Value(value.clone()))).collect();
-        values.sort_by_key(|(style, _)| *style == Style::Background);
+        values.sort_by_key(|(style, _)| match style {
+            Style::Link => 0,
+            Style::Background => 2,
+            _ => 1,
+        });
         values.extend(self.states.iter().map(|&(style, state)| (style, Override::State(state))));
         values
     }
@@ -526,9 +531,11 @@ impl Terms<'_> {
         }
         false
     }
-    // "A formattable node is an editable visible node that is either a Text node, an img, or a br."
+    // "A formattable node is an editable visible node that is either a Text node, an img, or a br." — and a `<textarea>`, none
+    // of whose text is (Chrome, Firefox).
     pub(crate) fn is_formattable(&mut self, id: NodeId) -> bool {
-        (self.is_text(id) || self.is_html(id, &["img", "br"])) && self.is_editable(id) && self.is_visible(id)
+        let shown = self.is_text(id) && !self.parent_is_html(id, &["textarea"]);
+        (shown || self.is_html(id, &["img", "br", "textarea"])) && self.is_editable(id) && self.is_visible(id)
     }
 
     // "A node node is contained in a live range range if node's root is range's root, and (node, 0) is after range's
@@ -890,7 +897,17 @@ impl Terms<'_> {
         let is_mixed = [("ol", "ul"), ("ul", "ol")].into_iter().any(|(list, other)| {
             nodes.iter().all(|&n| self.is_html(n, &["li"]) && self.parent_is_html(n, &[list])) && nodes.iter().any(|&n| self.has_descendant(n, |q, d| q.is_html(d, &[other])))
         });
-        if is_mixed { "none" } else { self.list_state(range) }
+        if is_mixed {
+            return "none";
+        }
+        let state = self.list_state(range);
+        // (…nor where it ends in no list, right at the start of a block the commands leave out of it: Chrome, Firefox)
+        let past = matches!(state, "ol" | "ul") && self.without_line_start(range).1 != range.1 && self.list_state((range.1, range.1)) == "none";
+        match state {
+            "ol" if past => "mixed ol",
+            "ul" if past => "mixed ul",
+            _ => state,
+        }
     }
     // `id`, or the lists it holds where it is a list of nothing else.
     fn lists_of(&self, id: NodeId) -> Vec<NodeId> {

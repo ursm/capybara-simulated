@@ -50,6 +50,52 @@ RSpec.describe 'the lines Delete and Enter work on' do
     expect(after_keys(session, "<p>a#{INLINE_ISLAND} </p>{}", :backspace)).to eq('<p>a^</p>')
   end
 
+  # (…measured 2027-01-01)
+  it 'hears no `input` of a key that deletes nothing, but of one over a selection' do
+    session.execute_script("window.heard = []; ['beforeinput', 'input'].forEach((type) => e.addEventListener(type, () => heard.push(type)));")
+    expected = {
+      ['<p>[]abc</p>', :backspace]                                                  => %w[beforeinput],
+      ['<p>abc[]</p>', :delete]                                                     => %w[beforeinput],
+      ['<table><tbody><tr><td>a</td><td>[]b</td></tr></tbody></table>', :backspace] => %w[beforeinput],
+      ['<ul><li contenteditable="false">b</li><li>[]a</li></ul>', :backspace]       => %w[beforeinput],
+      ['<p>a[]bc</p>', :backspace]                                                  => %w[beforeinput input],
+      ['<p>a[</p><p>]bc</p>', :backspace]                                           => %w[beforeinput input]
+    }
+    heard = expected.to_h {|(markup, key), _|
+      session.execute_script('heard.length = 0;')
+      after_keys(session, markup, key)
+      [[markup, key], session.evaluate_script('heard')]
+    }
+    expect(heard).to eq(expected)
+  end
+
+  # (…Firefox and the draft, 2027-01-02, where Chrome removes the `<b>`, as both do in any other host)
+  it 'leaves the style of a line it empties in a host of plain text, for what is typed there later' do
+    session.execute_script("e.contentEditable = 'plaintext-only';")
+    expect(after_keys(session, '<p><b>a[]</b></p><p>b</p>', :backspace, :down, :up, 'q')).to eq('<p><b>q^</b></p><p>b</p>')
+    expect(after_keys(session, '<p>x<b>a[]</b></p>', :backspace)).to eq('<p>x^</p>')
+    session.execute_script("e.contentEditable = 'true';")
+    expect(after_keys(session, '<p><b>a[]</b></p><p>b</p>', :backspace, :down, :up, 'q')).to eq('<p>q^</p><p>b</p>')
+  end
+
+  # (…Firefox and the draft, 2027-01-01, where Chrome breaks the line beside the link)
+  it 'breaks a line in the link it is at the end of, and types after it out of it' do
+    expect(after_keys(session, '<p><a href="x">foo[]</a>bar</p>', %i[shift enter], 'q')).to eq('<p><a href="x">foo<br></a>q^bar</p>')
+  end
+
+  # (…the draft, 2027-01-01, where Chrome breaks the quotation in two and Firefox puts a `<br>` in it)
+  it 'keeps the lines of a quotation in it, each in a block' do
+    expect(after_keys(session, '<blockquote>ab[]</blockquote><ul><li>x</li></ul>', :enter, 'q', :enter, :enter, 'r')).to eq(
+      '<blockquote><div>ab</div><div>q</div><div><br></div><div>r^</div></blockquote><ul><li>x</li></ul>'
+    )
+  end
+
+  # (…Firefox and the draft, 2027-01-01, where Chrome joins the two lines)
+  it 'takes a line out of its quotation, then joins it, as Backspace is pressed at its start' do
+    expect(after_keys(session, 'foo<blockquote><p>[]bar</p></blockquote>', :backspace)).to eq('foo<p>^bar</p>')
+    expect(after_keys(session, 'foo<blockquote><p>[]bar</p></blockquote>', :backspace, :backspace)).to eq('foo^bar')
+  end
+
   # Input Events' target range of a deletion: the end of a selection between nodes is in the text before it, not in one after it.
   it 'tells a deletion the end of a selection in no text after it' do
     session.execute_script(<<~JS)

@@ -247,8 +247,15 @@ impl Draft<'_, '_> {
                 }
                 if simple {
                     // (…the rest left in it, as the page wrote it: `<em>b[a]r</em>`, made no italic, is
-                    // `<em>b</em>a<em>r</em>`)
-                    self.split_parent(scope, &[target])?;
+                    // `<em>b</em>a<em>r</em>` — but for what shows nothing at its edge, none of a rest: `<sup>[bar]<br></sup>`,
+                    // the draft, Chrome, where Firefox leaves the `<br>` in it; a link keeps it: Chrome)
+                    let at = children.iter().position(|&c| c == target)?;
+                    let out = self.ask(scope, |t| {
+                        let mut hidden = |nodes: &[NodeId]| style != Style::Link && nodes.iter().all(|&n| !t.is_visible(n));
+                        let (before, after) = (hidden(&children[..at]), hidden(&children[at + 1..]));
+                        (if before { 0 } else { at })..(if after { children.len() } else { at + 1 })
+                    });
+                    self.split_parent(scope, &children[out])?;
                     continue;
                 }
                 self.clear_value(scope, ancestor, style)?;
@@ -289,7 +296,9 @@ impl Draft<'_, '_> {
             }
             let says = |t: &mut Terms<'_>, n: NodeId| {
                 let specified = t.specified_value(n, style);
-                t.is_html(n, &[tag]) && t.is_simple_modifiable(n) && t.equivalent(style, specified.as_deref(), Some(value)) && holds(t, n)
+                // (…nor, for its value, in a `<span>` that says it with its style: Firefox and the draft, where Chrome has one beside it)
+                let styled = style.property().is_some() && t.is_html(n, &["span"]);
+                (styled || t.is_html(n, &[tag])) && t.is_simple_modifiable(n) && t.equivalent(style, specified.as_deref(), Some(value)) && holds(t, n)
             };
             self.wrap_beside(scope, node, says)?;
         }
@@ -430,7 +439,9 @@ impl Draft<'_, '_> {
         }
         self.split_ends(scope)?;
         let range = self.range();
-        let elements = self.ask(scope, |t| t.effectively_in(range, |t, n| t.arena.is_element(n) && t.is_editable(n)));
+        // (…a link that goes there already, `create_link`, left as it is where it has nothing but its address)
+        let linked = |t: &mut Terms<'_>, n: NodeId| style == Style::Link && value.is_some() && t.is_simple_modifiable(n) && t.specified_value(n, style).as_deref() == value;
+        let elements = self.ask(scope, |t| t.effectively_in(range, |t, n| t.arena.is_element(n) && t.is_editable(n) && !linked(t, n)));
         // (…all of it in `<font>`s that say the size left as it is, Chrome and Firefox — by its number: 4 over a `+1` is
         // written, the draft, Firefox)
         let sized = |t: &mut Terms<'_>, n: NodeId| {
@@ -446,13 +457,17 @@ impl Draft<'_, '_> {
             self.clear_value(scope, element, style)?;
         }
         let range = self.range();
+        let css = self.css;
         let nodes = self.ask(scope, |t| {
             let formattable = t.formattable_in(range);
             // (…in an element the selection is in, all of what it holds, rather than round it: `<i>[foo]</i>`, made bold, is
             // `<i><b>foo</b></i>`, Chrome, Firefox and the draft's tests)
             let inside = |t: &Terms<'_>, n: NodeId| t.arena.is_element(n) && [range.0 .0, range.1 .0].iter().any(|&end| t.arena.is_inclusive_ancestor(n, end));
             let round = |t: &Terms<'_>, n: NodeId| formattable.iter().all(|&f| t.arena.is_inclusive_ancestor(n, f));
-            t.effectively_in(range, |t, n| t.is_editable(n) && !(value.is_some() && inside(t, n) && round(t, n)))
+            // (…but a line under or through the text round an element whose style draws another: Firefox, the draft; where styles are
+            // asked for, in it: both)
+            let drawn = |t: &mut Terms<'_>, n: NodeId| !css && matches!(style, Style::Underline | Style::Strike) && !t.inline_value(n, "text-decoration-line").is_empty();
+            t.effectively_in(range, |t, n| t.is_editable(n) && !(value.is_some() && inside(t, n) && round(t, n) && !drawn(t, n)))
         });
         let covered: HashSet<NodeId> = nodes.iter().copied().collect();
         // (…the elements coloured with what is beside them)
@@ -567,17 +582,28 @@ impl Draft<'_, '_> {
             return Some(());
         }
         // (…what the selection leaves of a link to where it was, as in both engines, where the draft has all of it to the new
-        // place: Chrome's split round the selection, Firefox leaving the whole link alone)
+        // place: Chrome's split round the selection, Firefox leaving the whole link alone — and one it takes all the text of,
+        // however deep, to the new place as it is: the draft, Firefox)
         let mut across = false;
         if at != end {
             self.split_ends(scope)?;
             let range = self.range();
             let (nodes, parts) = self.ask(scope, |t| {
                 let nodes = t.formattable_in(range);
+                let taken: HashSet<NodeId> = nodes.iter().copied().collect();
+                let mut asked: Option<(NodeId, bool)> = None;
+                let mut whole = |t: &mut Terms<'_>, link| match asked {
+                    Some((of, whole)) if of == link => whole,
+                    _ => {
+                        let all = t.formattable_in(((link, 0), (link, t.length(link)))).iter().all(|shown| taken.contains(shown));
+                        asked = Some((link, all));
+                        all
+                    }
+                };
                 let mut parts = nodes.clone();
                 parts.retain(|&n| {
                     let link = t.link_round(n);
-                    link.is_some_and(|link| !t.is_effectively_contained(link, range) && t.specified_value(link, Style::Link).as_ref() != Some(&value))
+                    link.is_some_and(|link| !t.is_effectively_contained(link, range) && !whole(t, link) && t.specified_value(link, Style::Link).as_ref() != Some(&value))
                 });
                 (nodes, parts)
             });
@@ -749,7 +775,12 @@ impl Draft<'_, '_> {
     pub(crate) fn restore_overrides(&mut self, scope: &mut Scope<'_, '_>, recorded: &Overrides) -> Option<()> {
         let range = self.range();
         let formats = !self.ask(scope, |t| t.formattable_in(range)).is_empty();
-        for (style, over) in recorded.all() {
+        let mut all = recorded.all();
+        if self.css {
+            // (…a style's size in the `<sub>` or `<sup>` whose own it would be less: Chrome, Firefox have the size asked for)
+            all.sort_by_key(|(style, _)| *style == Style::Size);
+        }
+        for (style, over) in all {
             let range = self.range();
             let value = self.ask(scope, |t| {
                 let node = t.formattable_in(range).first().copied().unwrap_or(range.0 .0);

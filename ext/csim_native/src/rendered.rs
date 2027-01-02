@@ -1388,6 +1388,14 @@ pub(crate) fn is_atomic_inline(arena: &RealmArena, id: NodeId) -> bool {
         matches!(display.outside(), DisplayOutside::Inline) && matches!(display.inside(), DisplayInside::FlowRoot | DisplayInside::Flex | DisplayInside::Grid | DisplayInside::Table)
     })
 }
+// Has `id` a border or padding, what gives an empty inline element's line a box (CSS 2.1 §9.4.2)?
+pub(crate) fn has_edges(arena: &RealmArena, id: NodeId) -> bool {
+    primary_style(arena, id).is_some_and(|s| {
+        let p = s.get_padding();
+        let padded = [&p.padding_top, &p.padding_right, &p.padding_bottom, &p.padding_left].iter().any(|w| w.0.to_length().is_none_or(|l| l.px() != 0.0));
+        padded || crate::walk::used_borders(&s).iter().any(|&w| w > 0.0)
+    })
+}
 // Is `id` floated — a flex or grid item is not, whatever its `float` — or absolutely positioned?
 pub(crate) fn leaves_flow(arena: &RealmArena, id: NodeId) -> bool {
     let floated = || primary_style(arena, id).is_some_and(|s| s.get_box().clone_float() != style::computed_values::float::T::None);

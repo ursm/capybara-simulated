@@ -1617,8 +1617,7 @@ impl KeyGesture {
             // Home / End and the arrows move the caret (`motion`: Control a word's or the whole text's, Shift extending
             // the selection — Chrome on Linux) — no beforeinput, no input — where the bindings place it; then the edit,
             // the engine's (editing_insert.rs, editing_delete.rs, text_selection.rs), and `input` where it changed
-            // something — an editing host's whatever it did, as WPT input-events-typing holds it (Chrome fires none
-            // where there was nothing to delete); a keystroke `maxlength` or a number field's text refuses none (Chrome).
+            // something (Chrome, Firefox); a keystroke `maxlength` or a number field's text refuses none (Chrome).
             PressAt::Edit => {
                 p.blocked |= yes;
                 p.at = PressAt::Commit;

@@ -352,6 +352,20 @@
   a selection of a comment alone changes nothing. A comment beside what they make a list of stays outside it.
   The selection stays on the items it was on, one that ended right after the list too, and a comment before a `<br>` makes no empty item.
 - Backspace or Delete over a selection that holds nothing collapses it, so that the next one deletes: it did nothing, however often.
+- **Backspace at the start of a line that is alone in a quotation or a nested list takes it out of that first**, and joins it to the line
+  before when pressed again, as in Firefox.
+- **Enter in a `<blockquote>`, a `<section>` or another such block with bare text makes paragraphs in it**, where it broke the block in two;
+  and at the end of a line that ends in a link the new line has none of the elements round that link.
+- Shift + Enter at a link's edge breaks the line in the link, and what is typed next is out of it. One over a whole `<b>` stays in it.
+- Deleting the last of a bold line in a `contenteditable="plaintext-only"` host leaves its `<b>`, so that what is typed there later is bold.
+- A Backspace or a Delete that deletes nothing fires `beforeinput` alone, with no `input`.
+- `insertOrderedList` and `insertUnorderedList` make an item of each line of a `<p>` or a `<div>` broken by `<br>`s, and their state is
+  false for a selection that ends at the start of the block after the list.
+- `execCommand` does nothing, and returns false, where the selection ends in a `contenteditable="false"` element.
+- `execCommand('cut')` with nothing selected in a text control or an editing host returns true.
+- `execCommand('createLink')` over all the text of a link gives that link the address; with `styleWithCSS`, a style joins the `<span>` beside
+  it that has it; `formatBlock` leaves the comments before a line out of the block; and typing over a selection of several blocks keeps
+  the styles of the text it joins.
 
 ### Navigation
 

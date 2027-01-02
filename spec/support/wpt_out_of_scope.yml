@@ -175015,6 +175015,26 @@ editing/other/exec-command-with-text-editor.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+- name: 'In <input type="text">, execCommand("cut", false, null), ab[]c): execCommand()
+    should return false'
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: 'In <input type="text"> in contenteditable, execCommand("cut", false, null),
+    ab[]c): execCommand() should return false'
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: 'In <textarea>, execCommand("cut", false, null), ab[]c): execCommand() should
+    return false'
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: 'In <textarea> in contenteditable, execCommand("cut", false, null), ab[]c):
+    execCommand() should return false'
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 editing/other/exec-command-without-editable-element.tentative.html:
 - name: 'ChildDocument.execCommand(copy, false, null) with a[b]c: checking event on
     executed document'
@@ -178069,6 +178089,29 @@ editing/run/bold.html:
     for command is not null, clear the value of current ancestor". Chrome 159.0.8154.112
     and Firefox 162.0.2 both split the element there is, rather than making others
     of the style, as the driver does: "foob<b>ar</b>baz". CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","true"],["bold",""]] "<p>[foo</p> <p>bar]</p>" queryCommandState("stylewithcss")
+    before'
+  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
+    the test asks for the state, and the test expects false. The execCommand draft''s
+    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
+    CLAUDE.md rule 1, case 5.'
+- name: '[["stylewithcss","false"],["bold",""]] "ab[c<span contenteditable=\"false\">d]ef</span>":
+    execCommand("bold", false, "") return value'
+  reason: 'The test has a command run up to a point in a `contenteditable=false` element.
+    The execCommand draft: the commands "are enabled if the active range is not null,
+    its start node is either editable or an editing host, [...] its end node is either
+    editable or an editing host". Firefox 162 returns false and changes nothing, as
+    the draft and the driver do; Chrome 159 returns true and makes the text before
+    the element bold (measured 2027-01-02). CLAUDE.md rule 1, case 5.'
+- name: '[["stylewithcss","false"],["bold",""]] "ab[c<span contenteditable=\"false\">d]ef</span>"
+    compare innerHTML'
+  reason: 'The test has a command run up to a point in a `contenteditable=false` element.
+    The execCommand draft: the commands "are enabled if the active range is not null,
+    its start node is either editable or an editing host, [...] its end node is either
+    editable or an editing host". Firefox 162 returns false and changes nothing, as
+    the draft and the driver do; Chrome 159 returns true and makes the text before
+    the element bold (measured 2027-01-02). CLAUDE.md rule 1, case 5.'
 editing/run/delete.html:
 - name: '[["defaultparagraphseparator","div"],["delete",""]] "<ol><li><p>foo</ol><p>{}<br></p><ol><li>bar</ol>"
     compare innerHTML'
@@ -178514,6 +178557,14 @@ editing/run/delete.html:
     true, otherwise false", which the page has set to true before it asks. Chrome
     159 says true, as the driver does; Firefox 162 false (measured 2027-01-02). Where
     the two differ the text decides (CLAUDE.md rule 1, case 5).'
+editing/run/fontname.html:
+- name: '[["stylewithcss","true"],["fontname","sans-serif"]] "<p>[foo</p> <p>bar]</p>"
+    queryCommandState("stylewithcss") before'
+  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
+    the test asks for the state, and the test expects false. The execCommand draft''s
+    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
+    CLAUDE.md rule 1, case 5.'
 editing/run/fontsize.html:
 - name: '[["fontsize","1."]] "foo[bar]baz" compare innerHTML'
   reason: 'The execCommand draft: "If value is not a valid floating point number,
@@ -178641,12 +178692,26 @@ editing/run/fontsize.html:
     span with styles asked for. Chrome 159 and Firefox 162 leave a `<font>` of that
     size as it is: both give "foo<font size="4">bar</font>baz", as the driver has
     it. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","true"],["fontsize","4"]] "<p>[foo</p> <p>bar]</p>" queryCommandState("stylewithcss")
+    before'
+  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
+    the test asks for the state, and the test expects false. The execCommand draft''s
+    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
+    CLAUDE.md rule 1, case 5.'
 editing/run/forecolor.html:
 - name: '[["forecolor","currentColor"]] "foo[bar]baz": execCommand("forecolor", false,
     "currentColor") return value'
   reason: 'The execCommand draft: "If value is still not a valid CSS color, or if
     it is currentColor, return false". Chrome 159.0.8154.112 and Firefox 162.0.2 both
     take currentColor, as the driver does: true. CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","true"],["forecolor","#0000FF"]] "<p>[foo</p> <p>bar]</p>"
+    queryCommandState("stylewithcss") before'
+  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
+    the test asks for the state, and the test expects false. The execCommand draft''s
+    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
+    CLAUDE.md rule 1, case 5.'
 editing/run/formatblock.html:
 - name: '[["defaultparagraphseparator","div"],["formatblock","<p>"]] "<dl><dt>[foo<dd>bar]</dl>"
     queryCommandIndeterm("formatblock") before'
@@ -178668,6 +178733,13 @@ editing/run/formatblock.html:
     be "div"". Chrome 159.0.8154.112 and Firefox 162.0.2 both answer "p", as the driver
     does. Alike in both (CLAUDE.md rule 1, case 4), and against no text of the draft''s:
     what is expected rests on what an earlier test set.'
+- name: '[["stylewithcss","true"],["defaultparagraphseparator","div"],["formatblock","<p>"]]
+    "<div style=color:blue>[foo]</div>" queryCommandState("stylewithcss") before'
+  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
+    the test asks for the state, and the test expects false. The execCommand draft''s
+    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
+    CLAUDE.md rule 1, case 5.'
 editing/run/forwarddelete.html:
 - name: '[["defaultparagraphseparator","div"],["forwarddelete",""]] "<ol><li><p>foo[</ol><p>bar]<ol><li>baz</ol>"
     compare innerHTML'
@@ -178835,6 +178907,21 @@ editing/run/forwarddelete.html:
     the result". Chrome 159.0.8154.112 and Firefox 162.0.2 both let the text that
     was in the block they join into have its style, on the block, as the driver does:
     "<p style="color:rgb(0, 0, 255)">foobar</p>". CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","true"],["forwarddelete",""]] "foo[]<span style=display:none>bar</span>baz"
+    queryCommandState("stylewithcss") before'
+  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
+    the test asks for the state, and the test expects false. The execCommand draft''s
+    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
+    CLAUDE.md rule 1, case 5.'
+editing/run/hilitecolor.html:
+- name: '[["stylewithcss","true"],["hilitecolor","#00FFFF"]] "<p>[foo</p> <p>bar]</p>"
+    queryCommandState("stylewithcss") before'
+  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
+    the test asks for the state, and the test expects false. The execCommand draft''s
+    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
+    CLAUDE.md rule 1, case 5.'
 editing/run/indent.html:
 - name: '[["indent",""]] "<blockquote><p>foo</blockquote><p>[bar]<blockquote><p>baz</blockquote><p>extra"
     compare innerHTML'
@@ -179006,6 +179093,14 @@ editing/run/indent.html:
     does: "<blockquote style="margin-right:0" dir="ltr"><p>foo</p></blockquote><blockquote><p>bar</p></blockquote><blockquote
     style="margin-right:0" dir="ltr"><p>baz</p></blockquote><p>extra</p>". CLAUDE.md
     rule 1, case 4.'
+- name: '[["stylewithcss","true"],["indent",""]] "<blockquote style=\"margin-right:
+    0\" dir=\"ltr\"><p>foo</blockquote><p>[bar]<blockquote style=\"margin-right: 0\"
+    dir=\"ltr\"><p>baz</blockquote><p>extra" queryCommandState("stylewithcss") before'
+  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
+    the test asks for the state, and the test expects false. The execCommand draft''s
+    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
+    CLAUDE.md rule 1, case 5.'
 editing/run/insert-list-items-in-table-cell.html:
 - name: '[["insertOrderedList",""],["insertOrderedList","1"]] "<div contenteditable=\"true\"><table
     data-start=0 data-end=1><tr><td>fsdf</td><td>fsdf</td></tr><tr><td>gghfg</td><td>fsfg</td></tr></table></div>"
@@ -179195,6 +179290,13 @@ editing/run/inserthorizontalrule.html:
     a thead, tbody, tfoot, tr, th, or td". Chrome 159.0.8154.112 and Firefox 162.0.2
     both delete an element that is not editable, where the selection holds it whole,
     as the driver does: "fo<hr>az". CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","true"],["inserthorizontalrule",""]] "<div><b>foo</b>{<b>bar</b>}<b>baz</b></div>"
+    queryCommandState("stylewithcss") before'
+  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
+    the test asks for the state, and the test expects false. The execCommand draft''s
+    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
+    CLAUDE.md rule 1, case 5.'
 editing/run/inserthtml.html:
 - name: '[["inserthtml","<ol><li>abc</ol>"]] "<ol><li>f[o]o</ol>" compare innerHTML'
   reason: 'The execCommand draft: "Fix disallowed ancestors of each member of descendants".
@@ -179231,6 +179333,29 @@ editing/run/inserthtml.html:
     equal to the active range''s start offset". Chrome 159.0.8154.112 and Firefox
     162.0.2 both leave the line feed, as the driver does: "<div style="white-space:pre">X\n</div>".
     CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","true"],["inserthtml","ab<b>c</b>d"]] "foo[]bar" queryCommandState("stylewithcss")
+    before'
+  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
+    the test asks for the state, and the test expects false. The execCommand draft''s
+    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
+    CLAUDE.md rule 1, case 5.'
+editing/run/insertimage.html:
+- name: '[["stylewithcss","true"],["insertimage","/img/lion.svg"]] "[foo<span style=color:#aBcDeF>bar]</span>baz"
+    queryCommandState("stylewithcss") before'
+  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
+    the test asks for the state, and the test expects false. The execCommand draft''s
+    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
+    CLAUDE.md rule 1, case 5.'
+editing/run/insertlinebreak.html:
+- name: '[["stylewithcss","true"],["insertlinebreak",""]] "<p>[foo<span style=color:#aBcDeF>bar]</span>baz"
+    queryCommandState("stylewithcss") before'
+  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
+    the test asks for the state, and the test expects false. The execCommand draft''s
+    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
+    CLAUDE.md rule 1, case 5.'
 editing/run/insertorderedlist.html:
 - name: '[["defaultparagraphseparator","div"],["insertorderedlist",""]] "<ol><li><div>[foo]</div>bar<li>baz</ol>"
     compare innerHTML'
@@ -179888,6 +180013,31 @@ editing/run/insertparagraph.html:
     true, otherwise false", which the page has set to true before it asks. Chrome
     159 says true, as the driver does; Firefox 162 false (measured 2027-01-02). Where
     the two differ the text decides (CLAUDE.md rule 1, case 5).'
+- name: '[["defaultparagraphseparator","div"],["insertparagraph",""]] "<p><b><a href=foo>foo[]</a></b></p>"
+    compare innerHTML'
+  reason: 'The test has the new paragraph keep the `<b>` round the link that ended
+    the line. The execCommand draft''s insertParagraph: "While new line range''s start
+    offset is the length of its start node and its start node is not a prohibited
+    paragraph child, set its start to (parent of start node, 1 + index of start node)",
+    which leaves nothing of the `<b>` to the new paragraph. Chrome 159 has none in
+    it, as the driver; Firefox 162 keeps it (measured 2027-01-02). CLAUDE.md rule
+    1, case 5.'
+- name: '[["defaultparagraphseparator","p"],["insertparagraph",""]] "<div><b><a href=foo>foo[]</a></b></div>"
+    compare innerHTML'
+  reason: 'The test has the new paragraph keep the `<b>` round the link that ended
+    the line. The execCommand draft''s insertParagraph: "While new line range''s start
+    offset is the length of its start node and its start node is not a prohibited
+    paragraph child, set its start to (parent of start node, 1 + index of start node)",
+    which leaves nothing of the `<b>` to the new paragraph. Chrome 159 has none in
+    it, as the driver; Firefox 162 keeps it (measured 2027-01-02). CLAUDE.md rule
+    1, case 5.'
+- name: '[["insertparagraph",""]] "<ul contenteditable><li>{}<br></ul>" compare innerHTML'
+  reason: The test has the empty item of a list that is its own editing host left
+    where it is. The execCommand draft splits the item out of its list, but "If original
+    parent is not editable or its parent is null, do nothing and abort these steps".
+    Chrome 159 and Firefox 162 both put a block of the default paragraph separator
+    in place of the list, as the driver does (measured 2027-01-02). CLAUDE.md rule
+    1, case 4.
 editing/run/inserttext.html:
 - name: '[["inserttext"," "]] "<div style=white-space:nowrap>foo&nbsp;[]</div>" compare
     innerHTML'
@@ -180576,6 +180726,13 @@ editing/run/italic.html:
     for command is not null, clear the value of current ancestor". Chrome 159.0.8154.112
     and Firefox 162.0.2 both split the element there is, rather than making others
     of the style, as the driver does: "foob<i>ar</i>baz". CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","true"],["italic",""]] "<p>[foo</p> <p>bar]</p>" queryCommandState("stylewithcss")
+    before'
+  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
+    the test asks for the state, and the test expects false. The execCommand draft''s
+    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
+    CLAUDE.md rule 1, case 5.'
 editing/run/justifycenter.html:
 - name: '[["defaultparagraphseparator","div"],["justifycenter",""]] "<div align=center><p>foo</div>
     <p>[bar]</p> <div align=center><p>baz</div>" compare innerHTML'
@@ -182809,6 +182966,13 @@ editing/run/justifycenter.html:
     style="text-align:center">bar</div><p>extra</p>" (Chrome "<div align="center">foo</div><p
     style="text-align:center">bar</p><p>extra</p>", Firefox "<div style="text-align:center">foo</div><div
     style="text-align:center">bar</div><p>extra</p>"). CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifycenter",""]]
+    "foo[]bar<p>extra" queryCommandState("stylewithcss") before'
+  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
+    the test asks for the state, and the test expects false. The execCommand draft''s
+    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
+    CLAUDE.md rule 1, case 5.'
 editing/run/justifyfull.html:
 - name: '[["defaultparagraphseparator","div"],["justifyfull",""]] "<div align=justify><p>foo</div>
     <p>[bar]</p> <div align=justify><p>baz</div>" compare innerHTML'
@@ -184623,6 +184787,13 @@ editing/run/justifyfull.html:
     style="text-align:justify">bar</div><p>extra</p>" (Chrome "<div align="justify">foo</div><p
     style="text-align:justify">bar</p><p>extra</p>", Firefox "<div style="text-align:justify">foo</div><div
     style="text-align:justify">bar</div><p>extra</p>"). CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyfull",""]]
+    "foo[]bar<p>extra" queryCommandState("stylewithcss") before'
+  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
+    the test asks for the state, and the test expects false. The execCommand draft''s
+    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
+    CLAUDE.md rule 1, case 5.'
 editing/run/justifyleft.html:
 - name: '[["defaultparagraphseparator","div"],["justifyleft",""]] "<div align=center><p>[foo<p>bar}</div><p>extra"
     compare innerHTML'
@@ -185535,6 +185706,13 @@ editing/run/justifyleft.html:
     its own alignment, as the driver does, where the draft takes it off: "<span style="text-align:left">foo</span><p>extra</p>"
     (Firefox "<div style="text-align:left"><span style="text-align:left">foo</span></div><p>extra</p>").
     CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyleft",""]]
+    "<center><p>[foo]<p>bar</center><p>extra" queryCommandState("stylewithcss") before'
+  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
+    the test asks for the state, and the test expects false. The execCommand draft''s
+    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
+    CLAUDE.md rule 1, case 5.'
 editing/run/justifyright.html:
 - name: '[["defaultparagraphseparator","div"],["justifyright",""]] "<div align=right><p>foo</div>
     <p>[bar]</p> <div align=right><p>baz</div>" compare innerHTML'
@@ -187328,6 +187506,21 @@ editing/run/justifyright.html:
     there are, by their style or `align`, with no `div` round them, as the driver
     does: "<div dir="rtl" style="text-align:right">foo</div><p>extra</p>". CLAUDE.md
     rule 1, case 4.'
+- name: '[["stylewithcss","true"],["defaultparagraphseparator","div"],["justifyright",""]]
+    "foo[]bar<p>extra" queryCommandState("stylewithcss") before'
+  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
+    the test asks for the state, and the test expects false. The execCommand draft''s
+    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
+    CLAUDE.md rule 1, case 5.'
+editing/run/misc.html:
+- name: '[["stylewithcss","true"]] "foo[bar]baz" queryCommandState("stylewithcss")
+    before'
+  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
+    the test asks for the state, and the test expects false. The execCommand draft''s
+    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
+    CLAUDE.md rule 1, case 5.'
 editing/run/multitest.html:
 - name: '[["backcolor","#00FFFF"],["indent",""],["inserttext","a"]] "foo[]bar" compare
     innerHTML'
@@ -190262,6 +190455,22 @@ editing/run/outdent.html:
     dir="ltr"><p>baz</p></blockquote><p>extra</p>" (Chrome "foobar<br><blockquote
     style="margin-right:0px" dir="ltr"><p>baz</p></blockquote><p>extra</p>"). CLAUDE.md
     rule 1, case 4.'
+- name: '[["stylewithcss","true"],["outdent",""]] "<blockquote style=\"margin-right:
+    0px;\" dir=\"ltr\"><p>foo[bar]</p><p>baz</p></blockquote><p>extra" queryCommandState("stylewithcss")
+    before'
+  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
+    the test asks for the state, and the test expects false. The execCommand draft''s
+    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
+    CLAUDE.md rule 1, case 5.'
+editing/run/removeformat.html:
+- name: '[["stylewithcss","true"],["removeformat",""]] "[foo<b>bar</b>baz]" queryCommandState("stylewithcss")
+    before'
+  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
+    the test asks for the state, and the test expects false. The execCommand draft''s
+    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
+    CLAUDE.md rule 1, case 5.'
 editing/run/strikethrough.html:
 - name: '[["stylewithcss","false"],["strikethrough",""]] "foo<u style=\"text-decoration:
     line-through\">b[a]r</u>baz" compare innerHTML'
@@ -190392,6 +190601,29 @@ editing/run/strikethrough.html:
     style round what is not selected of it, as the driver does: "foo<u style="text-decoration:line-through">b</u>a<u
     style="text-decoration:line-through">r</u>baz" (Firefox "foo<u style="text-decoration:line-through">b</u><u>a</u><u
     style="text-decoration:line-through">r</u>baz"). CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","true"],["strikethrough",""]] "<p>[foo</p> <p>bar]</p>"
+    queryCommandState("stylewithcss") before'
+  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
+    the test asks for the state, and the test expects false. The execCommand draft''s
+    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
+    CLAUDE.md rule 1, case 5.'
+editing/run/subscript.html:
+- name: '[["stylewithcss","true"],["subscript",""]] "<p>[foo</p> <p>bar]</p>" queryCommandState("stylewithcss")
+    before'
+  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
+    the test asks for the state, and the test expects false. The execCommand draft''s
+    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
+    CLAUDE.md rule 1, case 5.'
+editing/run/superscript.html:
+- name: '[["stylewithcss","true"],["superscript",""]] "<p>[foo</p> <p>bar]</p>" queryCommandState("stylewithcss")
+    before'
+  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
+    the test asks for the state, and the test expects false. The execCommand draft''s
+    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
+    CLAUDE.md rule 1, case 5.'
 editing/run/underline.html:
 - name: '[["stylewithcss","false"],["underline",""]] "foo<s style=\"text-decoration:
     underline\">b[a]r</s>baz" compare innerHTML'
@@ -190490,6 +190722,13 @@ editing/run/underline.html:
     for command is not null, clear the value of current ancestor". Chrome 159.0.8154.112
     and Firefox 162.0.2 both split the element there is, rather than making others
     of the style, as the driver does: "foob<u>ar</u>baz". CLAUDE.md rule 1, case 4.'
+- name: '[["stylewithcss","true"],["underline",""]] "<p>[foo</p> <p>bar]</p>" queryCommandState("stylewithcss")
+    before'
+  reason: 'The page has already run `execCommand("styleWithCSS", false, "true")` as
+    the test asks for the state, and the test expects false. The execCommand draft''s
+    styleWithCSS: "State: True if the CSS styling flag is true, otherwise false."
+    Chrome 159 answers true, as the driver does; Firefox 162 false (measured 2027-01-02).
+    CLAUDE.md rule 1, case 5.'
 editing/run/unlink.html:
 - name: '[["unlink",""]] "<a href=http://www.google.com/>foo[bar]baz</a>" compare
     innerHTML'
@@ -209090,10 +209329,6 @@ input-events/input-events-get-target-ranges-backspace.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: Backspace at "<p>[]abc</p>"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: Backspace at "<p>a<span>b</span>[]c</p>"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
@@ -210736,10 +210971,6 @@ input-events/input-events-get-target-ranges-forwarddelete.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: Delete at "<p><img>[]<br></p>"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: Delete at "<p><span>{}</span><br></p><p>abc</p>"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
@@ -210784,15 +211015,7 @@ input-events/input-events-get-target-ranges-forwarddelete.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: Delete at "<p>abc[]</p>"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: Delete at "<p>abc[]<br> def</p>"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Delete at "<p>abc[]<br></p>"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -211456,6 +211679,19 @@ input-events/input-events-range-exceptions.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+input-events/input-events-typing.html:
+- name: It triggers beforeinput and input events on typing DELETE with no pre-existing
+    content
+  reason: The test has an `input` event of a Delete or a Backspace that deletes nothing.
+    UI Events has it dispatched "immediately after the DOM has been updated". Chrome
+    159 and Firefox 162 both fire `beforeinput` alone, as the driver does (measured
+    2027-01-02). CLAUDE.md rule 1, case 4.
+- name: It triggers beforeinput and input events on typing BACK_SPACE with no pre-existing
+    content
+  reason: The test has an `input` event of a Delete or a Backspace that deletes nothing.
+    UI Events has it dispatched "immediately after the DOM has been updated". Chrome
+    159 and Firefox 162 both fire `beforeinput` alone, as the driver does (measured
+    2027-01-02). CLAUDE.md rule 1, case 4.
 intersection-observer/clip-path-animation.html:
 - name: clip-path-animation
   reason: 'Intersection Observer §3.2.7 starts with "container be the containing block
