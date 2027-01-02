@@ -377,7 +377,7 @@ fn starts_in_flow(arena: &RealmArena, id: NodeId, n: &NodeData) -> bool {
     let at_start = |flags: AlignFlags| {
         matches!(
             flags.value(),
-            AlignFlags::AUTO | AlignFlags::NORMAL | AlignFlags::START | AlignFlags::FLEX_START | AlignFlags::STRETCH | AlignFlags::BASELINE | AlignFlags::SPACE_BETWEEN
+            AlignFlags::AUTO | AlignFlags::NORMAL | AlignFlags::START | AlignFlags::FLOW_START | AlignFlags::STRETCH | AlignFlags::BASELINE | AlignFlags::SPACE_BETWEEN
         )
     };
     [b.overflow_x, b.overflow_y] == [Overflow::Visible; 2]

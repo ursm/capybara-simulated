@@ -104,7 +104,7 @@ impl RealmArena {
 
 // The pickers the last flush found to be made or let go of so: whether there was any, and the document is to be flushed
 // again.
-pub(crate) fn settle(engine: &mut StyleEngine, arena: &mut RealmArena) -> bool {
+fn settle_pickers(engine: &mut StyleEngine, arena: &mut RealmArena) -> bool {
     if arena.unsettled_selects.get_mut().is_empty() {
         return false;
     }
@@ -121,7 +121,12 @@ pub(crate) fn settle(engine: &mut StyleEngine, arena: &mut RealmArena) -> bool {
     }
     settled
 }
-// The document styled, every picker its styles ask for in its place (`StyleEngine::flush`).
+// What the styles of a flush ask of the document made so: every picker in its place, and nothing left in the top layer that
+// they don't keep there (`settle_top_layer`) — whether that moved it, and it is to be flushed again.
+pub(crate) fn settle(engine: &mut StyleEngine, arena: &mut RealmArena) -> bool {
+    settle_pickers(engine, arena) | arena.settle_top_layer()
+}
+// The document styled, and settled by its styles (`StyleEngine::flush`).
 pub(crate) fn flush(engine: &mut StyleEngine, arena: &mut RealmArena, now: f64) {
     crate::smil::sync(arena, Some(engine));
     engine.flush(arena, now);

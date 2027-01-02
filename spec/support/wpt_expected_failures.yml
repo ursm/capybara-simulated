@@ -531,11 +531,6 @@ css/css-anchor-position/anchor-transition-eval.html:
 - Transition when the result of anchor-size() changes
 css/css-anchor-position/anchor-transition-name.html:
 - Transition when the dereferenced anchor name changes
-css/css-anchor-position/anchored-transition-display-none-001.html:
-- "== css/css-anchor-position/anchored-transition-display-none-001-ref.html (never
-  ready to capture)"
-css/css-anchor-position/anchored-transition-display-none-002.html:
-- "== css/css-anchor-position/anchored-transition-display-none-002-ref.html"
 css/css-anchor-position/grid-lanes-position-area-basic.html:
 - "== css/css-anchor-position/grid-lanes-position-area-basic-ref.html"
 css/css-anchor-position/position-area-overflow-icb-006-ltr.html:
@@ -620,8 +615,6 @@ css/css-animations/KeyframeEffect-getKeyframes-non-css-animation.html:
   a detached effect to a CSSAnimation
 - KeyframeEffect.getKeyframes() does not synthesize empty keyframes when target has
   no computed style
-css/css-animations/animate-with-color-mix-2.html:
-- animate-with-color-mix-2
 css/css-animations/animate-with-color-mix.html:
 - Animate from color-mix with transparency to legacy rgba
 - Animate from legacy rgb to neutral keyframe with color-mix
@@ -635,19 +628,6 @@ css/css-animations/animation-base-response-005.html:
 - Web animation of color updates registered AccentColor when accent-color is currentcolor
 css/css-animations/animation-important-002.html:
 - "== css/css-animations/animation-important-002-ref.html"
-css/css-animations/display-interpolation.html:
-- 'CSS Transitions with transition: all: property <display> from [block] to [none]
-  at (-1) should be [block]'
-- 'CSS Transitions with transition: all: property <display> from [block] to [none]
-  at (0) should be [block]'
-- 'CSS Transitions with transition: all: property <display> from [block] to [none]
-  at (0.1) should be [block]'
-- 'CSS Transitions with transition: all: property <display> from [block] to [none]
-  at (0.9) should be [block]'
-- 'CSS Transitions: property <display> from [block] to [none] at (-1) should be [block]'
-- 'CSS Transitions: property <display> from [block] to [none] at (0) should be [block]'
-- 'CSS Transitions: property <display> from [block] to [none] at (0.1) should be [block]'
-- 'CSS Transitions: property <display> from [block] to [none] at (0.9) should be [block]'
 css/css-animations/display-none-animation-finished.html:
 - CSS animation keeping display:none element visible finishes without canceling
 - On-demand style flush to display:none after CSS animation reaches end does not cancel
@@ -657,8 +637,6 @@ css/css-animations/parsing/keyframe-selectors.html:
 - "'exit calc(60%)' should be a valid keyframe selector"
 css/css-animations/parsing/keyframes-allowed-properties.html:
 - "@keyframes allows all non-animation properties and animation-timing-function"
-css/css-animations/retarget-animation-style-update.html:
-- Cancelling a retargeted CSSTransition driving overlay updates popover immediately
 css/css-animations/revert-rule-keyframes-dynamic.html:
 - revert-rule in keyframes, reverted-to value changing (standard property)
 css/css-animations/revert-rule-keyframes.html:
@@ -1173,22 +1151,6 @@ css/css-contain/content-visibility/content-visibility-containment-eligibility.ht
 - 'content-visibility: hidden tracks ::scroll-marker box eligibility on layout'
 css/css-contain/content-visibility/content-visibility-svg-gradient-unlock.html:
 - "== css/reference/ref-filled-green-100px-square-only.html"
-css/css-flexbox/getcomputedstyle/flexbox_computedstyle_align-content-flex-end.html:
-- 'flexbox | computed style | align-content: flex-end'
-css/css-flexbox/getcomputedstyle/flexbox_computedstyle_align-content-flex-start.html:
-- 'flexbox | computed style | align-content: flex-start'
-css/css-flexbox/getcomputedstyle/flexbox_computedstyle_align-items-flex-end.html:
-- 'flexbox | computed style | align-items: flex-end'
-css/css-flexbox/getcomputedstyle/flexbox_computedstyle_align-items-flex-start.html:
-- 'flexbox | computed style | align-items: flex-start'
-css/css-flexbox/getcomputedstyle/flexbox_computedstyle_align-self-flex-end.html:
-- 'flexbox | computed style | align-self: flex-end'
-css/css-flexbox/getcomputedstyle/flexbox_computedstyle_align-self-flex-start.html:
-- 'flexbox | computed style | align-self: flex-start'
-css/css-flexbox/getcomputedstyle/flexbox_computedstyle_justify-content-flex-end.html:
-- 'flexbox | computed style | justify-content: flex-end'
-css/css-flexbox/getcomputedstyle/flexbox_computedstyle_justify-content-flex-start.html:
-- 'flexbox | computed style | justify-content: flex-start'
 css/css-flexbox/intrinsic-size/col-wrap-baseline-001.html:
 - ".flex 1"
 - ".flex 2"
@@ -2156,11 +2118,6 @@ css/css-transforms/ttwf-transform-skewx-001.html:
 - "== css/css-transforms/reference/ttwf-reftest-transform-skewx-001.html"
 css/css-transitions/after-change-style-inherited-try-fallback.html:
 - Position fallback correctly applied to after-change style
-css/css-transitions/animations/animate-with-color-mix-variadic.html:
-- Transition from color-mix with one color and currentcolor to legacy rgb
-- Transition from color-mix with three colors and currentcolor to legacy rgb
-- Transition from legacy rgb to color-mix with one color and currentcolor
-- Transition from legacy rgb to color-mix with three colors and currentcolor
 css/css-transitions/animations/animate-with-color-mix.html:
 - Transition from color-mix to legacy rgb
 - Transition from color-mix to srgb
@@ -2395,13 +2352,6 @@ css/css-typed-om/the-stylepropertymap/properties/text-decoration-skip.html:
 - 'Can set ''text-decoration-skip'' to the ''spaces'' keyword: spaces'
 css/css-typed-om/the-stylepropertymap/properties/text-size-adjust.html:
 - 'Can set ''text-size-adjust'' to a percent: -3.14%'
-css/css-typed-om/the-stylepropertymap/properties/touch-action.html:
-- "'touch-action' does not support 'pan-down pinch-zoom pan-right'"
-- "'touch-action' does not support 'pan-x pan-down'"
-- 'Can set ''touch-action'' to the ''pan-down'' keyword: pan-down'
-- 'Can set ''touch-action'' to the ''pan-left'' keyword: pan-left'
-- 'Can set ''touch-action'' to the ''pan-right'' keyword: pan-right'
-- 'Can set ''touch-action'' to the ''pan-up'' keyword: pan-up'
 css/css-typed-om/the-stylepropertymap/properties/transform-style.html:
 - 'Can set ''transform-style'' to the ''auto'' keyword: auto'
 css/css-typed-om/the-stylepropertymap/properties/transition-timing-function.html:
@@ -3506,14 +3456,6 @@ html/browsers/the-window-object/window-properties.https.html:
 html/browsers/the-windowproxy-exotic-object/document-tree-child-browsing-context-name-property-set.sub.html:
 - Cross origin child window's name shadows the second candidate of a same origin iframe
 html/browsers/the-windowproxy-exotic-object/windowproxy-prevent-extensions.html: HARNESS_ERROR
-html/browsers/the-windowproxy-exotic-object/windowproxy-prototype-setting-same-origin-domain.sub.html:
-- 'Same-origin-domain: setting the prototype to an empty object via Reflect.setPrototypeOf
-  should return false'
-- 'Same-origin-domain: setting the prototype to an empty object via __proto__ should
-  throw a TypeError'
-- 'Same-origin-domain: setting the prototype to its original value via Object.setPrototypeOf
-  should not throw'
-- 'Same-origin-domain: the prototype must still be its original value'
 html/browsers/the-windowproxy-exotic-object/windowproxy-prototype-setting-same-origin.html:
 - 'Same-origin: setting the prototype to an empty object via Object.setPrototypeOf
   should throw a TypeError'
@@ -3913,13 +3855,6 @@ html/dom/idlharness.https.html:
   "headingOffset" with the proper type'
 - 'HTMLElement interface: document.createElement("noscript") must inherit property
   "headingReset" with the proper type'
-- 'HTMLMediaElement interface: attribute srcObject'
-- 'HTMLMediaElement interface: document.createElement("audio") must inherit property
-  "srcObject" with the proper type'
-- 'HTMLMediaElement interface: document.createElement("video") must inherit property
-  "srcObject" with the proper type'
-- 'HTMLMediaElement interface: new Audio() must inherit property "srcObject" with
-  the proper type'
 - 'Location interface: stringifier'
 - 'Navigator interface: attribute oscpu'
 - 'Navigator interface: operation taintEnabled()'
@@ -3927,29 +3862,6 @@ html/dom/idlharness.https.html:
   type'
 - 'Navigator interface: window.navigator must inherit property "taintEnabled()" with
   the proper type'
-- 'SVGAElement interface: attribute hash'
-- 'SVGAElement interface: attribute host'
-- 'SVGAElement interface: attribute hostname'
-- 'SVGAElement interface: attribute origin'
-- 'SVGAElement interface: attribute password'
-- 'SVGAElement interface: attribute pathname'
-- 'SVGAElement interface: attribute port'
-- 'SVGAElement interface: attribute protocol'
-- 'SVGAElement interface: attribute search'
-- 'SVGAElement interface: attribute username'
-- VisibilityStateEntry interface object length
-- VisibilityStateEntry interface object name
-- 'VisibilityStateEntry interface: attribute duration'
-- 'VisibilityStateEntry interface: attribute entryType'
-- 'VisibilityStateEntry interface: attribute name'
-- 'VisibilityStateEntry interface: attribute startTime'
-- 'VisibilityStateEntry interface: existence and properties of interface object'
-- 'VisibilityStateEntry interface: existence and properties of interface prototype
-  object'
-- 'VisibilityStateEntry interface: existence and properties of interface prototype
-  object''s "constructor" property'
-- 'VisibilityStateEntry interface: existence and properties of interface prototype
-  object''s @@unscopables property'
 - 'Window interface: internal [[SetPrototypeOf]] method of global platform object
   - setting to a new value via Object.setPrototypeOf should throw a TypeError'
 - 'Window interface: internal [[SetPrototypeOf]] method of global platform object
@@ -4235,16 +4147,12 @@ html/semantics/forms/the-select-element/customizable-select/select-pagedown-page
 - Test with writing-mode:horizontal-tb
 - Test with writing-mode:vertical-lr
 - Test with writing-mode:vertical-rl
-html/semantics/forms/the-select-element/customizable-select/select-picker-exit-animation.html:
-- Top layer exit animations should work on ::picker(select) just like a popover.
 html/semantics/forms/the-select-element/customizable-select/select-picker-icon-content-image.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-picker-icon-content-image-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-highlight.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-highlight-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-target-text.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-target-text-ref.html"
-html/semantics/forms/the-select-element/customizable-select/select-popover-exit-animation.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-popover-exit-animation-ref.html"
 html/semantics/forms/the-select-element/customizable-select/switch-picker-appearance.html:
 - Basic functionality of select picker with appearance:auto
 - Basic functionality of select picker with appearance:none
@@ -4263,10 +4171,6 @@ html/semantics/interactive-elements/the-dialog-element/dialog-light-dismiss-poin
 - Light dismiss on dialog with touch input with pointer capture.
 html/semantics/interactive-elements/the-dialog-element/dialog-light-dismiss-touch.html:
 - Dialog light dismiss should work with touch and not trigger a click event.
-html/semantics/interactive-elements/the-dialog-element/dialog-overlay.html:
-- Opening and closing a modal dialog changes computed overlay to 'auto' and back to
-  'none'
-- dialog computed overlay initially 'none'
 html/semantics/popovers/popover-focus-5.html:
 - Focusing elements inside a popover with a details element inside, and the after
   button adjacent to invoker, using commandfor
@@ -4286,11 +4190,6 @@ html/semantics/popovers/popover-minimum-role.html:
 - Dynamic changes to popover attribute should change the role.
 - The popover attribute, on an element with no implicit role, then the element's role
   instead maps to group.
-html/semantics/popovers/popover-overlay.html:
-- dialog.show() should not put popover dialog in top layer
-- dialog.showModal() should put popover dialog in top layer
-- dialog.showPopover() should put popover dialog in top layer
-- div.showPopover() should put popover div in top layer
 html/semantics/popovers/popover-self-invoke.html:
 - touch on a popover button that is its own target should open it.
 html/semantics/popovers/popover-toggle-source.html:
@@ -4744,88 +4643,6 @@ shadow-dom/event-target-during-activation-behavior.html:
 - Event.target is retargeted during DOMActivate (open)
 shadow-dom/focus-navigation/reading-flow/carousel-grid-order.html:
 - Grid items in carousel should follow grid-order reading flow
-shadow-dom/focus-navigation/reading-flow/flex-flow.html:
-- Flex items in flexbox should follow flex-flow reading flow
-- Flex items in rtl flexbox should follow flex-flow reading flow
-- Flex items in vertical-lr flexbox should follow flex-flow reading flow
-- Flex-flow follows order-modified items with row-reverse and wrap-reverse
-shadow-dom/focus-navigation/reading-flow/flex-visual-fragmentation.html:
-- 'CSS order is honored across fragments: flex-visual reading order follows visual
-  placement, not source order'
-shadow-dom/focus-navigation/reading-flow/flex-visual-order.html:
-- Flex items in row-reverse and vertical-lr flexbox should follow flex-visual reading
-  flow
-- Flex items in row-reverse flexbox should follow flex-visual reading flow
-- Flex items in row-reverse rtl flexbox should follow flex-visual reading flow
-shadow-dom/focus-navigation/reading-flow/grid-auto-flow-reading-order.html:
-- Grid items should follow grid-rows reading flow, but let reading-order can move
-  item's focus order to the top.
-- Grid items should follow reading flow, mix of reading-order and order values.
-shadow-dom/focus-navigation/reading-flow/grid-columns-fragmentation.html:
-- grid-columns follows complete grid columns across three multicol fragments
-shadow-dom/focus-navigation/reading-flow/grid-columns.html:
-- Grid items in grid template columns should follow grid-columns reading flow
-shadow-dom/focus-navigation/reading-flow/grid-order-across-scopes.html:
-- Grid items in shadow host that is a display contents grid item
-shadow-dom/focus-navigation/reading-flow/grid-order-on-shadow-host.html:
-- Grid items in shadow host with delegatesFocus
-- Grid items in shadow host without delegatesFocus
-shadow-dom/focus-navigation/reading-flow/grid-order-pseudo-elements.html:
-- Grid pseudo items are not focusable
-shadow-dom/focus-navigation/reading-flow/grid-order-with-display-contents.html:
-- Grid items are in nested display contents containers.
-- Items in display contents are sorted in same grid container and are placed in the
-  position where their first child resides.
-- Items in display contents are sorted in same grid container and are placed in the
-  position where their first child resides. The display contents have tabindex and
-  should be focusable.
-shadow-dom/focus-navigation/reading-flow/grid-order-with-iframe.html:
-- Grid items are iframes.
-shadow-dom/focus-navigation/reading-flow/grid-order-with-nested-grids.html:
-- Grid items are grid containers.
-- Grid items are not grid containers.
-- Only has grid containers.
-shadow-dom/focus-navigation/reading-flow/grid-order-with-popover.html:
-- Popover is reading-flow item and reading-flow container.
-- Popover is reading-flow item.
-shadow-dom/focus-navigation/reading-flow/grid-order-with-position-absolute.html:
-- Items in position:absolute container are visited at the end of the focus sequence.
-  reading-order can override DOM order.
-- Items that have position:absolute are visited at the end of the focus sequence,
-  in DOM order.
-shadow-dom/focus-navigation/reading-flow/grid-order-with-position-fixed.html:
-- Items in position:fixed container are visited at the end of the focus sequence.
-  reading-order can override DOM order.
-- Items that have position:fixed are visited at the end of the focus sequence, in
-  DOM order.
-shadow-dom/focus-navigation/reading-flow/grid-order-with-slots.html:
-- Slot assigned element is a grid with reading-flow.
-- Slot is a display block inside a grid container.
-- Slot is a display contents inside a grid container.
-- Slot is a grid with reading-flow inside a grid container with reading-flow.
-- Slot is a grid with reading-flow.
-- Slot is inside a grid container with reading-flow.
-- Slot is not inside a shadow host.
-shadow-dom/focus-navigation/reading-flow/grid-order.html:
-- Grid items with `order` property
-- Grid items with `order` property and tabindex. Positive tabindex doesn't reorder
-  reading flow item, but can affect its descendants.
-- Items in display block are not in parent grid container.
-shadow-dom/focus-navigation/reading-flow/grid-rows.html:
-- Grid items in grid template columns should follow grid-rows reading flow
-shadow-dom/focus-navigation/reading-flow/simplified-layout.html:
-- simplified-layout
-shadow-dom/focus-navigation/reading-flow/source-order-valid.html:
-- Block elements. Focus should be in DOM tabindexed-order, but reading-order takes
-  effect.
-- Block inline elements. Focus should be in DOM tabindexed-order, but reading-order
-  takes effect.
-- Flex elements. Focus should be in DOM tabindexed-order, but reading-order takes
-  effect.
-- Flow root elements. Focus should be in DOM tabindexed-order, but reading-order takes
-  effect.
-- Grid elements. Focus should be in DOM tabindexed-order, but reading-order takes
-  effect.
 shadow-dom/focus/focus-slot-box-generated-tabindex-0.html:
 - slot with tabindex=0 that generates a box should be focusable
 shadow-dom/layout-slot-no-longer-assigned.html:
@@ -4908,45 +4725,12 @@ wasm/serialization/module/serialization-via-notifications-api.any.js:
   basic case"
 - "[dedicatedworker] WebAssembly.Module cloning via the Notifications API's data member:
   is interleaved correctly"
-web-animations/animation-model/animation-types/accumulation-per-property-001.html:
-- 'align-content: "flex-end" onto "flex-start"'
-- 'align-content: "flex-start" onto "flex-end"'
-- 'align-items: "flex-end" onto "flex-start"'
-- 'align-items: "flex-start" onto "flex-end"'
-- 'align-self: "flex-end" onto "flex-start"'
-- 'align-self: "flex-start" onto "flex-end"'
 web-animations/animation-model/animation-types/accumulation-per-property-002.html:
 - 'list-style: "outside url("http://localhost/test-2") square" onto "inside url("http://localhost/test-1")
   circle"'
-web-animations/animation-model/animation-types/addition-per-property-001.html:
-- 'align-content: "flex-end" onto "flex-start"'
-- 'align-content: "flex-start" onto "flex-end"'
-- 'align-items: "flex-end" onto "flex-start"'
-- 'align-items: "flex-start" onto "flex-end"'
-- 'align-self: "flex-end" onto "flex-start"'
-- 'align-self: "flex-start" onto "flex-end"'
 web-animations/animation-model/animation-types/addition-per-property-002.html:
 - 'list-style: "outside url("http://localhost/test-2") square" onto "inside url("http://localhost/test-1")
   circle"'
-web-animations/animation-model/animation-types/interpolation-per-property-001.html:
-- align-content uses discrete animation when animating between "flex-start" and "flex-end"
-  with effect easing
-- align-content uses discrete animation when animating between "flex-start" and "flex-end"
-  with keyframe easing
-- align-content uses discrete animation when animating between "flex-start" and "flex-end"
-  with linear easing
-- align-items uses discrete animation when animating between "flex-start" and "flex-end"
-  with effect easing
-- align-items uses discrete animation when animating between "flex-start" and "flex-end"
-  with keyframe easing
-- align-items uses discrete animation when animating between "flex-start" and "flex-end"
-  with linear easing
-- align-self uses discrete animation when animating between "flex-start" and "flex-end"
-  with effect easing
-- align-self uses discrete animation when animating between "flex-start" and "flex-end"
-  with keyframe easing
-- align-self uses discrete animation when animating between "flex-start" and "flex-end"
-  with linear easing
 web-animations/animation-model/animation-types/interpolation-per-property-002.html:
 - list-style uses discrete animation when animating between "inside url("http://localhost/test-1")
   circle" and "outside url("http://localhost/test-2") square" with effect easing
@@ -4955,7 +4739,6 @@ web-animations/animation-model/animation-types/interpolation-per-property-002.ht
 - list-style uses discrete animation when animating between "inside url("http://localhost/test-1")
   circle" and "outside url("http://localhost/test-2") square" with linear easing
 web-animations/animation-model/keyframe-effects/effect-value-iteration-composite-operation.html:
-- iteration composition of discrete type animation (align-content)
 - iteration composition of incompatible calc-size() bases (accumulation skipped at
   0%, allowed at 50%)
 - iteration composition of incompatible clip rects (accumulation skipped at 0%, allowed

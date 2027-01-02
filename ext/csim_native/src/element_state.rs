@@ -228,7 +228,9 @@ impl RealmArena {
         let (at, chain) = &mut self.user_action_chains.borrow_mut()[which];
         if *at != (self.mutations, Some(on)) {
             *at = (self.mutations, Some(on));
-            let above = |&n: &NodeId| if self.in_top_layer(n) { None } else { crate::geometry::flat_parent(self, n) };
+            // (…no such element any more at once, though it is shown there until its `overlay` has transitioned)
+            let top = |n: NodeId| self.has_state(n, STATE_TOP_LAYER | STATE_VIEW_TRANSITION);
+            let above = |&n: &NodeId| if top(n) { None } else { crate::geometry::flat_parent(self, n) };
             chain.clear();
             chain.extend(std::iter::successors(Some(on), above));
         }
@@ -768,7 +770,7 @@ impl RealmArena {
     // it or stacks it, whatever it sits in. Its state bits alone: what `:modal` and `:popover-open` match besides — being
     // connected — they hold too, as an element's removing steps close it or hide it.
     pub(crate) fn in_top_layer(&self, id: NodeId) -> bool {
-        self.has_state(id, STATE_TOP_LAYER | STATE_VIEW_TRANSITION)
+        self.is_layered(id) || self.has_state(id, STATE_VIEW_TRANSITION)
     }
     // …its place there, the bottom one 0 — None for one not in it. (A view transition's tree over them all: CSS View
     // Transitions 1 §3.2.1.)
@@ -1357,21 +1359,30 @@ impl RealmArena {
     // its assigned content inert) — or one a modal dialog blocks: the topmost one shown, where `id` is no flat-tree
     // inclusive descendant of it — the rest of its document is "blocked by a modal dialog". (…a fullscreen element
     // blocks as one does, a popover shown above it too: Chrome and Firefox, measured 2026-12-24, where the Fullscreen
-    // API says nothing.) An inert node is as if absent to the hit test and focus.
+    // API says nothing.) — or one an animation or a transition alone shows, or in one (css-display-4 §2.9: "the element is
+    // inert as long as its display value would compute to none when ignoring the Transitions and Animations cascade
+    // origins"). An inert node is as if absent to the hit test and focus.
     pub(crate) fn is_inert(&self, id: NodeId) -> bool {
         let up = |c: &NodeId| self.get(*c).and_then(|n| n.assigned_slot.filter(|&s| self.get(s).is_some()).or(n.parent).or(n.host));
         let modal = self.topmost_modal();
-        if modal.is_none() && !self.inert_sources {
+        let fading = self.shown_by_animation.borrow();
+        if modal.is_none() && !self.inert_sources && fading.is_empty() {
             return false;
         }
         let mut in_modal = modal.is_none();
         for e in std::iter::successors(Some(id), up) {
             let Some(n) = self.get(e) else { break };
             // (…a customizable select's button, whose slot is an inert one: HTML §15.5.16)
-            if crate::dom::notes_inert(n) || (n.is_html_named("button") && n.assigned_slot.is_some_and(|s| self.picker_of(s).is_some())) {
+            if fading.contains(&e) || crate::dom::notes_inert(n) || (n.is_html_named("button") && n.assigned_slot.is_some_and(|s| self.picker_of(s).is_some())) {
                 return true;
             }
-            in_modal |= Some(e) == modal;
+            // (…what the inert element a modal dialog is in, or one that fades out, is to it is nothing: Chrome, Firefox)
+            if Some(e) == modal {
+                if self.has_state(e, STATE_MODAL) {
+                    return false;
+                }
+                in_modal = true;
+            }
         }
         !in_modal && modal.is_some_and(|m| self.root_of(m) == self.root_of(id) || self.shadow_including_root(m) == self.shadow_including_root(id))
     }

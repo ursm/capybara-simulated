@@ -92,6 +92,27 @@ RSpec.describe 'Focus update steps' do
     expect(session.evaluate_script('document.activeElement.id')).to eq('a')
   end
 
+  # …in a shadow tree too, and among what a slot is given (Firefox 162; Chrome 159 too, but for the rest of what the slot is
+  # given, which it goes past).
+  it 'goes on from where a focused element was removed in a shadow tree or a slot' do
+    buttons = ->(ids) { ids.map {|id| "<button id=#{id}>#{id}</button>" }.join }
+    page = ->(shadow, light = '') { "#{buttons.(%w[p])}<div id=h><template shadowrootmode=open>#{shadow}</template>#{light}</div>#{buttons.(%w[c])}" }
+    walk = lambda {|html, *keys|
+      s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=utf-8><body>#{html}"]] })
+      s.visit '/'
+      s.execute_script("const a = document.getElementById('a') ?? h.shadowRoot.getElementById('a'); a.focus(); a.remove()")
+      s.driver.send_keys(keys)
+      s.evaluate_script('(document.activeElement.shadowRoot?.activeElement ?? document.activeElement).id')
+    }
+    {
+      page.(buttons.(%w[z a b]))                                        => %w[b z],
+      page.('<slot></slot>', buttons.(%w[z a b]))                       => %w[b z],
+      page.("#{buttons.(%w[s])}<slot></slot>#{buttons.(%w[t])}", buttons.(%w[a])) => %w[t s]
+    }.each do |html, (after, before)|
+      expect([walk.(html, :tab), walk.(html, :shift, :tab)]).to eq([after, before]), html
+    end
+  end
+
   # HTML "scroll to the fragment": "Run the focusing steps for target, with the Document's viewport as the fallback
   # target. Move the sequential focus navigation starting point to target." — the link loses the focus, and Tab goes on
   # from the target.

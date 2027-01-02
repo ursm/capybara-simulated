@@ -54,7 +54,9 @@ dialog {
   background-color: Canvas;
   color: CanvasText;
 }
-dialog:modal {
+/* (…one closed too, for as long as a transition of `overlay` keeps it in the top layer: Chrome, where HTML's rule is
+   `dialog:modal`'s alone, and the dialog would fade away somewhere else) */
+dialog:modal, dialog:-servo-leaving-top-layer {
   position: fixed;
   overflow: auto;
   inset-block: 0;
@@ -65,11 +67,13 @@ dialog:modal {
   visibility: visible;
   user-select: text;
 }
-/* (CSS Positioned Layout 4 §3.1: an element in the top layer — a modal dialog, a showing popover — and its ::backdrop
-   take an absolute position where they declare no other, and a `display: contents` one a box: the style engine's
-   adjustment of an internal property only this sheet can set, as Firefox's sheet sets its `-moz-top-layer` — but for the
-   root made fullscreen, laid out as it was) */
-:modal:not(:root), :popover-open, :modal::backdrop, :popover-open::backdrop, ::picker(select):popover-open { -servo-top-layer: top !important; }
+/* (CSS Positioned Layout 4 §3.4, whose `* { overlay: none !important; }` the cascade does: stylo's `apply_one_longhand`.
+   §3.1: an element in the top layer — a modal dialog, a showing popover — and its ::backdrop take an absolute position where
+   they declare no other, and a `display: contents` one a box: the style engine's adjustment, by `overlay` and for a
+   backdrop, whose `overlay` is `none`, by an internal property only this sheet can set — but for the root made fullscreen,
+   laid out as it was) */
+:modal, :popover-open, ::picker(select):popover-open { overlay: auto !important; }
+:modal::backdrop, :popover-open::backdrop, :-servo-leaving-top-layer::backdrop { -servo-top-layer: top !important; }
 /* (Fullscreen API, "User-agent level style sheet defaults") */
 *|*:not(:root):fullscreen {
   position: fixed !important;
@@ -108,7 +112,7 @@ dialog:popover-open { display: block; }
   color: CanvasText;
   background-color: Canvas;
 }
-:popover-open::backdrop {
+:popover-open::backdrop, [popover]:-servo-leaving-top-layer::backdrop {
   pointer-events: none !important;
   background-color: transparent;
 }

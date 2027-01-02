@@ -8756,9 +8756,11 @@ module Capybara
       def window_realm_response(realm) = @window_responses&.[](realm) || ABOUT_BLANK_RESPONSE
       private def window_document_responded(realm, response) = (@window_responses ||= {})[realm] = response
       # The window manager's focus: given to the window of realm `realm` (nil: the page's) as the driver switches to it,
-      # or taken from this isolate's windows for one of another (focus_update.rs `systemFocusHere` / `systemFocusAway`).
+      # or taken from this isolate's windows for one of another (focus_update.rs `systemFocusHere` / `systemFocusAway`);
+      # and whether one of them has it.
       def take_system_focus(realm = nil) = @runtime.realm_call(realm, 'systemFocusHere')
       def lose_system_focus              = @runtime.realm_call(nil, 'systemFocusAway')
+      def system_focus?                  = !@runtime.realm_call(nil, 'focusChain').empty?
       def set_window_realm_viewport(realm, w, h)
         invalidate_find_cache
         @runtime.realm_call(realm, 'setViewport', w.to_i, h.to_i)

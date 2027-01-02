@@ -163847,17 +163847,6 @@ css/css-transforms/transform-singular-001.html:
     zero, so css-transforms says the element and its content do not get displayed
     — and the reference is an EMPTY document. Both sides being white is the assertion,
     not a painter that drew neither.'
-css/css-transitions/CSSTransition-not-canceling.tentative.html:
-- name: 'Setting "display: none" with "display" set to transition using "display 100s
-    allow-discrete" does not cancel running transitions'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: 'Setting "display: none" with "display" set to transition using "display 100s,
-    all allow-discrete 100s" does not cancel running transitions'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 css/css-transitions/color-mix-interrupted-transition-serialization.tentative.html:
 - name: Typed OM serializes an overshooting step in an interrupted currentcolor transition
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -163871,11 +163860,6 @@ css/css-transitions/color-mix-interrupted-transition-serialization.tentative.htm
 css/css-transitions/display-none-cancels-finished-transition.tentative.html:
 - name: A finished CSS Transition is cancelled without an event when its element becomes
     display:none
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-css/css-transitions/display-none-exit-transition-not-cancelled.tentative.html:
-- name: A display:none exit transition runs to completion and fires transitionend
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -196873,14 +196857,6 @@ html/canvas/element/manual/draw-element-image/top-layer-canvas-transform.tentati
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 html/canvas/element/manual/draw-element-image/top-layer-direct-child.tentative.html:
-- name: Always-block popover exit transition remains out-of-flow while overlay transitions
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Popover exit transition keeps fixed position while overlay transitions
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: 'Toggling top-layer state on display: contents canvas child updates descendants'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
@@ -206592,21 +206568,6 @@ html/interaction/focus/processing-model/focus-fixup-rule-disabled.tentative.html
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 html/interaction/focus/sequential-focus-navigation-starting-point.tentative.html:
-- name: Focus navigation starting point should be maintained when ancestor of slotted
-    focused element is removed.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Focus navigation starting point should be maintained when slotted focused
-    element is removed.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: Focus navigation starting point should be maintained when slotted shadow host
-    is removed.
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: Focus navigation starting point should be used when it's a descendant of the
     focused element.
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -218454,12 +218415,6 @@ shadow-dom/focus-navigation/menu/tentative/focus-menu-elements.html:
 - name: Focus navigation should skip over other menuitems in menubars.
   reason: Tentative <menu>-element focus navigation via testdriver Tab keypresses;
     tentative feature + WebDriver input injection not modeled.
-shadow-dom/focus-navigation/reading-flow/grid-lanes-column-reading-flow-001.html:
-- name: "`source-order` groups by `reading-order` and breaks ties by `source-order`"
-  reason: 'Unratified: grid-lanes (masonry) layout, CSS Grid Layout 3, an Editor''s
-    Draft whose syntax is still moving (the `display: grid-lanes` form replaced `grid-template-*:
-    masonry` in 2025). Out of scope per CLAUDE.md rule 1 ("Unratified specs default
-    OUT"); re-audit when Grid 3 reaches a stable draft both engines ship.'
 shadow-dom/focus-navigation/reading-flow/grid-lanes-column-reading-flow-003.html:
 - name: "`grid-lanes-track` follows CSS order right-to-left within columns in `vertical-rl`"
   reason: 'Unratified: grid-lanes (masonry) layout, CSS Grid Layout 3, an Editor''s

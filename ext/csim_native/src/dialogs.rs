@@ -8,7 +8,7 @@
 
 use crate::close_watchers::{OrTerminated, Owner, Stop};
 use crate::toggle_tasks::Tracker;
-use crate::dom::{dom, nid_arg, realm_id, NodeId, NodeKind, RealmArena, STATE_ACTIVE, STATE_FOCUSED, STATE_FULLSCREEN, STATE_HOVERED, STATE_MODAL, STATE_POPOVER_OPEN, STATE_TOP_LAYER};
+use crate::dom::{dom, nid_arg, realm_id, NodeId, NodeKind, RealmArena, STATE_ACTIVE, STATE_FOCUSED, STATE_FULLSCREEN, STATE_HOVERED, STATE_LEAVING_TOP_LAYER, STATE_MODAL, STATE_POPOVER_OPEN, STATE_TOP_LAYER};
 
 // What a request to close a dialog holds until its close watcher closes it (HTML "request to close the dialog"): whether
 // it enables the watcher, whatever the dialog's `closedby` ("enable close watcher for request close"), and the return
@@ -75,7 +75,7 @@ impl RealmArena {
     // that parent: the pointer is over what is left there, and the ancestors it was over stay `:hover` (Chrome,
     // Firefox).
     pub(crate) fn removing_steps(&mut self, root: NodeId, parent: Option<NodeId>) -> bool {
-        const LEAVING: u32 = STATE_MODAL | STATE_FOCUSED | STATE_HOVERED | STATE_ACTIVE;
+        const LEAVING: u32 = STATE_MODAL | STATE_LEAVING_TOP_LAYER | STATE_FOCUSED | STATE_HOVERED | STATE_ACTIVE;
         let mut stack = vec![root];
         let (mut leave, mut dialogs, mut popovers, mut fullscreen) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let sizes = self.content_visibility.any();

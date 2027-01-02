@@ -784,6 +784,11 @@ impl Animations {
         since.len() as u32
     }
 
+    // `node`'s animated values are to be composed again, whatever became of its animations.
+    pub(crate) fn recompose(&mut self, node: NodeId) {
+        self.dirty_targets.push(node);
+    }
+
     // The elements whose animated values are to be composed again at this flush: every one a frame moved or an op
     // touched since the last.
     pub(crate) fn take_targets_to_restyle(&mut self) -> Vec<NodeId> {
@@ -1195,10 +1200,8 @@ impl Animations {
         }
         let timeline = self.timeline_time_of(a)?;
         let time = (timeline - a.start_time?) * a.playback_rate;
-        if !a.on_progress() {
-            return Some(time);
-        }
-        // (…at an end of its effect where only the shares of the timeline as they are rounded have it a hair off)
+        // (…at an end of its effect where only the timeline's time as it is rounded, sixtieths of a second summed up or the shares
+        // of a scroller, has it a hair off)
         let end = self.end_of(a);
         Some([0.0, end].into_iter().find(|edge| (time - edge).abs() < 1e-9).unwrap_or(time))
     }

@@ -78,6 +78,13 @@ RSpec.describe "SVG's small members" do
     JS
   end
 
+  # (…HyperlinkElementUtils, which SVG 2 includes: Firefox 162; Chrome 159 has none of them)
+  it "has the parts of a link's URL" do
+    session('<svg><a id=a href="/there?q=1#top"></a><a id=b></a></svg>')
+    expect(js("return [a.pathname, a.search, a.hash, a.port === location.port, a.origin === location.origin, b.protocol, b.pathname, b.host]")).to eq(['/there', '?q=1', '#top', true, true, ':', '', ''])
+    expect(js("a.hash = 'end'; a.pathname = '/here'; b.hash = 'x'; return [a.getAttribute('href') === location.origin + '/here?q=1#end', a.href.baseVal === a.getAttribute('href'), b.hasAttribute('href')]")).to eq([true, true, false])
+  end
+
   it "reflects a link's attributes, and follows it by them" do
     s = session('<svg><a id=a href="/there" download="x.txt" ping="/p1 /p2" referrerpolicy="No-Referrer" hreflang=en type=t><rect id=r width=20 height=20 /></a></svg>')
     expect(js('return [a.download, a.ping, a.referrerPolicy, a.hreflang, a.type]')).to eq(['x.txt', '/p1 /p2', 'no-referrer', 'en', 't'])

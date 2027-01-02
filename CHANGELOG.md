@@ -243,6 +243,14 @@
 - `getPropertyValue('all')` is the CSS-wide keyword its longhands were each set to, where it was empty.
 - `&` outside a style rule is `:scope`: `querySelector('& > b')` and `matches('&')` threw a SyntaxError.
 - An attribute that only the fallback of a reference closing a cycle leads back to, through a custom property, keeps its value.
+- **A dialog or a popover fades out** where its `display` and `overlay` transition with `allow-discrete`: it stays over the page until they
+  end, inert, and an element, no `::before` or `::after`, whose `display` transitions to `none` is shown until then. They went at once.
+  `overlay` is a property.
+- A declaration block's text has `all: inherit` where each of its properties was set to `inherit`, or another CSS-wide keyword, by itself.
+- `flow-start` and `flow-end` align, and are what `getComputedStyle` has for `flex-start` and `flex-end`, as in Chrome.
+- `touch-action` takes `pan-left`, `pan-right`, `pan-up` and `pan-down`.
+- A `color-mix()` or a relative colour of `currentcolor` animates in Oklab.
+- A transition whose last frame falls on its end, but for a rounding error, ends in that frame, not the next.
 
 ### Canvas
 
@@ -300,6 +308,9 @@
 - Setting the selection to what it is fires no `selectionchange`.
 - The coalesced events of a `pointermove` have the target the listener sees, none of a shadow tree's inside.
 - Text put on the clipboard as a `Blob` is read as UTF-8, its byte order mark left out.
+- **Tab follows `reading-flow` and `reading-order`**: through a flex or grid container in the order its items are shown in, or in the
+  one the page gives them.
+- Tab from an element that is no stop itself goes on from there in a page where a `tabindex` above 0 reorders the stops.
 - Tab goes on into the popover a click showed where the click left its button inert, disabled, hidden or with `tabindex="-1"`.
 - **A scroll container that snaps as it is laid out fires `scroll` and `scrollend`** — as the page loads, as its slides are inserted or
   shown, as one of them grows — whether or not a script asks where it is; and an adjustment of scroll anchoring fires `scrollend`.
@@ -448,6 +459,10 @@
 - A `<video>` or an `<audio>` picks what to load once the microtasks of the script that set it have run, as in Chrome and Firefox.
 - **The `Origin` interface**: `Origin.from()` of a URL, a link, a message or a window, compared with `isSameOrigin()` and
   `isSameSite()`.
+- `performance.getEntriesByType('visibility-state')`, and an observer of it, tell when the page was hidden.
+- **A page has the focus again** once the `rel=noopener` window that took it is closed, and after a session's reset, a Tab out of the last
+  page before it too: `document.hasFocus()` was false in every page after it, and no `focus` or `blur` fired.
+- `frame.contentWindow.__proto__ = …` throws, and no longer changes a prototype.
 
 ### Markup
 
@@ -470,6 +485,9 @@
   `x<p>b|</p>`, which gave `x`.
 - `Range.insertNode()` ends a collapsed range by where the node went once the scripts in it have run, and is an `IndexSizeError` where they
   took that much out of the parent, as in Chrome and Firefox.
+- **A media element has `srcObject`**, null, which set to null loads the element anew. A page that lets go of a player by it made a property
+  of its own.
+- The `<a>` of an SVG has the parts of its URL (`hash`, `pathname`, `host`, …).
 
 ### Content Security Policy
 

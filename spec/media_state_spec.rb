@@ -573,4 +573,23 @@ RSpec.describe 'Media element state' do
     JS
     expect(s.evaluate_script('[v.paused, log.join()]')).to eq([true, ''])
   end
+
+  # No object is a media provider here (MediaStream, MediaSource): `srcObject` is null, which a player that is let go of
+  # sets it to, and loads again by it; a Blob is refused, as Chrome and Firefox refuse one.
+  it 'has no srcObject, and loads again as it is set to null' do
+    expect(session.evaluate_async_script(<<~JS)).to eq([true, nil, 'TypeError', 'TypeError', true, true, %w[emptied loadstart]])
+      const done = arguments[0], video = document.createElement('video'), fired = [];
+      const refused = (value) => { try { video.srcObject = value; } catch (e) { return e.name; } };
+      const had = 'srcObject' in video;
+      video.src = '/none';
+      for (const type of ['emptied', 'abort', 'loadstart']) video.addEventListener(type, () => fired.push(type));
+      setTimeout(() => {
+        const refusals = [refused(new Blob(['x'])), refused({})];
+        fired.length = 0;
+        video.src = '/none';
+        video.srcObject = null;
+        setTimeout(() => done([had, video.srcObject, ...refusals, video.error !== null, video.networkState === video.NETWORK_NO_SOURCE, [...new Set(fired)].sort()]), 50);
+      }, 50);
+    JS
+  end
 end

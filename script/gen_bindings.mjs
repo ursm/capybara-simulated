@@ -218,7 +218,6 @@ const INTERFACES = [
       'remote-playback': 'the Remote Playback API is not implemented'
     },
     omitMembers: {
-      srcObject: 'a media provider object (MediaStream, MediaSource, Blob) is not modelled',
       audioTracks: 'AudioTrackList is not implemented',
       videoTracks: 'VideoTrackList is not implemented'
     }
@@ -318,10 +317,7 @@ const INTERFACES = [
   ['SVG', 'SVGPatternElement', { install: true }],
   ['SVG', 'SVGScriptElement', { install: true }],
   // (…SVG's `<a>`: its link types, which no other SVG element has)
-  ['SVG', 'SVGAElement', {
-    install: true,
-    omit: { HyperlinkElementUtils: "the URL decomposition members are HTML's <a>'s alone here" }
-  }],
+  ['SVG', 'SVGAElement', { install: true }],
   ['SVG', 'SVGViewElement', { install: true }],
   ['css-masking', 'SVGClipPathElement', { install: true }],
   ['css-masking', 'SVGMaskElement', { install: true }],
@@ -771,6 +767,7 @@ const INTERFACES = [
     omit: { 'prerendering-revamped': 'activationStart: prerendering is not implemented (only Chrome ships it)' }
   }],
   ['paint-timing', 'PerformancePaintTiming', { shell: true, platform: 4, slots: ['paintTime', 'presentationTime'] }],
+  ['html', 'VisibilityStateEntry', { shell: true, platform: 4 }],
   ['html', 'NotRestoredReasonDetails', { shell: true, platform: 1, slots: ['reason'] }],
   ['html', 'NotRestoredReasons', { shell: true, platform: 6, slots: ['src', 'id', 'name', 'url', 'reasons', 'children'] }],
   ['navigation-timing', 'PerformanceTimingConfidence', { shell: true, platform: 2, slots: ['randomizedTriggerRate', 'value'] }],
@@ -1123,8 +1120,7 @@ all['chrome-legacy'] = parseIdl(`
 // and Firefox make one of its own: an HTML document's; the range at a point, which CSSOM View made
 // `caretPositionFromPoint()` of and both have beside it; and what SVG's specs left out of their IDL as they gave an element
 // an attribute, or a value of one: a `<textPath>`'s `side`, which both engines reflect, and the number of a
-// `<feComposite>`'s `lighter`, which Firefox and the WPT have; a `<filter>`'s `href`, and the `hreflang` and `type` SVG 2 no longer
-// gives an `<a>`, which both engines do; and the
+// `<feComposite>`'s `lighter`, which Firefox and the WPT have; a `<filter>`'s `href`, which both engines do; and the
 // handler of the event css-contain-2 fires at an `auto` element, which both have where the others are. And SVG
 // 1.1's point, rectangle and matrix, which the Geometry Interfaces make other names of DOMPoint, DOMRect and DOMMatrix
 // ([LegacyWindowAlias]) and both engines keep as interfaces of their own: their numbers `float`s, but a matrix's, whose are
@@ -1142,10 +1138,6 @@ all.engines = parseIdl(`
     [SameObject] readonly attribute SVGAnimatedEnumeration side;
   };
   SVGFilterElement includes SVGURIReference;
-  partial interface SVGAElement {
-    [Reflect] attribute DOMString hreflang;
-    [Reflect] attribute DOMString type;
-  };
   [Exposed=Window] interface SVGPoint {
     attribute float x;
     attribute float y;
@@ -1677,10 +1669,10 @@ function conversion(t, expr, where, checks, argExtAttrs = []) {
 // Interfaces of specs no implementation here answers, which no value is an object of — a union member of one is
 // none, a dictionary member of one no member, and anything else converted to one no such object: Animation Triggers', WebCodecs'
 // VideoFrame, a media element's audio and video tracks, InputDeviceCapabilities (a UI event init's `sourceCapabilities` no member, as in Firefox) and
-// Media Source Extensions' MediaSource (`URL.createObjectURL` takes a Blob alone).
+// Media Source Extensions' MediaSource and Media Capture's MediaStream (`URL.createObjectURL` takes a Blob alone).
 const ABSENT_INTERFACES = new Set([
   'AnimationTrigger', 'VideoFrame',
-  'InputDeviceCapabilities', 'MediaSource', 'AudioTrack', 'VideoTrack'
+  'InputDeviceCapabilities', 'MediaSource', 'MediaStream', 'AudioTrack', 'VideoTrack'
 ]);
 // …and the dictionaries and enums of an API none answers, which a member names beside its interface: two WICG
 // proposals' a RequestInit names — Private State Tokens' `privateToken`, Local Network Access's `targetAddressSpace`.

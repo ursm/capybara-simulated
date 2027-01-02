@@ -207,6 +207,14 @@ impl Animations {
         }
     }
 
+    // Of `ids`, the transitions that have just ended finished at once, their `finished` resolved and their `finish` sent: what
+    // hides their owner, a `display` that ended with them, is to cancel them (Chrome).
+    pub(crate) fn finish_ended_transitions(&mut self, ids: &[AnimationId]) {
+        for &id in ids.iter().filter(|id| self.ended_transitions.contains(id)).collect::<Vec<_>>() {
+            self.finish_notification(id);
+        }
+    }
+
     // CSS animation or transition `id`'s phase and iteration now — idle, `canceling` it. A transition with its play task
     // pending is in the pending phase (css-transitions-2), owing `transitionrun` from idle and `transitionstart` only once
     // its start time commits, after the animation frame callbacks of the update that saw it (`commit_pending`) — the

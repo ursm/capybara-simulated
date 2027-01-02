@@ -463,7 +463,7 @@ impl<'a> Finder<'a> {
     // among them, or a popover's invoker (HTML: "the implicit anchor element for an element being shown as a popover").
     fn implicit(&self, of: NodeId) -> Option<NodeId> {
         let origin = self.arena.get(of)?.generated_of.map(|(origin, _)| origin);
-        origin.or_else(|| self.arena.popovers.trigger_of(of)).filter(|&id| self.is_acceptable(id, of))
+        origin.or_else(|| self.arena.popover_anchor(of)).filter(|&id| self.is_acceptable(id, of))
     }
     // Whether box `of` may be placed by `anchor`, which is laid out before it (§2.3 "acceptable anchor element").
     fn is_acceptable(&self, anchor: NodeId, of: NodeId) -> bool {

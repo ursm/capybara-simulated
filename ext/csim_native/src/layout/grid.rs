@@ -1073,10 +1073,12 @@ fn total(tracks: &[f64], gap: f64) -> f64 {
 // ── what the layout leaves ───────────────────────────────────────────────────────────────────────────────────────
 
 // A grid container's tracks as the pass last laid it out with them, columns then rows: what `getComputedStyle` reports of
-// its `grid-template-columns` / `grid-template-rows` (§7.2.6, resolved.rs `track_listing`).
+// its `grid-template-columns` / `grid-template-rows` (§7.2.6, resolved.rs `track_listing`) — and the first column and row of
+// each of its items, by its node, what a `reading-flow` goes by (reading_flow.rs).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct UsedTracks {
     pub(crate) axes: [UsedAxis; 2],
+    pub(crate) items: std::boxed::Box<[(f64, [usize; 2])]>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct UsedAxis {
@@ -1101,6 +1103,7 @@ impl Laid<'_> {
                 }
                 UsedAxis { origin: lines.range[0], copies: lines.copies, subgrid: None, sizes: sizes.into_boxed_slice() }
             }),
+            items: self.kids.iter().zip(&self.cells).map(|(&c, cell)| (self.pass.inputs[c].get().nid, cell.map(|tracks| tracks.start))).collect(),
         }
     }
 }

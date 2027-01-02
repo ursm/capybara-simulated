@@ -93,15 +93,15 @@ RSpec.describe 'browser global surface', engine_global: true do
           return {
             marks:    performance.getEntriesByType('mark').map(e => e.name),
             measures: performance.getEntriesByType('measure').map(e => e.name),
-            all:      performance.getEntries().filter(e => e.entryType !== 'navigation').map(e => e.name + ':' + e.entryType).sort()
+            all:      performance.getEntries().filter(e => !['navigation', 'visibility-state'].includes(e.entryType)).map(e => e.name + ':' + e.entryType).sort()
           }
         })()
       JS
       expect(result['marks']).to eq(%w[start end])
       expect(result['measures']).to eq(['span'])
       expect(result['all']).to eq(['end:mark', 'span:measure', 'start:mark'])
-      cleared = session.evaluate_script('(performance.clearMarks(), performance.clearMeasures(), performance.getEntries().map(e => e.entryType))')
-      expect(cleared).to eq(['navigation'])
+      cleared = session.evaluate_script('(performance.clearMarks(), performance.clearMeasures(), performance.getEntries().map(e => e.entryType).sort())')
+      expect(cleared).to eq(%w[navigation visibility-state])
     end
   end
 

@@ -9,11 +9,13 @@ use std::cmp::Ordering;
 
 
 use std::collections::HashMap;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::content_visibility::Contents;
 use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
+use crate::geometry::{flat_children, flat_parent};
+use crate::reading_flow::{Places, is_boxless, places};
 use crate::style::StyleEngine;
 
 // The HTML elements focusable by what they are (an `<input type=hidden>` excepted; a `<summary>` only as its details'
@@ -59,15 +61,16 @@ fn scrollable_region(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, n
 }
 fn click_focusable(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, now: f64) -> bool {
     let Some(n) = arena.get(id).filter(|n| n.kind == NodeKind::Element) else { return false };
-    if arena.is_actually_disabled(id) || !candidate(arena, id, n) || arena.is_inert(id) {
+    if arena.is_actually_disabled(id) || !candidate(arena, id, n) {
         return false;
     }
     if !arena.document_fully_active(arena.shadow_including_root(id)) {
         return false;
     }
-    let rendered = |engine: &mut StyleEngine, id| crate::rendered::rendered(engine, arena, id, false, true, None, now);
+    // (…and not inert, as its style, which may have it shown by a transition alone, says by now)
+    let rendered = |engine: &mut StyleEngine, id| crate::rendered::rendered(engine, arena, id, false, true, None, now) && !arena.is_inert(id);
     if n.is_html_named("area") {
-        return area_image(arena, id).is_some_and(|img| rendered(engine, img) && !arena.is_inert(img));
+        return !arena.is_inert(id) && area_image(arena, id).is_some_and(|img| rendered(engine, img));
     }
     if rendered(engine, id) {
         return true;
@@ -77,6 +80,7 @@ fn click_focusable(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, now
     canvas.is_some_and(|canvas| {
         rendered(engine, canvas)
             && crate::rendered::rendered(engine, arena, id, true, true, Some(canvas), now)
+            && !arena.is_inert(id)
             && engine.shown(arena, id, now) == 1
             && crate::style::primary_style(arena, id).is_some_and(|s| !s.get_box().clone_display().is_contents())
     })
@@ -146,11 +150,23 @@ enum Kind {
     Both,
 }
 
+// What the scope of an owner holds.
+#[derive(Clone, Copy, PartialEq)]
+enum Holds {
+    // Its popovers alone, or — of a stop that owns none — nothing: what it has in it is of the scope it is in itself.
+    Popovers,
+    // The shadow tree of a host, or the nodes of a slot…
+    Tree,
+    // …or what is in an element of a reading flow: a reading flow container, or an item of one.
+    Flow,
+}
+
 struct Item {
     el: NodeId,
     kind: Kind,
     // An owner's scope — built even where it is left out of the order, so focus a script put inside it still moves.
     sub: Option<Scope>,
+    holds: Holds,
     // Whether that scope joins the order (not for a negative tabindex).
     included: bool,
     group: i64,
@@ -161,9 +177,6 @@ struct Item {
 impl Item {
     fn stop(&self) -> bool {
         self.kind != Kind::Owner
-    }
-    fn owner(&self) -> bool {
-        self.kind != Kind::Stop
     }
     fn entered(&self) -> Option<&Scope> {
         self.sub.as_ref().filter(|_| self.included)
@@ -187,7 +200,7 @@ struct Navigator<'a> {
     // popover's "associated focus navigation owner" its trigger, so its contents follow the trigger in the order, out of
     // their place in the tree.
     triggered: FxHashMap<NodeId, Vec<NodeId>>,
-    owned: FxHashMap<NodeId, NodeId>,
+    owned: &'a FxHashMap<NodeId, NodeId>,
 }
 
 impl Navigator<'_> {
@@ -195,41 +208,44 @@ impl Navigator<'_> {
         focusable(self.engine, self.arena, id, self.now)
     }
 
-    fn classify(&mut self, el: NodeId) -> Option<Item> {
-        let n = self.arena.get(el)?;
+    // `el` as the scope it is in has it — `flow` the places of the items of the reading flow it is in, where it is in one:
+    // an owner there, whose contents are navigated together, and where its own `tabindex` puts it nowhere else (Chrome).
+    fn classify(&mut self, el: NodeId, flow: Option<&Places>) -> Option<Item> {
+        let arena = self.arena;
+        let n = arena.get(el)?;
         let tabindex = tabindex(n);
         // (…nor, with no `tabindex`, is a `contenteditable` in an editing host already a stop: Chrome, Firefox)
-        let nested = || tabindex.is_none() && n.contenteditable_state() == Some(true) && self.arena.parent_of(el).is_some_and(|p| self.arena.is_editable(p));
+        let nested = || tabindex.is_none() && n.contenteditable_state() == Some(true) && arena.parent_of(el).is_some_and(|p| arena.is_editable(p));
         let negative = out_of_sequence(n) || nested();
-        let group = if negative { 0 } else { tabindex.unwrap_or(0) };
-        let owner = |kind, sub| Some(Item { el, kind, sub: Some(sub), included: !negative, group, tree_pos: 0 });
-        // (…a slot or a host that is a popover trigger too: its popovers in its scope, after the rest)
+        let group = if negative || flow.is_some() { 0 } else { tabindex.unwrap_or(0) };
+        let slot = n.is_html_named("slot");
+        let delegates = n.shadow_root.and_then(|root| arena.get(root)).is_some_and(|r| r.shadow_is(crate::dom::SHADOW_DELEGATES_FOCUS));
+        // (…and what a document in design mode holds is no stop: Chrome, Firefox)
+        let own = places(arena, el).filter(|_| !design_mode_root(arena, el));
+        let holds = if slot || n.shadow_root.is_some() {
+            Holds::Tree
+        } else if own.is_some() || flow.is_some() {
+            Holds::Flow
+        } else {
+            Holds::Popovers
+        };
+        // (…the popovers of a popover trigger are in its scope, after the rest)
         let popovers = self.triggered.get(&el).cloned().unwrap_or_default();
-        if n.is_html_named("slot") {
-            let mut nodes = if n.assigned.is_empty() { n.children.to_vec() } else { n.assigned.clone() };
-            nodes.extend(popovers);
-            let sub = self.scope(Some(el), &nodes);
-            return owner(Kind::Owner, sub);
+        let stop = |nav: &mut Self| !negative && nav.focusable(el) && !nav.unrepresentative_radio(el);
+        if holds == Holds::Popovers && popovers.is_empty() {
+            return stop(self).then_some(Item { el, kind: Kind::Stop, sub: None, holds, included: true, group, tree_pos: 0 });
         }
-        if let Some(root) = n.shadow_root {
-            let delegates = self.arena.get(root).is_some_and(|r| r.shadow_is(crate::dom::SHADOW_DELEGATES_FOCUS));
-            let mut children = self.arena.get(root).map(|r| r.children.to_vec()).unwrap_or_default();
-            children.extend(popovers);
-            let sub = self.scope(Some(el), &children);
-            let stop = !delegates && !negative && self.focusable(el);
-            return owner(if stop { Kind::Both } else { Kind::Owner }, sub);
-        }
-        // (…the popover trigger of a showing popover: an owner, its popovers its scope — a stop besides where it can take
-        // focus)
-        if !popovers.is_empty() {
-            let sub = self.scope(Some(el), &popovers);
-            let stop = !negative && self.focusable(el);
-            return owner(if stop { Kind::Both } else { Kind::Owner }, sub);
-        }
-        if negative || !self.focusable(el) || self.unrepresentative_radio(el) {
-            return None;
-        }
-        Some(Item { el, kind: Kind::Stop, sub: None, included: true, group, tree_pos: 0 })
+        let mut nodes = if holds == Holds::Popovers { Vec::new() } else { flat_children(arena, n).to_vec() };
+        nodes.extend(popovers);
+        let sub = match own.as_ref().or(flow.filter(|_| is_boxless(arena, el))) {
+            Some(places) => self.flow_scope(el, &nodes, places),
+            None => self.scope(Some(el), &nodes),
+        };
+        // (…what is in an element of a reading flow is out of the order with it where it is its `tabindex` that has it out, not
+        // where it is a control or an editing host that is no stop itself: Chrome, whatwg/html#10613)
+        let included = !negative || holds == Holds::Flow && tabindex.is_none_or(|t| t >= 0);
+        let kind = if !slot && !delegates && stop(self) { Kind::Both } else { Kind::Owner };
+        Some(Item { el, kind, sub: Some(sub), holds, included, group, tree_pos: 0 })
     }
 
     // A radio button group is ONE stop: its focusable checked member, else its first focusable one. A named radio button
@@ -279,10 +295,9 @@ impl Navigator<'_> {
             if self.owned.get(&el).is_some_and(|&trigger| owner != Some(trigger)) {
                 continue;
             }
-            let item = on_deep_stack(|| self.classify(el));
-            // (…a slot's and a host's children are theirs; a popover trigger's are its own owner's, as the trigger's are)
+            let item = on_deep_stack(|| self.classify(el, None));
             // (…and what a document in design mode holds is no stop: Chrome, Firefox)
-            let descend = !design_mode_root(self.arena, el) && !item.as_ref().is_some_and(|x| x.owner() && !self.triggered.contains_key(&x.el));
+            let descend = !design_mode_root(self.arena, el) && item.as_ref().is_none_or(|x| x.holds == Holds::Popovers);
             if let Some(mut item) = item {
                 item.tree_pos = tree.len();
                 tree.push(item);
@@ -296,6 +311,28 @@ impl Navigator<'_> {
         order.sort_by_key(|&i| tree[i].group);
         order.extend((0..tree.len()).filter(|&i| tree[i].group <= 0));
         Scope { owner, tree, order }
+    }
+    // …of `nodes` in a reading flow, each an item of its own at its place (reading_flow.rs) — what a slot with no box is
+    // given in its stead, and last what has no place: one that is not rendered, a popover.
+    fn flow_scope(&mut self, owner: NodeId, nodes: &[NodeId], places: &Places) -> Scope {
+        let arena = self.arena;
+        let mut tree = Vec::new();
+        let mut stack: Vec<NodeId> = nodes.iter().rev().copied().collect();
+        while let Some(el) = stack.pop() {
+            let Some(n) = arena.get(el).filter(|n| n.kind == NodeKind::Element) else { continue };
+            if self.owned.get(&el).is_some_and(|&trigger| owner != trigger) {
+                continue;
+            }
+            if n.is_html_named("slot") && is_boxless(arena, el) {
+                stack.extend(flat_children(arena, n).iter().rev());
+            } else {
+                tree.extend(on_deep_stack(|| self.classify(el, Some(places))));
+            }
+        }
+        self.leave_out_regions(&mut tree);
+        let mut order: Vec<usize> = (0..tree.len()).collect();
+        order.sort_by_key(|&i| places.get(&tree[i].el).map_or((true, None), |place| (false, Some(*place))));
+        Scope { owner: Some(owner), tree, order }
     }
 }
 
@@ -363,29 +400,47 @@ impl Scope {
     // it in tree order.
     fn step_from_tree(&self, pos: usize, reverse: bool) -> Option<NodeId> {
         let near: Box<dyn Iterator<Item = &Item>> = if reverse { Box::new(self.tree[..pos].iter().rev()) } else { Box::new(self.tree[pos + 1..].iter()) };
-        near.into_iter().find_map(|x| {
-            if x.stop() && !reverse {
-                return Some(x.el);
-            }
-            x.entered().and_then(|s| s.edge(reverse)).or_else(|| x.stop().then_some(x.el))
-        })
+        near.into_iter().find_map(|x| self.enter(x, reverse))
+    }
+    // …or from a place that is none of its items': `after(s)` whether `s` lies after it (Less) or before it (Greater).
+    fn step_from_place(&self, after: impl Fn(NodeId) -> Ordering, reverse: bool) -> Option<NodeId> {
+        if reverse {
+            self.tree.iter().rev().filter(|x| after(x.el) == Ordering::Greater).find_map(|x| self.enter(x, true))
+        } else {
+            self.tree.iter().filter(|x| after(x.el) == Ordering::Less).find_map(|x| self.enter(x, false))
+        }
     }
 
-    // The scopes from this one down to the one that holds `el` as an item — left-out scopes included — and its index in
-    // that one's navigation order.
-    fn locate<'s>(&'s self, el: NodeId, chain: &mut Vec<&'s Scope>) -> Option<usize> {
+    // The scopes from this one down to the one that holds the node `point` is at as an item — left-out scopes included — and
+    // its index in that one's navigation order.
+    fn locate<'s>(&'s self, point: StartingPoint, chain: &mut Vec<&'s Scope>) -> Option<usize> {
         chain.push(self);
         for k in 0..self.order.len() {
             let it = self.item(k);
-            if it.el == el {
+            if point == StartingPoint::Node(it.el) {
                 return Some(k);
             }
-            if let Some(found) = it.sub.as_ref().and_then(|s| s.locate(el, chain)) {
+            if let Some(found) = it.sub.as_ref().and_then(|s| s.locate(point, chain)) {
                 return Some(found);
             }
         }
         chain.pop();
         None
+    }
+    // …or down to the one `node`, no item of any, is in, which is the answer: in a popover by way of its trigger (`owned`).
+    fn around<'s>(&'s self, arena: &RealmArena, owned: &FxHashMap<NodeId, NodeId>, node: NodeId, chain: &mut Vec<&'s Scope>) -> &'s Scope {
+        let mut scope = self;
+        chain.push(scope);
+        let mut path: Vec<NodeId> = outward(arena, owned, node).collect();
+        while let Some(at) = path.pop() {
+            let by_popover = path.last().is_some_and(|below| owned.contains_key(below));
+            let inner = scope.tree.iter().find(|x| x.el == at && (x.holds != Holds::Popovers || by_popover)).and_then(|x| x.sub.as_ref());
+            if let Some(inner) = inner {
+                scope = inner;
+                chain.push(scope);
+            }
+        }
+        scope
     }
 
     fn flatten(&self, out: &mut Vec<NodeId>) {
@@ -401,6 +456,28 @@ impl Scope {
     }
 }
 
+// `node` and what it is in, out to the root: a popover in its trigger (`owned`), each gone out of so once — of two popovers that
+// have each other's trigger the walk ends where it would come round.
+fn outward<'a>(arena: &'a RealmArena, owned: &'a FxHashMap<NodeId, NodeId>, node: NodeId) -> impl Iterator<Item = NodeId> + 'a {
+    let mut left = FxHashSet::default();
+    std::iter::successors(Some(node), move |&n| match owned.get(&n) {
+        Some(&trigger) => left.insert(n).then_some(trigger),
+        None => flat_parent(arena, n),
+    })
+}
+// The showing popovers of each trigger, in tree order, and the trigger of each — but for one whose trigger is in it, which is where
+// it is in the tree (Chrome; Firefox passes it over). Of popovers that have each other's triggers none is come to (both).
+fn popover_owners(arena: &RealmArena) -> (FxHashMap<NodeId, Vec<NodeId>>, FxHashMap<NodeId, NodeId>) {
+    let mut triggered = arena.popovers.triggered();
+    triggered.retain(|&trigger, popovers| {
+        popovers.retain(|&p| std::iter::successors(Some(trigger), |&n| flat_parent(arena, n)).all(|n| n != p));
+        popovers.sort_by(|&a, &b| tree_order(arena, a, b));
+        !popovers.is_empty()
+    });
+    let owned = triggered.iter().flat_map(|(&trigger, popovers)| popovers.iter().map(move |&p| (p, trigger))).collect();
+    (triggered, owned)
+}
+
 // The element sequential navigation moves focus to from `current` (the focused element; None for none) in the document
 // `doc`, forwards or `reverse`: stepping out scope by scope from where `current` is an item, else — focused but no item
 // (not focusable, a negative tabindex) — from its place in tree order, which only tells where
@@ -410,29 +487,21 @@ impl Scope {
 // (focus came back from them), its first (last) element; none where nothing is focusable.
 pub(crate) fn next(engine: &mut StyleEngine, arena: &RealmArena, doc: NodeId, current: Option<StartingPoint>, reverse: bool, now: f64) -> Option<NodeId> {
     let children = arena.get(doc)?.children.to_vec();
-    let mut triggered = arena.popovers.triggered();
-    for popovers in triggered.values_mut() {
-        popovers.sort_by(|&a, &b| tree_order(arena, a, b));
-    }
-    let owned = triggered.iter().flat_map(|(&trigger, popovers)| popovers.iter().map(move |&p| (p, trigger))).collect();
+    let (triggered, owned) = popover_owners(arena);
     // (…on from a popover's trigger, into the popover, though the trigger be no stop — one that showing it left inert, one of
     // `tabindex=-1`: Chrome, Firefox)
     let into_popover = !reverse && matches!(current, Some(StartingPoint::Node(cur)) if triggered.contains_key(&cur));
-    let root = Navigator { engine, arena, now, radio_stops: HashMap::new(), triggered, owned }.scope(None, &children);
-    match current {
-        Some(StartingPoint::Node(cur)) => {
-            let mut chain = Vec::new();
-            return match root.locate(cur, &mut chain) {
-                Some(k) => {
-                    let at = chain.last()?.item(k);
-                    let popover = at.sub.as_ref().filter(|_| into_popover).and_then(|popovers| popovers.edge(false));
-                    popover.or_else(|| step_out(&chain, k, reverse))
-                },
-                None => step_from_position(arena, &root, |s| tree_order(arena, cur, s), reverse),
-            };
-        },
-        Some(gap @ StartingPoint::Gap { .. }) => return step_from_position(arena, &root, |s| gap.order(arena, s), reverse),
-        None => {},
+    let root = Navigator { engine, arena, now, radio_stops: HashMap::new(), triggered, owned: &owned }.scope(None, &children);
+    if let Some(point) = current {
+        let mut chain = Vec::new();
+        if let Some(k) = root.locate(point, &mut chain) {
+            let at = chain.last()?.item(k);
+            // (…and on into a reading flow container from it, though it be no stop: Chrome)
+            let inside = at.sub.as_ref().filter(|_| into_popover || (!reverse && at.holds == Holds::Flow)).and_then(|sub| sub.edge(false));
+            return inside.or_else(|| step_out(&chain, k, reverse));
+        }
+        let scope = root.around(arena, &owned, point.scope_node(arena), &mut chain);
+        return scope.step_from_place(|s| point.order(arena, s), reverse).or_else(|| leave(&chain, reverse));
     }
     root.edge(reverse).or_else(|| {
         let mut flat = Vec::new();
@@ -441,52 +510,37 @@ pub(crate) fn next(engine: &mut StyleEngine, arena: &RealmArena, doc: NodeId, cu
     })
 }
 fn step_out(chain: &[&Scope], k: usize, reverse: bool) -> Option<NodeId> {
-    let mut scope = *chain.last()?;
+    let scope = *chain.last()?;
     let at = scope.item(k);
     // (…a left-out owner a script focused is no part of the order: it goes on from its place in tree order)
-    let first = if at.kind == Kind::Owner && !at.included { scope.step_from_tree(at.tree_pos, reverse) } else { scope.step(k, reverse, false) };
-    if first.is_some() {
-        return first;
-    }
-    for parent in chain[..chain.len() - 1].iter().rev() {
-        let owner = scope.owner?;
-        if let Some(item) = parent.tree.iter().find(|x| x.el == owner) {
-            let next = if item.included {
-                let k = parent.order.iter().position(|&i| parent.tree[i].el == owner)?;
-                parent.step(k, reverse, true)
-            } else {
-                parent.step_from_tree(item.tree_pos, reverse)
-            };
-            if next.is_some() {
-                return next;
-            }
-        }
-        scope = parent;
-    }
-    None
+    let next = if at.kind == Kind::Owner && !at.included { scope.step_from_tree(at.tree_pos, reverse) } else { scope.step(k, reverse, false) };
+    next.or_else(|| leave(chain, reverse))
 }
-// …from a place in tree order that is no stop: `after(s)` whether stop `s` lies after it (Less), before it (Greater).
-fn step_from_position(arena: &RealmArena, root: &Scope, after: impl Fn(NodeId) -> Ordering, reverse: bool) -> Option<NodeId> {
-    let mut flat = Vec::new();
-    root.flatten(&mut flat);
-    if flat.windows(2).any(|w| tree_order(arena, w[0], w[1]) == Ordering::Greater) {
-        return None;
-    }
-    if reverse {
-        flat.into_iter().rev().find(|&s| after(s) == Ordering::Greater)
-    } else {
-        flat.into_iter().find(|&s| after(s) == Ordering::Less)
-    }
+// …out of the last scope of `chain`, past its owner in the one before, and so on.
+fn leave(chain: &[&Scope], reverse: bool) -> Option<NodeId> {
+    let (scope, chain) = chain.split_last()?;
+    let (parent, owner) = (chain.last()?, scope.owner?);
+    let past = || {
+        let item = parent.tree.iter().find(|x| x.el == owner)?;
+        if item.included {
+            parent.step(parent.order.iter().position(|&i| parent.tree[i].el == owner)?, reverse, true)
+        } else {
+            parent.step_from_tree(item.tree_pos, reverse)
+        }
+    };
+    past().or_else(|| leave(chain, reverse))
 }
 
 // A document's sequential focus navigation starting point: a node, or — that node, or a node holding it, removed —
 // the place in its parent's children it was taken out of, just after `after` (none: at their start). HTML leaves where
 // the point goes as its node is removed to the user agent; Chrome and Firefox keep it where the node was, so Tab goes on
-// to what came after it and Shift+Tab to what came before (WPT sequential-focus-navigation-starting-point).
+// to what came after it and Shift+Tab to what came before (WPT sequential-focus-navigation-starting-point). `within` is
+// what it was in of the flat tree, the slot or the host that has the order: of a host's child, its slot, where Firefox goes on
+// from among the rest of what that was given; Chrome goes on past the slot.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum StartingPoint {
     Node(NodeId),
-    Gap { parent: NodeId, after: Option<NodeId> },
+    Gap { parent: NodeId, after: Option<NodeId>, within: NodeId },
 }
 
 impl StartingPoint {
@@ -494,6 +548,13 @@ impl StartingPoint {
     pub(crate) fn anchor(self) -> NodeId {
         match self {
             StartingPoint::Node(n) | StartingPoint::Gap { parent: n, .. } => n,
+        }
+    }
+    // …and what the order has it in, where that is still in the document.
+    fn scope_node(self, arena: &RealmArena) -> NodeId {
+        match self {
+            StartingPoint::Gap { parent, within, .. } if arena.shadow_including_root(within) == arena.shadow_including_root(parent) => within,
+            _ => self.anchor(),
         }
     }
     // Whether `s` lies after the point (Less) or before it (Greater) in tree order: a gap after `after` has it and its
@@ -504,7 +565,7 @@ impl StartingPoint {
             StartingPoint::Gap { after: Some(a), .. } => {
                 if s == a || arena.shadow_including_ancestor(a, s) { Ordering::Greater } else { tree_order(arena, a, s) }
             },
-            StartingPoint::Gap { parent, after: None } => {
+            StartingPoint::Gap { parent, after: None, .. } => {
                 if s == parent { Ordering::Greater } else { tree_order(arena, parent, s) }
             },
         }
@@ -517,13 +578,17 @@ impl RealmArena {
     pub(crate) fn starting_point_removing(&mut self, parent: NodeId, child: NodeId) {
         let Some(point) = self.focus_start else { return };
         let gone = |n: NodeId| n == child || self.shadow_including_ancestor(child, n);
-        let moved = match point {
-            StartingPoint::Node(n) => gone(n),
-            StartingPoint::Gap { parent: p, after } => gone(p) || after == Some(child),
+        let within = match point {
+            StartingPoint::Gap { parent: p, after, within } if !gone(p) => {
+                if after != Some(child) {
+                    return;
+                }
+                within
+            },
+            _ if gone(point.anchor()) => flat_parent(self, child).unwrap_or(parent),
+            _ => return,
         };
-        if moved {
-            self.focus_start = Some(StartingPoint::Gap { parent, after: self.sibling(child, -1) });
-        }
+        self.focus_start = Some(StartingPoint::Gap { parent, after: self.sibling(child, -1), within });
     }
 }
 // Shadow-including tree order: a shadow root before its host's children. Nodes in no common tree compare equal.
