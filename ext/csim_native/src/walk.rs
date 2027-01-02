@@ -1445,8 +1445,8 @@ fn align_kw(flags: AlignFlags) -> Kw {
         F::NORMAL => Kw::Normal,
         F::START => Kw::Start,
         F::END => Kw::End,
-        F::FLEX_START => Kw::FlexStart,
-        F::FLEX_END => Kw::FlexEnd,
+        F::FLOW_START => Kw::FlexStart,
+        F::FLOW_END => Kw::FlexEnd,
         // (…`anchor-center` with no anchor behaves as it: CSS Anchor Positioning 1 §4.2)
         F::CENTER | F::ANCHOR_CENTER => Kw::Center,
         F::LEFT => Kw::Left,
@@ -5117,9 +5117,9 @@ impl<'a> Walk<'a> {
             use style::values::specified::align::AlignFlags as F;
             let b = style.get_box();
             let justify = match b.clone__webkit_box_pack() {
-                BoxPack::Start => F::FLEX_START,
+                BoxPack::Start => F::FLOW_START,
                 BoxPack::Center => F::CENTER,
-                BoxPack::End => F::FLEX_END,
+                BoxPack::End => F::FLOW_END,
                 BoxPack::Justify => F::SPACE_BETWEEN,
             };
             let align = match b.clone__webkit_box_align() {

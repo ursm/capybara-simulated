@@ -328,10 +328,36 @@ RSpec.describe 'CSSOM declaration blocks' do
         style.setProperty('color', 'initial', 'important');
         values.push(style.all);
         for (const name of longhands) style.setProperty(name, 'inherit', 'important');
-        return [...values, style.all, style.getPropertyPriority('all')];
+        return [...values, style.all, style.getPropertyPriority('all'), style.cssText];
       })()
     JS
-    expect(got).to eq(['initial', '', '', 'inherit', 'important'])
+    expect(got).to eq(['initial', '', '', 'inherit', 'important', 'all: inherit !important;'])
+  end
+
+  # css-align-3 §4.1: "A legacy value alias for flow-start" (Chrome 159; Firefox 162 has no `flow-start`).
+  it 'computes flex-start and flex-end to flow-start and flow-end' do
+    got = page.evaluate_script(<<~JS)
+      (() => {
+        const div = document.body.appendChild(document.createElement('div'));
+        div.style.cssText = 'display: flex; flex-direction: column; height: 100px; width: 100px; align-items: flex-end; justify-content: safe flex-end; align-content: flow-start';
+        const child = div.appendChild(document.createElement('p'));
+        child.style.cssText = 'margin: 0; width: 10px; height: 10px';
+        const style = getComputedStyle(div), at = () => { const a = div.getBoundingClientRect(), b = child.getBoundingClientRect(); return [b.x - a.x, b.y - a.y]; };
+        const flex = at();
+        div.style.alignItems = div.style.justifyContent = 'flow-end';
+        const flow = at();
+        div.style.alignItems = div.style.justifyContent = 'flow-start';
+        return [div.style.cssText.includes('flow'), style.alignItems, style.justifyContent, style.alignContent, flex, flow, at()];
+      })()
+    JS
+    expect(got).to eq([true, 'flow-start', 'flow-start', 'flow-start', [90, 90], [90, 90], [0, 0]])
+  end
+
+  # Pointer Events §8.1 (Chrome 159; Firefox 162 has `pan-x` and `pan-y` alone): one of an axis.
+  it 'takes the directions of touch-action' do
+    values = ['pan-left', 'pan-down pinch-zoom pan-right', 'pan-x pan-up', 'pan-left pan-right', 'pan-x pan-left', 'pan-left none']
+    got    = page.evaluate_script("#{values.to_json}.map((v) => { const s = document.createElement('p').style; s.touchAction = v; return s.touchAction; })")
+    expect(got).to eq(['pan-left', 'pan-right pan-down pinch-zoom', 'pan-x pan-up', '', '', ''])
   end
 
   it 'has no property of a draft no browser ships' do

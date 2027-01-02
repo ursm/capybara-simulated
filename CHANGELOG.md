@@ -247,6 +247,8 @@
   end, inert, and an element, no `::before` or `::after`, whose `display` transitions to `none` is shown until then. They went at once.
   `overlay` is a property.
 - A declaration block's text has `all: inherit` where each of its properties was set to `inherit`, or another CSS-wide keyword, by itself.
+- `flow-start` and `flow-end` align, and are what `getComputedStyle` has for `flex-start` and `flex-end`, as in Chrome.
+- `touch-action` takes `pan-left`, `pan-right`, `pan-up` and `pan-down`.
 - A `color-mix()` or a relative colour of `currentcolor` animates in Oklab.
 - A transition whose last frame falls on its end, but for a rounding error, ends in that frame, not the next.
 
