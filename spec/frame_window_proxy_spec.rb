@@ -122,4 +122,17 @@ RSpec.describe "a frame's WindowProxy across its navigations" do
     expect(poll_until { session.evaluate_script('window.waited') == true }).to be(true)
     expect(session.evaluate_script('ran')).to eq([])
   end
+
+  # (HTML §7.2.3.2: a WindowProxy's [[SetPrototypeOf]] is "SetImmutablePrototype")
+  it 'keeps its prototype, by __proto__ too' do
+    session.visit '/'
+    expect(poll_until { session.evaluate_script('frames[0].document.title') == 'A' }).to be(true)
+    expect(session.evaluate_script(<<~JS)).to eq([true, 'TypeError', true, 'fine'])
+      (() => {
+        const view = frames[0], proto = Object.getPrototypeOf(view);
+        const set = (to) => { try { view.__proto__ = to; return 'fine'; } catch (e) { return e.name; } };
+        return [proto === view.Window.prototype, set({}), Object.getPrototypeOf(view) === proto && view.eval('Object.getPrototypeOf(window) === Window.prototype'), set(proto)];
+      })()
+    JS
+  end
 end

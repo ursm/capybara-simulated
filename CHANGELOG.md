@@ -460,6 +460,7 @@
 - **The `Origin` interface**: `Origin.from()` of a URL, a link, a message or a window, compared with `isSameOrigin()` and
   `isSameSite()`.
 - `performance.getEntriesByType('visibility-state')`, and an observer of it, tell when the page was hidden.
+- `frame.contentWindow.__proto__ = …` throws, and no longer changes a prototype.
 
 ### Markup
 
@@ -482,6 +483,9 @@
   `x<p>b|</p>`, which gave `x`.
 - `Range.insertNode()` ends a collapsed range by where the node went once the scripts in it have run, and is an `IndexSizeError` where they
   took that much out of the parent, as in Chrome and Firefox.
+- **A media element has `srcObject`**, null, which set to null loads the element anew. A page that lets go of a player by it made a property
+  of its own.
+- The `<a>` of an SVG has the parts of its URL (`hash`, `pathname`, `host`, …).
 
 ### Content Security Policy
 
