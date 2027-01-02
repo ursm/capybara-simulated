@@ -459,6 +459,7 @@
 - A `<video>` or an `<audio>` picks what to load once the microtasks of the script that set it have run, as in Chrome and Firefox.
 - **The `Origin` interface**: `Origin.from()` of a URL, a link, a message or a window, compared with `isSameOrigin()` and
   `isSameSite()`.
+- `performance.getEntriesByType('visibility-state')`, and an observer of it, tell when the page was hidden.
 
 ### Markup
 
