@@ -666,6 +666,7 @@ module Capybara
 
         reset_windows!
         @browser.reset!
+        settle_system_focus
       ensure
         # (…what a request of the last test's still under way stores is of before it too: `rack_fetch`)
         @http_cache.session_reset
@@ -1208,6 +1209,12 @@ module Capybara
         end
 
         retire_browser(b)
+        settle_system_focus
+      end
+      # The system focus back in a window of the session, as a window manager gives it on, where the one that had it is gone,
+      # or a Tab took it out of the page to the browser's controls: the active window's, or the page's.
+      private def settle_system_focus
+        activate_window(active_browser || @browser) unless window_browsers.any?(&:system_focus?)
       end
       # Whether windows `window.open` made in Browser `b`'s isolate are open.
       private def hosts_windows?(b) = @aux_windows.any? {|o| o[:window].is_a?(RealmWindow) && o[:window].host.equal?(b) }

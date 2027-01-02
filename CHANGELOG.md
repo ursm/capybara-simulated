@@ -460,6 +460,8 @@
 - **The `Origin` interface**: `Origin.from()` of a URL, a link, a message or a window, compared with `isSameOrigin()` and
   `isSameSite()`.
 - `performance.getEntriesByType('visibility-state')`, and an observer of it, tell when the page was hidden.
+- **A page has the focus again** once the `rel=noopener` window that took it is closed, and after a session's reset, a Tab out of the last
+  page before it too: `document.hasFocus()` was false in every page after it, and no `focus` or `blur` fired.
 - `frame.contentWindow.__proto__ = …` throws, and no longer changes a prototype.
 
 ### Markup

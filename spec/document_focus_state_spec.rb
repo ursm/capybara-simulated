@@ -15,6 +15,33 @@ RSpec.describe 'document focus state' do
     expect(s.evaluate_script('document.querySelectorAll(":hover").length')).to eq(0)
   end
 
+  # A window of a browsing context group of its own (`rel=noopener`) a click opened has the system focus: gone, it is back in
+  # the page, this test's or, after a reset, the next one's.
+  it 'is the page’s again once the window that took it is gone' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><a href=/ target=_blank rel=noopener>link</a>']] })
+    focused = -> { s.evaluate_script('document.hasFocus()') }
+    s.visit '/'
+    window = s.window_opened_by { s.click_link('link') }
+    expect(focused.()).to be(false)
+    window.close
+    expect(focused.()).to be(true)
+    s.window_opened_by { s.click_link('link') }
+    s.reset!
+    s.visit '/'
+    expect(focused.()).to be(true)
+  end
+
+  # …as is one a Tab took out of the page, to the browser's controls.
+  it 'is the next page’s again once a Tab has left the last one' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><input id=a>']] })
+    s.visit '/'
+    2.times { s.send_keys(:tab) }
+    expect(s.evaluate_script('document.hasFocus()')).to be(false)
+    s.reset!
+    s.visit '/'
+    expect(s.evaluate_script('document.hasFocus()')).to be(true)
+  end
+
   # The focused element leaves the document's focus whichever way it leaves the document — a replacement, `innerHTML`,
   # `textContent`, `outerHTML` as much as a removal — and one in a shadow tree with its host: it had stayed `:focus`
   # (Chrome 155: every line `true/false`, and `false/false`).
