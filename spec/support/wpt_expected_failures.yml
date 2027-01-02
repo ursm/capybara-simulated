@@ -3164,6 +3164,15 @@ editing/run/insertlinebreak.html:
 editing/run/insertorderedlist.html:
 - '[["insertorderedlist",""]] "<div><span style=''font-family: times; color: blue''>[bar]</span></div>"
   compare innerHTML'
+- '[["insertorderedlist",""]] "<ul><li>[foo<ul><li>bar]</ul><li>baz</ul>" compare
+  innerHTML'
+- '[["insertorderedlist",""]] "<ul><li>[foo<ul><li>bar]</ul>baz</ul>" compare innerHTML'
+- '[["insertorderedlist",""]] "<ul><li>[foo]<ul><li>bar</ul><li>baz</ul>" compare
+  innerHTML'
+- '[["insertorderedlist",""]] "<ul><li>[foo]<ul><li>bar</ul>baz</ul>" compare innerHTML'
+- '[["insertorderedlist",""]] "<ul><li>foo<li>[bar]<ul><li>baz</ul><li>quz</ul>" compare
+  innerHTML'
+- '[["insertorderedlist",""]] "<ul><li>foo<ul><li>bar</ul>[baz]</ul>" compare innerHTML'
 editing/run/insertparagraph.html:
 - '[["defaultparagraphseparator","div"],["insertparagraph",""]] " <span contenteditable=\"false\">A</span>[]
   ; <span contenteditable=\"false\">B</span> ; <span contenteditable=\"false\">C</span>
@@ -3240,6 +3249,16 @@ editing/run/inserttext.html:
 - '[["inserttext","d"]] "<div contenteditable=false><span contenteditable>abc<br>{}</span></div>"
   compare innerHTML'
 - '[["inserttext","d"]] "abc<br>{}" compare innerHTML'
+editing/run/insertunorderedlist.html:
+- '[["insertunorderedlist",""]] "<ol><li>[foo<ol><li>bar]</ol><li>baz</ol>" compare
+  innerHTML'
+- '[["insertunorderedlist",""]] "<ol><li>[foo<ol><li>bar]</ol>baz</ol>" compare innerHTML'
+- '[["insertunorderedlist",""]] "<ol><li>[foo]<ol><li>bar</ol><li>baz</ol>" compare
+  innerHTML'
+- '[["insertunorderedlist",""]] "<ol><li>[foo]<ol><li>bar</ol>baz</ol>" compare innerHTML'
+- '[["insertunorderedlist",""]] "<ol><li>foo<li>[bar]<ol><li>baz</ol><li>quz</ol>"
+  compare innerHTML'
+- '[["insertunorderedlist",""]] "<ol><li>foo<ol><li>bar</ol>[baz]</ol>" compare innerHTML'
 editing/run/italic.html:
 - '[["italic",""]] "fo[o<span style=font-style:italic>b]ar</span>baz" compare innerHTML'
 - '[["stylewithcss","false"],["italic",""]] "<i><p>foo[<b>bar</b>}</p><p>baz</p></i>"

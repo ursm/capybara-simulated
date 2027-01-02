@@ -179631,17 +179631,6 @@ editing/run/insertorderedlist.html:
     Firefox 162 answers the empty string, as the driver does; the test has Chrome
     159''s "false" (measured 2027-01-01). Where the two differ the draft decides (CLAUDE.md
     rule 1, "When the spec and the engines disagree").'
-- name: '[["insertorderedlist",""]] "<ul><li>[foo<ul><li>bar]</ul><li>baz</ul>" compare
-    innerHTML'
-  reason: 'The Editing draft (execCommand), "toggle lists", has "For each item in
-    items, normalize sublists of item", which inserts a sublist "into the parent of
-    item immediately following item", and "Split the parent of sublist" of the items
-    selected alone: `<ol><li>foo</li><ol><li>bar</li></ol></ol><ul><li>baz</li></ul>`,
-    as its reference implementation (editing/include/implementation.js) and the driver
-    have it. Chrome 159 makes `<ol><li>foo<ol><li>bar</li></ol></li></ol><ul><li>baz</li></ul>`,
-    Firefox 162 `<ol><li>foo<ul><li>bar</li></ul></li></ol><ul><li>baz</li></ul>`
-    (measured 2027-01-02). Where the two differ the text decides (CLAUDE.md rule 1,
-    case 5).'
 - name: '[["insertorderedlist",""]] "<ul><li>[foo<ul><li>bar]</ul><li>baz</ul>" queryCommandState("insertorderedlist")
     after'
   reason: The Editing draft (execCommand) has the state "True if the selection's list
@@ -179649,16 +179638,6 @@ editing/run/insertorderedlist.html:
     lists. Firefox 162 and the draft's reference implementation (editing/include/implementation.js)
     say true, as the driver does; Chrome 159 false (measured 2027-01-02). Where the
     two differ the text decides (CLAUDE.md rule 1, case 5).
-- name: '[["insertorderedlist",""]] "<ul><li>[foo<ul><li>bar]</ul>baz</ul>" compare
-    innerHTML'
-  reason: 'The Editing draft (execCommand), "toggle lists", has "For each item in
-    items, normalize sublists of item", which inserts a sublist "into the parent of
-    item immediately following item", and "Split the parent of sublist" of the items
-    selected alone: `<ol><li>foo</li><ol><li>bar</li></ol></ol><ul><li>baz</li></ul>`,
-    as its reference implementation (editing/include/implementation.js) and the driver
-    have it. Chrome 159 makes `<ol><li>foo<ol><li>bar</li></ol>baz</li></ol>`, Firefox
-    162 `<ul><li><ol><li>foo</li><li>bar</li></ol>baz</li></ul>` (measured 2027-01-02).
-    Where the two differ the text decides (CLAUDE.md rule 1, case 5).'
 - name: '[["insertorderedlist",""]] "<ul><li>[foo<ul><li>bar]</ul>baz</ul>" queryCommandState("insertorderedlist")
     after'
   reason: The Editing draft (execCommand) has the state "True if the selection's list
@@ -179666,17 +179645,6 @@ editing/run/insertorderedlist.html:
     lists. Firefox 162 and the draft's reference implementation (editing/include/implementation.js)
     say true, as the driver does; Chrome 159 false (measured 2027-01-02). Where the
     two differ the text decides (CLAUDE.md rule 1, case 5).
-- name: '[["insertorderedlist",""]] "<ul><li>[foo]<ul><li>bar</ul><li>baz</ul>" compare
-    innerHTML'
-  reason: 'The Editing draft (execCommand), "toggle lists", has "For each item in
-    items, normalize sublists of item", which inserts a sublist "into the parent of
-    item immediately following item", and "Split the parent of sublist" of the items
-    selected alone: `<ol><li>foo</li></ol><ul><ul><li>bar</li></ul><li>baz</li></ul>`,
-    as its reference implementation (editing/include/implementation.js) and the driver
-    have it. Chrome 159 makes `<ol><li>foo<ul><li>bar</li></ul></li></ol><ul><li>baz</li></ul>`,
-    Firefox 162 `<ul><li><ol><li>foo</li></ol><ul><li>bar</li></ul></li><li>baz</li></ul>`
-    (measured 2027-01-02). Where the two differ the text decides (CLAUDE.md rule 1,
-    case 5).'
 - name: '[["insertorderedlist",""]] "<ul><li>[foo]<ul><li>bar</ul><li>baz</ul>" queryCommandState("insertorderedlist")
     after'
   reason: The Editing draft (execCommand) has the state "True if the selection's list
@@ -179684,16 +179652,6 @@ editing/run/insertorderedlist.html:
     lists. Firefox 162 and the draft's reference implementation (editing/include/implementation.js)
     say true, as the driver does; Chrome 159 false (measured 2027-01-02). Where the
     two differ the text decides (CLAUDE.md rule 1, case 5).
-- name: '[["insertorderedlist",""]] "<ul><li>[foo]<ul><li>bar</ul>baz</ul>" compare
-    innerHTML'
-  reason: 'The Editing draft (execCommand), "toggle lists", has "For each item in
-    items, normalize sublists of item", which inserts a sublist "into the parent of
-    item immediately following item", and "Split the parent of sublist" of the items
-    selected alone: `<ol><li>foo</li></ol><ul><ul><li>bar</li></ul><li>baz</li></ul>`,
-    as its reference implementation (editing/include/implementation.js) and the driver
-    have it. Chrome 159 makes `<ol><li>foo<ul><li>bar</li></ul>baz</li></ol>`, Firefox
-    162 `<ul><li><ol><li>foo</li></ol><ul><li>bar</li></ul>baz</li></ul>` (measured
-    2027-01-02). Where the two differ the text decides (CLAUDE.md rule 1, case 5).'
 - name: '[["insertorderedlist",""]] "<ul><li>[foo]<ul><li>bar</ul>baz</ul>" queryCommandState("insertorderedlist")
     after'
   reason: The Editing draft (execCommand) has the state "True if the selection's list
@@ -179701,17 +179659,6 @@ editing/run/insertorderedlist.html:
     lists. Firefox 162 and the draft's reference implementation (editing/include/implementation.js)
     say true, as the driver does; Chrome 159 false (measured 2027-01-02). Where the
     two differ the text decides (CLAUDE.md rule 1, case 5).
-- name: '[["insertorderedlist",""]] "<ul><li>foo<li>[bar]<ul><li>baz</ul><li>quz</ul>"
-    compare innerHTML'
-  reason: 'The Editing draft (execCommand), "toggle lists", has "For each item in
-    items, normalize sublists of item", which inserts a sublist "into the parent of
-    item immediately following item", and "Split the parent of sublist" of the items
-    selected alone: `<ul><li>foo</li></ul><ol><li>bar</li></ol><ul><ul><li>baz</li></ul><li>quz</li></ul>`,
-    as its reference implementation (editing/include/implementation.js) and the driver
-    have it. Chrome 159 makes `<ul><li>foo</li></ul><ol><li>bar<ul><li>baz</li></ul></li></ol><ul><li>quz</li></ul>`,
-    Firefox 162 `<ul><li>foo</li><li><ol><li>bar</li></ol><ul><li>baz</li></ul></li><li>quz</li></ul>`
-    (measured 2027-01-02). Where the two differ the text decides (CLAUDE.md rule 1,
-    case 5).'
 - name: '[["insertorderedlist",""]] "<ul><li>foo<li>[bar]<ul><li>baz</ul><li>quz</ul>"
     queryCommandState("insertorderedlist") after'
   reason: The Editing draft (execCommand) has the state "True if the selection's list
@@ -179731,16 +179678,6 @@ editing/run/insertorderedlist.html:
     Chrome 159.0.8154.112 and Firefox 162.0.2 both leave a sublist in the item it
     is in, as the driver does: "<ul><li>foo<ol><li>bar</li></ol><ul><li>baz</li></ul></li><li>quz</li></ul>".
     CLAUDE.md rule 1, case 4.'
-- name: '[["insertorderedlist",""]] "<ul><li>foo<ul><li>bar</ul>[baz]</ul>" compare
-    innerHTML'
-  reason: 'The Editing draft (execCommand), "toggle lists", has "For each item in
-    items, normalize sublists of item", which inserts a sublist "into the parent of
-    item immediately following item", and "Split the parent of sublist" of the items
-    selected alone: `<ul><li>foo</li><ul><li>bar</li></ul></ul><ol><li>baz</li></ol>`,
-    as its reference implementation (editing/include/implementation.js) and the driver
-    have it. Chrome 159 makes `<ol><li>foo<ul><li>bar</li></ul>baz</li></ol>`, Firefox
-    162 `<ul><li>foo<ul><li>bar</li></ul><ol><li>baz</li></ol></li></ul>` (measured
-    2027-01-02). Where the two differ the text decides (CLAUDE.md rule 1, case 5).'
 - name: '[["insertorderedlist",""]] "<ul><li>foo<ul><li>bar</ul>[baz]</ul>" queryCommandState("insertorderedlist")
     after'
   reason: The Editing draft (execCommand) has the state "True if the selection's list
@@ -180460,33 +180397,12 @@ editing/run/insertunorderedlist.html:
     159''s "false" (measured 2027-01-01). Where the two differ the draft decides (CLAUDE.md
     rule 1, "When the spec and the engines disagree").'
 - name: '[["insertunorderedlist",""]] "<ol><li>[foo<ol><li>bar]</ol><li>baz</ol>"
-    compare innerHTML'
-  reason: 'The Editing draft (execCommand), "toggle lists", has "For each item in
-    items, normalize sublists of item", which inserts a sublist "into the parent of
-    item immediately following item", and "Split the parent of sublist" of the items
-    selected alone: `<ul><li>foo</li><ul><li>bar</li></ul></ul><ol><li>baz</li></ol>`,
-    as its reference implementation (editing/include/implementation.js) and the driver
-    have it. Chrome 159 makes `<ul><li>foo<ul><li>bar</li></ul></li></ul><ol><li>baz</li></ol>`,
-    Firefox 162 `<ul><li>foo<ol><li>bar</li></ol></li></ul><ol><li>baz</li></ol>`
-    (measured 2027-01-02). Where the two differ the text decides (CLAUDE.md rule 1,
-    case 5).'
-- name: '[["insertunorderedlist",""]] "<ol><li>[foo<ol><li>bar]</ol><li>baz</ol>"
     queryCommandState("insertunorderedlist") after'
   reason: The Editing draft (execCommand) has the state "True if the selection's list
     state is "ul"", which it is once the command has put the selected items in `<ul>`
     lists. Firefox 162 and the draft's reference implementation (editing/include/implementation.js)
     say true, as the driver does; Chrome 159 false (measured 2027-01-02). Where the
     two differ the text decides (CLAUDE.md rule 1, case 5).
-- name: '[["insertunorderedlist",""]] "<ol><li>[foo<ol><li>bar]</ol>baz</ol>" compare
-    innerHTML'
-  reason: 'The Editing draft (execCommand), "toggle lists", has "For each item in
-    items, normalize sublists of item", which inserts a sublist "into the parent of
-    item immediately following item", and "Split the parent of sublist" of the items
-    selected alone: `<ul><li>foo</li><ul><li>bar</li></ul></ul><ol><li>baz</li></ol>`,
-    as its reference implementation (editing/include/implementation.js) and the driver
-    have it. Chrome 159 makes `<ul><li>foo<ul><li>bar</li></ul>baz</li></ul>`, Firefox
-    162 `<ol><li><ul><li>foo</li><li>bar</li></ul>baz</li></ol>` (measured 2027-01-02).
-    Where the two differ the text decides (CLAUDE.md rule 1, case 5).'
 - name: '[["insertunorderedlist",""]] "<ol><li>[foo<ol><li>bar]</ol>baz</ol>" queryCommandState("insertunorderedlist")
     after'
   reason: The Editing draft (execCommand) has the state "True if the selection's list
@@ -180495,33 +180411,12 @@ editing/run/insertunorderedlist.html:
     say true, as the driver does; Chrome 159 false (measured 2027-01-02). Where the
     two differ the text decides (CLAUDE.md rule 1, case 5).
 - name: '[["insertunorderedlist",""]] "<ol><li>[foo]<ol><li>bar</ol><li>baz</ol>"
-    compare innerHTML'
-  reason: 'The Editing draft (execCommand), "toggle lists", has "For each item in
-    items, normalize sublists of item", which inserts a sublist "into the parent of
-    item immediately following item", and "Split the parent of sublist" of the items
-    selected alone: `<ul><li>foo</li></ul><ol><ol><li>bar</li></ol><li>baz</li></ol>`,
-    as its reference implementation (editing/include/implementation.js) and the driver
-    have it. Chrome 159 makes `<ul><li>foo<ol><li>bar</li></ol></li></ul><ol><li>baz</li></ol>`,
-    Firefox 162 `<ol><li><ul><li>foo</li></ul><ol><li>bar</li></ol></li><li>baz</li></ol>`
-    (measured 2027-01-02). Where the two differ the text decides (CLAUDE.md rule 1,
-    case 5).'
-- name: '[["insertunorderedlist",""]] "<ol><li>[foo]<ol><li>bar</ol><li>baz</ol>"
     queryCommandState("insertunorderedlist") after'
   reason: The Editing draft (execCommand) has the state "True if the selection's list
     state is "ul"", which it is once the command has put the selected items in `<ul>`
     lists. Firefox 162 and the draft's reference implementation (editing/include/implementation.js)
     say true, as the driver does; Chrome 159 false (measured 2027-01-02). Where the
     two differ the text decides (CLAUDE.md rule 1, case 5).
-- name: '[["insertunorderedlist",""]] "<ol><li>[foo]<ol><li>bar</ol>baz</ol>" compare
-    innerHTML'
-  reason: 'The Editing draft (execCommand), "toggle lists", has "For each item in
-    items, normalize sublists of item", which inserts a sublist "into the parent of
-    item immediately following item", and "Split the parent of sublist" of the items
-    selected alone: `<ul><li>foo</li></ul><ol><ol><li>bar</li></ol><li>baz</li></ol>`,
-    as its reference implementation (editing/include/implementation.js) and the driver
-    have it. Chrome 159 makes `<ul><li>foo<ol><li>bar</li></ol>baz</li></ul>`, Firefox
-    162 `<ol><li><ul><li>foo</li></ul><ol><li>bar</li></ol>baz</li></ol>` (measured
-    2027-01-02). Where the two differ the text decides (CLAUDE.md rule 1, case 5).'
 - name: '[["insertunorderedlist",""]] "<ol><li>[foo]<ol><li>bar</ol>baz</ol>" queryCommandState("insertunorderedlist")
     after'
   reason: The Editing draft (execCommand) has the state "True if the selection's list
@@ -180529,17 +180424,6 @@ editing/run/insertunorderedlist.html:
     lists. Firefox 162 and the draft's reference implementation (editing/include/implementation.js)
     say true, as the driver does; Chrome 159 false (measured 2027-01-02). Where the
     two differ the text decides (CLAUDE.md rule 1, case 5).
-- name: '[["insertunorderedlist",""]] "<ol><li>foo<li>[bar]<ol><li>baz</ol><li>quz</ol>"
-    compare innerHTML'
-  reason: 'The Editing draft (execCommand), "toggle lists", has "For each item in
-    items, normalize sublists of item", which inserts a sublist "into the parent of
-    item immediately following item", and "Split the parent of sublist" of the items
-    selected alone: `<ol><li>foo</li></ol><ul><li>bar</li></ul><ol><ol><li>baz</li></ol><li>quz</li></ol>`,
-    as its reference implementation (editing/include/implementation.js) and the driver
-    have it. Chrome 159 makes `<ol><li>foo</li></ol><ul><li>bar<ol><li>baz</li></ol></li></ul><ol><li>quz</li></ol>`,
-    Firefox 162 `<ol><li>foo</li><li><ul><li>bar</li></ul><ol><li>baz</li></ol></li><li>quz</li></ol>`
-    (measured 2027-01-02). Where the two differ the text decides (CLAUDE.md rule 1,
-    case 5).'
 - name: '[["insertunorderedlist",""]] "<ol><li>foo<li>[bar]<ol><li>baz</ol><li>quz</ol>"
     queryCommandState("insertunorderedlist") after'
   reason: The Editing draft (execCommand) has the state "True if the selection's list
@@ -180559,16 +180443,6 @@ editing/run/insertunorderedlist.html:
     Chrome 159.0.8154.112 and Firefox 162.0.2 both leave a sublist in the item it
     is in, as the driver does: "<ol><li>foo<ul><li>bar</li></ul><ol><li>baz</li></ol></li><li>quz</li></ol>".
     CLAUDE.md rule 1, case 4.'
-- name: '[["insertunorderedlist",""]] "<ol><li>foo<ol><li>bar</ol>[baz]</ol>" compare
-    innerHTML'
-  reason: 'The Editing draft (execCommand), "toggle lists", has "For each item in
-    items, normalize sublists of item", which inserts a sublist "into the parent of
-    item immediately following item", and "Split the parent of sublist" of the items
-    selected alone: `<ol><li>foo</li><ol><li>bar</li></ol></ol><ul><li>baz</li></ul>`,
-    as its reference implementation (editing/include/implementation.js) and the driver
-    have it. Chrome 159 makes `<ul><li>foo<ol><li>bar</li></ol>baz</li></ul>`, Firefox
-    162 `<ol><li>foo<ol><li>bar</li></ol><ul><li>baz</li></ul></li></ol>` (measured
-    2027-01-02). Where the two differ the text decides (CLAUDE.md rule 1, case 5).'
 - name: '[["insertunorderedlist",""]] "<ol><li>foo<ol><li>bar</ol>[baz]</ol>" queryCommandState("insertunorderedlist")
     after'
   reason: The Editing draft (execCommand) has the state "True if the selection's list
